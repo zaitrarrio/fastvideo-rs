@@ -74,8 +74,15 @@ pub(super) struct CausalConv3d {
 }
 
 /// [`CausalConv3d::packed`]: the bf16 filter the implicit GEMM reads.
+#[cfg(feature = "cuda")]
 struct PackedFilter(cudarc::driver::CudaSlice<half::bf16>);
 
+/// Without the `cuda` feature there is no implicit GEMM; the slot stays empty.
+#[cfg(not(feature = "cuda"))]
+#[derive(Debug)]
+struct PackedFilter;
+
+#[cfg(feature = "cuda")]
 impl std::fmt::Debug for PackedFilter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "PackedFilter({} bf16)", self.0.len())
@@ -131,6 +138,13 @@ impl CausalConv3d {
     /// bias folded into the output pass (`FASTVIDEO_CONV3D=igemm`); `None`
     /// when the knob is not `igemm` or a buffer is not on the device, and the
     /// caller takes the Tensor route.
+    #[cfg(not(feature = "cuda"))]
+    fn igemm(&self, _x: &CudaTensor) -> Result<Option<CudaTensor>> {
+        Ok(None)
+    }
+
+    /// See the `cuda` build's [`CausalConv3d::igemm`].
+    #[cfg(feature = "cuda")]
     fn igemm(&self, x: &CudaTensor) -> Result<Option<CudaTensor>> {
         if crate::rt::conv::conv3d_backend() != "igemm" {
             return Ok(None);
