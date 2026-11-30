@@ -595,3 +595,227 @@ The Wan 2.2 decode is faster on the in-tree kernel than on cuDNN, at
 2.5 GB less device memory. Both decode gates (LTX 1.05×, Wan 0.97×) are
 within the owner's margin; the `auto` flip for sm_90+ is the owner's
 call.
+
+## WO-3b-iv A: the decode by kernel class (2026-11-30)
+
+`FASTVIDEO_GPU_TRACE_DECODE=1` (CUPTI, every kernel of the decode, no
+synchronisation) on the convgate arms. The Wan cell ran on a hand-built
+pod in EUR-IS-1 with no volume and the tree from R2 (EU-RO-1 had no RTX
+PRO 6000 stock for hours; the owner then decided on a third tier mode,
+`weights = "r2"`, any data centre): record
+`artifacts/runpod/convgate/ba19614-1130191911-5ff7/`. The LTX cell's
+trace waits for EU-RO-1 capacity (its tree is on the volume).
+
+### FastWan2.2 TI2V-5B 704 × 1280 × 121, full Wan 2.2 VAE decode
+
+GPU busy 13.75 s (cuDNN arm) / 13.25 s (igemm arm); the device never idles
+(idle fraction 0.000): the decode is kernel-bound, not launch-bound.
+
+| kernel class | cuDNN arm | igemm arm | what it is |
+|---|---|---|---|
+| conv, in-tree (`conv_igemm_bf16_tma`, 644 calls) | | 4.22 s, 32 % | the 3-D convs on the TMA kernel |
+| conv, cuDNN | 5.36 s, 39 % | 1.33 s, 10 % | the igemm arm's remainder is 63 **2-D** convs on cuDNN TF32 (`conv_nd` routes rank-4 convs to `cudnn_conv`, past the knob) |
+| copies (`block_copy` 2300 calls, `gather_nd` 309) | 4.20 s, 31 % | 4.19 s, 32 % | `cat` / `pad_zeros` / `narrow` around every causal conv (the time padding, the feature cache, the 4 GB split pieces) |
+| the igemm route's layout (NCDHW → NDHWC cast, transpose back, weight repack) | | 1.12 s, 8.5 % | `conv3d_igemm`'s wrappers |
+| cuDNN's own layout (nchwToNhwc, nhwcToNchw) | 0.83 s, 6 % | 0.17 s, 1 % | |
+| bias and residual (`add_bias_inplace`, `elem_add`) | 1.14 s, 8 % | 1.13 s, 9 % | one pass per conv, one per resnet |
+| norm (`rms_norm_channels`, 480 calls) | 0.78 s, 6 % | 0.78 s, 6 % | per-pixel RMS + SiLU |
+| casts (`cast_f32_bf16`, `cast_bf16_f32_bias_act`) | 1.13 s, 8 % | | the cuDNN bf16 route's own casts |
+| upsample, other | 0.30 s, 2 % | 0.30 s, 2 % | |
+
+The kill criterion (convs ≥ 85 %) is far from met: the conv kernels are
+42 % of the igemm arm's decode, and **the tensor copies around them are
+as large as the convs themselves**. Three findings for B:
+
+1. **The copies are the biggest class after the convs (32 %).** Every
+   `CausalConv3d::forward_with_cache` builds its input by `cat` of the
+   cache frames and `pad_zeros` of the causal time padding, and the
+   4 GB `CONV_SPLIT_ELEMS` split cuts the big stages into pieces by
+   `narrow` + `cat` of the outputs: 2 600 copy kernels, 4.2 s. A
+   channels-last decoder pass (B2) that keeps a padded ring of frames
+   and hands the conv the view (the LTX fast decoder's way: `nt + 2`
+   padded frames in place, no cat) removes nearly all of it. This is
+   the same on the cuDNN arm, so it is the Wan decode's own cost, not the
+   kernel route's: the decode can drop well below cuDNN's time, not
+   just match it.
+2. **The route's layout traffic is 8.5 %** (B1 / B2 as written), the
+   bias and residual passes 9 % (C1), the norm 6 % (C2 once NDHWC).
+3. **The 2-D convs are not on the knob**: 63 calls, 1.3 s (10 %), still
+   cuDNN TF32 (`Tensor::conv_nd` sends rank-4 convs to `cudnn_conv`).
+   The implicit GEMM handles 2-D as `kd = 1`; routing them is part of B
+   and a prerequisite for 3d (removing the library).
+
+Projected for B + C on this decode (from the table, to be measured):
+convs 5.5 s + norm 0.8 s + upsample 0.3 s ≈ 6.6 s against cuDNN's
+13.9 s, about 0.5×, if the copies, the layout passes and the bias passes
+go. The remaining 1.3 s of cuDNN 2-D convs moves to the TMA kernel at
+about its 3-D efficiency.
+
+### LTX-2.5 1080p20s fast decode (the EU volume pod, record `artifacts/runpod/convgate/ba19614-1130192842-f4a4/`)
+
+GPU busy 13.37 s (cuDNN arm) / 14.05 s (igemm arm), idle fraction 0.003.
+
+| kernel class | cuDNN arm | igemm arm |
+|---|---|---|
+| conv kernels | 11.16 s, 83 % (`sm80_xmma_fprop_implicit_gemm_bf16 … nhwc tilesize128x128x64_stage3`, 12 228 calls, plus the indexed / 128×64 / 256×128 variants) | 11.85 s, **87 %** (`conv_igemm_bf16_tma`, 13 257 calls; plus `conv_sum_planes_bf16` 0.08 s) |
+| `ltxv_norm_silu` (12 213 calls) | 1.10 s, 8.6 % | 1.08 s, 8.0 % |
+| `ltxv_d2s_bias` | 0.25 s, 1.9 % | 0.25 s, 1.8 % |
+| copies (`block_copy`, `mx_block_copy`) | 0.17 s, 1.3 % | 0.17 s, 1.2 % |
+| everything else (bcast, unpatch, casts, rgb) | 0.17 s | 0.17 s |
+
+The LTX fast decoder is the mirror image of Wan: it already keeps its
+activations channels-last in a padded frame ring, so there is no layout
+traffic and almost no copying, and the conv kernel is 87 % of the decode.
+**On LTX the kill criterion of increment A holds**: the layers around the
+kernel hold at most 13 points (8 of them the norm + SiLU pass, which C2
+can fuse only on the 256-channel stages). The remaining gap to cuDNN is
+in the kernel itself: cuDNN's 128×128×64 three-stage NHWC kernel does the
+same work in 10.5 s where ours takes 11.85 s (1.13× per kernel; the
+decode ratio is 1.05× because the other 13 % is common). Nothing in
+B, C or D changes that; it is round-4 kernel work (pingpong consumer
+groups, a persistent schedule, the 24 × 24 latent stages).
+
+### What A decides for the work order
+- **Wan (B, C):** go. Convs are 42 % of the decode and the copies around
+  them 32 %; the channels-last decoder pass with the frame ring, the 2-D
+  convs on the kernel, and the bias / residual epilogue can take the Wan
+  decode to about half of cuDNN's time.
+- **LTX (C2, D):** the WO's objective (≤ 0.90× cuDNN) is out of reach of
+  the layers around the kernel (A's kill criterion, 87 %). C2's fused
+  norm on the 256-channel stages is worth at most 5-8 points and D's
+  narrow-latent work under 2; the kernel's own 1.13× against cuDNN's
+  same-tile kernel is the lever, outside this WO. Proposed: B first, C1
+  with it; C2 and D after B's measurements, kernel round 4 as its own WO.
+
+## WO-3b-iv B1: the packed filter, the bias in the output pass, the 2-D convs on the knob (2026-11-30)
+
+B1 (d17c188, PR #261) makes three changes to the Wan path under
+`FASTVIDEO_CONV3D=igemm`: `CausalConv3d` packs its filter once and runs
+`conv3d_igemm_prepacked` (no repack per call), the bias is added in the
+output transpose (`conv_nhwc_to_nchw_f32`, `has_bias`) instead of a separate
+pass, and `Tensor::conv_nd` sends a rank-4 conv through the kernel as the
+`kd = 1` case instead of cuDNN TF32. Two switches bisect it:
+`FASTVIDEO_CONV2D_IGEMM=0` (rank-4 convs stay on cuDNN) and
+`FASTVIDEO_CONV_BIAS_FUSED=0` (the bias in its own pass).
+
+### The convgate-r2 Wan gate (FastWan2.2 TI2V-5B 704 × 1280 × 121, RTX PRO 6000, no volume)
+
+| record | 2-D on igemm | bias fused | cuDNN decode | igemm decode | ratio | LPIPS vs cuDNN | frames |
+|---|---|---|---|---|---|---|---|
+| `convgate-r2/42266d2-1130201813-5d32` | yes | yes | 13.89 s | 12.40 s | 0.89× | 0.069 (PSNR 23.3 dB) | **wrong** |
+| `convgate-r2/a8090e7-1130205828-2d0c` | no | no | — | — | — | 1.5e-4 | right |
+| `convgate-r2/a8090e7-1130210833-2ccf` | yes | no | — | — | — | 0.069 | **wrong** |
+| `convgate-r2/a8090e7-1130211212-21c8` | no | yes | 13.69 s | 12.72 s | 0.93× | 1.5e-4 | right |
+
+The cuDNN arm's frames are byte-identical to the earlier gates
+(`convgate/5f102c3-…`, `convgate/ba19614-1130191911-5ff7`), so the reference
+is stable; the packed filter and the fused bias are correct in the model and
+give 0.93× (from 0.97×); the 2-D convs on the kernel break the frames.
+
+### What conv_routes says (kernels group, `FASTVIDEO_CONV3D=igemm`, `rtx6000/103f052-11302131`)
+
+Every route passes on every shape, including the Wan 2-D resample
+geometries and the Tensor path itself (`CudaTensor::conv2d` under the knob,
+route `tensor_conv2d`): `igemm_bias` (packed filter + fused bias) is within
+8e-4 rel-L1 of cuDNN bf16 plus the bias on all 25 shapes, and `igemm_2d_as_3d`
+/ `tensor_conv2d` within 1.4e-3 on the 2-D ones. The 1 × 1 × 1 shortcut
+convs, which B1 also sends to the kernel, pass (`small-1x1x1`,
+`wan-shortcut-1x1x1`). The first conv_routes shapes used output widths of
+128 / 192 / 256; wider ones (`wan22-resample2d-*`, `small-2d-n160`, b991425)
+pass too.
+
+### The cause: the knob reached the denoiser (12231e8, `convgate-r2/12231e8-1130221143-610a`)
+
+A one-off check ran cuDNN beside every rank-4 conv the kernel took and
+logged the relative L1 per call (132 calls): every one is at the bf16 input
+level (1.33e-3 … 1.69e-3). The calls are the VAE's resample convs
+(1024 → 1024 at 88 × 160 and 176 × 320, 512 → 512 at 352 × 640) **and the
+Wan transformer's patch embedding** (`[31, 48, 44, 80]` × `[3072, 48, 2, 2]`,
+stride 2, `transformer.rs`), six calls per generation. `Tensor::conv_nd`'s
+rank-4 branch served both, so the igemm arm denoised a different
+trajectory: a different, plausible sample (PSNR 23 dB, LPIPS 0.07), not a
+wrong decode. The fix (ec379fe): `Tensor::conv2d` stays on cuDNN whatever
+the knob; the Wan VAE's resample conv calls `conv2d_vae`, the only caller of
+the `kd = 1` route. `FASTVIDEO_CONV2D_IGEMM=0` keeps that one on cuDNN.
+
+### The gate after the fix (ec379fe, `convgate-r2/ec379fe-1130223448-c78d`)
+
+| arm | decode | ratio | peak | LPIPS vs cuDNN |
+|---|---|---|---|---|
+| cuDNN bf16 | 14.01 s | 1 | 60.1 GB | — |
+| igemm (B1) | 12.39 s | **0.88×** | 56.3 GB | 1.5e-4 (max 1.7e-4) |
+
+B1 meets the WO's ≤ 0.90× (from 0.97× at WO-3b-iii). The igemm arm's
+decode by kernel class (`FASTVIDEO_GPU_TRACE_DECODE=1`): conv 52 % (the TMA
+kernel 41 %, 754 calls; the two NCDHW ↔ NDHWC transposes 11 %), layout 35 %
+(`block_copy` 18.5 %, `gather_nd` 16 %), norm / elementwise 11 %. The
+repack kernel runs 63 times (once per filter) and the bias pass 95 times
+(the attention block's 1 × 1 convs and the resample convs), down from
+every call; cuDNN's TF32 2-D kernels are gone from the decode. What is left
+is B2's: the transposes and copies around every conv are 46 % of the time.
+
+## WO-3b-iv B2: the channels-last bf16 Wan decoder pass (2026-11-30, PR #263, merged at 927020c)
+
+`wan/vae_fast.rs` behind `FASTVIDEO_WAN_VAE_FAST=1` with `FASTVIDEO_CONV3D=igemm`:
+the activations stay `[t, h, w, c]` bf16 in frame rings (two history
+frames per conv site, the feat-cache rule of `conv_cached`), every conv is
+the TMA kernel's NDHWC entry (`conv3d_igemm_nhwc_bf16`), and the norm +
+SiLU, upsample, dup-up and unpatchify are NHWC kernels (`wan_*` in
+`wan/kernels/vae_fast.cu`). The attention block converts to f32 and back.
+
+### The convgate-r2 Wan gate, three arms (`convgate-r2/927020c-1130230819-f2dc`)
+
+FastWan2.2 TI2V-5B 704 × 1280 × 121, RTX PRO 6000 Blackwell, no volume
+(weights from R2), the compare against the cuDNN bf16 arm:
+
+| arm | decode | ratio | peak | PSNR mean / min | LPIPS mean / max |
+|---|---|---|---|---|---|
+| cuDNN bf16 (`FASTVIDEO_CONV3D=cudnn-bf16`) | 13.96 s | 1 | 60.1 GB | — | — |
+| igemm, f32 NCDHW (B1) | 12.25 s | 0.88× | 56.0 GB | 57.6 / 57.2 dB | 1.5e-4 / 1.7e-4 |
+| **fast, bf16 NDHWC (B2)** | **6.27 s** | **0.45×** | **38.9 GB** | 57.7 / 57.0 dB | 1.5e-4 / 1.7e-4 |
+
+B2's gate (≤ 0.6× cuDNN, PSNR ≥ 50 dB) passes on its first GPU run; the
+bf16 residency costs nothing against the cuDNN arm that the bf16 convs
+alone did not already cost (the two rows agree to 0.1 dB). The whole
+generation goes 10.8 s (denoise 4.55 s, decode 6.25 s).
+
+### The fast arm's decode by kernel class (`FASTVIDEO_GPU_TRACE_DECODE=1`)
+
+| kernel | s | calls | share |
+|---|---|---|---|
+| `conv_igemm_bf16_tma` | 5.17 | 619 | 85.3 % |
+| `wan_rms_silu_nhwc` | 0.44 | 653 | 7.3 % |
+| `wan_dup_up_nhwc` | 0.23 | 48 | 3.8 % |
+| `wan_upsample_nhwc` | 0.16 | 48 | 2.7 % |
+| everything else | 0.07 | | 1 % |
+
+Conv 85 %, norm / elementwise 7 %, layout 0.4 % (from 35 % in B1's arm:
+`block_copy` 2.24 s and `gather_nd` 1.95 s are gone, with the two
+transposes per conv). The conv kernel's own 5.17 s is now the decode; A's
+kill criterion (convs ≥ 85 %) is reached for Wan too, so the next
+lever is the kernel (C's epilogue work is the norm's 0.44 s at most).
+
+### Determinism (two runs of the same image, `convgate-r2/927020c-*`)
+
+`convgate-r2/927020c-1130230819-f2dc` and `convgate-r2/927020c-1130231533-3d06`
+(two pods, the same image): every arm's `frames.sha256.json` is identical
+between the runs (cuDNN, igemm, fast), and the times repeat (fast 6.27 /
+6.21 s, igemm 12.25 / 12.18 s, cuDNN 13.96 / 13.98 s). The fast arm's
+frames differ from the igemm arm's (bf16 residency rounds the hidden state
+at every store), each at the same distance from cuDNN.
+
+### What B leaves open
+
+- **The oracle decision point** (the WO's B2 gate against the Wan 2.2
+  oracle, 65.7 dB / rel-L2 1.8e-3 with `--exact`): not run. The
+  `wan-wan22-ti2v-oracle` cell needs the Diffusers reference dump served
+  from an upstream pod (`FV_ORACLE_URL`) and the `wan` tier runs on the EU
+  volume, which had no capacity all day; about an hour of two pods. The
+  gate here (fast vs cuDNN bf16 57.7 dB, the same as the f32-resident
+  igemm arm's 57.6 dB) says the bf16 residency adds nothing measurable
+  over the bf16 convs at 704p; the owner decides whether the oracle run is
+  still wanted before `FASTVIDEO_WAN_VAE_FAST` defaults on.
+- C (the epilogue) has 0.44 s of norm to fuse on Wan and nothing on the
+  copies; the conv kernel is 85 % of the decode in both decoders now. The
+  kernel's own round (WO-3b-ii's leftovers, the 1.13× against cuDNN's
+  same-tile kernel on LTX) is the lever for both.

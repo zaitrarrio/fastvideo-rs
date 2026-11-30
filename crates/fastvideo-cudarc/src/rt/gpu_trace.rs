@@ -137,8 +137,22 @@ pub fn category(name: &str) -> &'static str {
         "attention"
     } else if any(&[
         // cuDNN convolution engines (before `gemm`: `implicit_gemm` fprop
-        // kernels are convolutions).
-        "fprop", "convolve", "winograd", "dgrad", "conv2d", "conv3d", "fft2d", "fft3d",
+        // kernels are convolutions), and the in-tree conv route's kernels
+        // (`conv_igemm_bf16*`, its layout kernels, ADR-0024 step 3).
+        "fprop",
+        "convolve",
+        "winograd",
+        "dgrad",
+        "conv2d",
+        "conv3d",
+        "fft2d",
+        "fft3d",
+        "conv_igemm",
+        "conv_nchw",
+        "conv_nhwc",
+        "conv_sum_planes",
+        "conv_weight",
+        "conv_unfold",
     ]) {
         "conv"
     } else if any(&[

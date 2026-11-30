@@ -924,6 +924,7 @@ fn route_y_nchw(
     y: &CudaSlice<f32>,
     g: &ConvGeom,
     splits: usize,
+    bias: Option<&CudaSlice<f32>>,
 ) -> Result<CudaSlice<f32>> {
     let s = g.od * g.oh * g.ow;
     let plane = g.b * s * g.n;
@@ -934,7 +935,22 @@ fn route_y_nchw(
         shared_mem_bytes: 0,
     };
     let (c_i, s_i, z_i, plane_i) = (g.n as i64, s as i64, splits as i64, plane as i64);
-    super::kernels::launch!(dev.stream, &dev.kernels.conv_nhwc_to_nchw_f32, cfg; y, &mut out, &c_i, &s_i, &z_i, &plane_i)?;
+    if let Some(b) = bias {
+        if b.len() != g.n {
+            return Err(DeviceError::Message(format!(
+                "conv igemm: bias has {} elements, the conv {} output channels",
+                b.len(),
+                g.n
+            )));
+        }
+    }
+    // The kernel binds a pointer either way; `has_bias` says whether it reads it.
+    let dummy = unsafe { dev.stream.alloc::<f32>(1) }?;
+    let (bp, has) = match bias {
+        Some(b) => (b, 1i32),
+        None => (&dummy, 0i32),
+    };
+    super::kernels::launch!(dev.stream, &dev.kernels.conv_nhwc_to_nchw_f32, cfg; y, &mut out, &c_i, &s_i, &z_i, &plane_i, bp, &has)?;
     Ok(out)
 }
 
@@ -1334,6 +1350,52 @@ fn igemm_tma_launch(
     Ok(())
 }
 
+/// `FASTVIDEO_CONV2D_IGEMM=0`: keep a VAE's rank-4 convs
+/// (`CudaTensor::conv2d_vae`) on cuDNN under the `igemm` knob (WO-3b-iv B1's
+/// bisect switch; default on). Other rank-4 convs (the denoiser's patch
+/// embedding) never take the kernel: its bf16 inputs change the denoising
+/// trajectory (the B1 gate's 23 dB frames), not the decode's error.
+pub fn conv2d_igemm_enabled() -> bool {
+    static FLAG: super::envflag::CachedBool = super::envflag::CachedBool::new();
+    FLAG.get_or_init(|| super::envflag::bool_flag("FASTVIDEO_CONV2D_IGEMM", true))
+}
+
+/// `FASTVIDEO_CONV_BIAS_FUSED=0`: add a conv's bias in a separate pass
+/// instead of the implicit GEMM's output pass (B1's bisect switch; default on).
+pub fn conv_bias_fused_enabled() -> bool {
+    static FLAG: super::envflag::CachedBool = super::envflag::CachedBool::new();
+    FLAG.get_or_init(|| super::envflag::bool_flag("FASTVIDEO_CONV_BIAS_FUSED", true))
+}
+
+/// A 2-D conv (`x` NCHW `[n, c, h, w]`, `w` OIHW) through [`conv3d`] as its
+/// `kd = 1` case: NCHW is NCDHW with `D = 1` in memory, so no copy is made;
+/// the result is `[n, oc, oh, ow]` (WO-3b-iv B1).
+pub fn conv2d_as_3d(
+    x: &CudaSlice<f32>,
+    x_shape: &[usize],
+    w: &CudaSlice<f32>,
+    w_shape: &[usize],
+    pad: &[usize],
+    stride: &[usize],
+) -> Result<(CudaSlice<f32>, Vec<usize>)> {
+    if x_shape.len() != 4 || w_shape.len() != 4 || pad.len() != 2 || stride.len() != 2 {
+        return Err(DeviceError::Message(format!(
+            "conv2d_as_3d: x {x_shape:?} w {w_shape:?} pad {pad:?} stride {stride:?}"
+        )));
+    }
+    let x5 = [x_shape[0], x_shape[1], 1, x_shape[2], x_shape[3]];
+    let w5 = [w_shape[0], w_shape[1], 1, w_shape[2], w_shape[3]];
+    let (y, y5) = conv3d(
+        x,
+        &x5,
+        w,
+        &w5,
+        [0, pad[0], pad[1]],
+        [1, stride[0], stride[1]],
+    )?;
+    Ok((y, vec![y5[0], y5[1], y5[3], y5[4]]))
+}
+
 /// Route R2: the implicit GEMM (`conv_igemm_bf16*`, mma.sync bf16, f32
 /// accumulate) with the tile and split-K of [`IgemmPlan`]. Same contract as
 /// [`cudnn_conv`].
@@ -1363,11 +1425,80 @@ pub fn conv3d_igemm_with(
     let dev = global_device()
         .ok_or_else(|| DeviceError::Message("no global CUDA device context".into()))?;
     let g = ConvGeom::new(x_shape, w_shape, pad, stride)?;
-    let x16 = route_x_nhwc(&dev, x, &g)?;
     let w16 = route_weight(&dev, w, &g, false)?;
+    let out = igemm_run(&dev, &g, x, &w16, None, plan)?;
+    Ok((out, g.out_shape(x_shape.len())))
+}
+
+/// The implicit GEMM's bf16 `[N, K]` filter (`k = tap * C_in + c_in`) of an
+/// `[oc, ic, (kd,) kh, kw]` f32 filter: what [`conv3d_igemm_prepacked`]
+/// takes, so a model packs each filter once (WO-3b-iv B1), not per call.
+pub fn igemm_prepack_weight(
+    w: &CudaSlice<f32>,
+    w_shape: &[usize],
+) -> Result<CudaSlice<half::bf16>> {
+    let dev = global_device()
+        .ok_or_else(|| DeviceError::Message("no global CUDA device context".into()))?;
+    let rank = w_shape.len();
+    if !(4..=5).contains(&rank) {
+        return Err(DeviceError::Message(format!(
+            "conv igemm: filter {w_shape:?}: OIHW or OIDHW"
+        )));
+    }
+    // The geometry's filter fields alone matter to the repack; the input is a
+    // placeholder of the filter's channel count.
+    let x_shape: Vec<usize> = std::iter::once(1)
+        .chain(std::iter::once(w_shape[1]))
+        .chain(w_shape[2..].iter().copied())
+        .collect();
+    let pad = vec![0; rank - 2];
+    let stride = vec![1; rank - 2];
+    let g = ConvGeom::new(&x_shape, w_shape, &pad, &stride)?;
+    route_weight(&dev, w, &g, false)
+}
+
+/// [`conv3d_igemm`] with a filter packed by [`igemm_prepack_weight`] and the
+/// bias folded into the output pass (WO-3b-iv B1). Same contract as
+/// [`cudnn_conv`] plus the bias (`[oc]` f32).
+#[allow(clippy::too_many_arguments)]
+pub fn conv3d_igemm_prepacked(
+    x: &CudaSlice<f32>,
+    x_shape: &[usize],
+    w16: &CudaSlice<half::bf16>,
+    w_shape: &[usize],
+    bias: Option<&CudaSlice<f32>>,
+    pad: &[usize],
+    stride: &[usize],
+) -> Result<(CudaSlice<f32>, Vec<usize>)> {
+    let dev = global_device()
+        .ok_or_else(|| DeviceError::Message("no global CUDA device context".into()))?;
+    let g = ConvGeom::new(x_shape, w_shape, pad, stride)?;
+    if w16.len() != g.n * g.k() {
+        return Err(DeviceError::Message(format!(
+            "conv igemm: packed filter has {} elements, the geometry {} x {}",
+            w16.len(),
+            g.n,
+            g.k()
+        )));
+    }
+    let out = igemm_run(&dev, &g, x, w16, bias, None)?;
+    Ok((out, g.out_shape(x_shape.len())))
+}
+
+/// The NCDHW f32 route on a packed filter: cast + transpose in, the kernel of
+/// the plan, the transpose back with the split-K sum and the bias.
+fn igemm_run(
+    dev: &DeviceContext,
+    g: &ConvGeom,
+    x: &CudaSlice<f32>,
+    w16: &CudaSlice<half::bf16>,
+    bias: Option<&CudaSlice<f32>>,
+    plan: Option<IgemmPlan>,
+) -> Result<CudaSlice<f32>> {
+    let x16 = route_x_nhwc(dev, x, g)?;
     let (m, n) = (g.m(), g.n);
     let plan =
-        plan.unwrap_or_else(|| IgemmPlan::for_geom(&g, super::ops::sm_count(&dev), dev.sm_major));
+        plan.unwrap_or_else(|| IgemmPlan::for_geom(g, super::ops::sm_count(dev), dev.sm_major));
     let mut y = unsafe { dev.stream.alloc::<f32>((m * n * plan.splits).max(1)) }?;
     if plan.variant.tma {
         use cudarc::driver::DevicePtr;
@@ -1376,15 +1507,13 @@ pub fn conv3d_igemm_with(
             let (xp, _gx) = x16.device_ptr(&dev.stream);
             let (wp, _gw) = w16.device_ptr(&dev.stream);
             let mut y16v = y16.as_view_mut();
-            igemm_tma_launch(&dev, &plan, &g, xp, wp, &mut y, &mut y16v, 0)?;
+            igemm_tma_launch(dev, &plan, g, xp, wp, &mut y, &mut y16v, 0)?;
         }
         drop(y16);
         drop(x16);
-        drop(w16);
-        let out = route_y_nchw(&dev, &y, &g, plan.splits)?;
-        return Ok((out, g.out_shape(x_shape.len())));
+        return route_y_nchw(dev, &y, g, plan.splits, bias);
     }
-    let (func, cfg) = igemm_launch(&dev, &plan, &g, n)?;
+    let (func, cfg) = igemm_launch(dev, &plan, g, n)?;
     let i = |v: usize| v as i32;
     let (b, d, h, wd, c, od, oh, ow, nn) = (
         i(g.b),
@@ -1412,12 +1541,10 @@ pub fn conv3d_igemm_with(
     // The f32 route never asks for the bf16 epilogue; the kernel still binds a pointer.
     let mut y16 = unsafe { dev.stream.alloc::<half::bf16>(1) }?;
     super::kernels::launch!(dev.stream, func, cfg;
-        &x16, &w16, &mut y, &mut y16, &zero, &b, &d, &h, &wd, &c, &od, &oh, &ow, &nn,
+        &x16, w16, &mut y, &mut y16, &zero, &b, &d, &h, &wd, &c, &od, &oh, &ow, &nn,
         &kd, &kh, &kw, &sd, &sh, &sw, &pd, &ph, &pw, &one, &one, &one, &splits_i)?;
     drop(x16);
-    drop(w16);
-    let out = route_y_nchw(&dev, &y, &g, plan.splits)?;
-    Ok((out, g.out_shape(x_shape.len())))
+    route_y_nchw(dev, &y, g, plan.splits, bias)
 }
 
 /// The implicit GEMM on channels-last bf16 buffers (the LTX fast decoder,
@@ -1580,7 +1707,7 @@ pub fn conv3d_unfold_lt(
     drop(a16);
     drop(x16);
     drop(w16);
-    let out = route_y_nchw(&dev, &y, &g, 1)?;
+    let out = route_y_nchw(&dev, &y, &g, 1, None)?;
     Ok((out, g.out_shape(x_shape.len())))
 }
 

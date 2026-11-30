@@ -2772,6 +2772,28 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                 p: [0, 1, 1],
                 host_ref: true,
             },
+            // WO-3b-iv B1: the 1x1x1 shortcut convs the Wan path now sends to
+            // the implicit GEMM (one tap; K = C).
+            Shape {
+                tag: "small-1x1x1",
+                ci: 64,
+                co: 40,
+                dims: [1, 2, 9, 12],
+                k: [1, 1, 1],
+                s: [1, 1, 1],
+                p: [0, 0, 0],
+                host_ref: true,
+            },
+            Shape {
+                tag: "wan-shortcut-1x1x1",
+                ci: 384,
+                co: 192,
+                dims: [2, 3, 60, 104],
+                k: [1, 1, 1],
+                s: [1, 1, 1],
+                p: [0, 0, 0],
+                host_ref: false,
+            },
             Shape {
                 tag: "small-timeconv",
                 ci: 32,
@@ -2884,6 +2906,50 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                 p: [0, 1, 1],
                 host_ref: false,
             },
+            // The Wan 2.2 decoder's 2-D resample convs at 704 x 1280 (the
+            // gate's per-call log, `convgate-r2/12231e8-1130221143-610a`):
+            // 1024 -> 1024 at 88 x 160 and 176 x 320, 512 -> 512 at 352 x 640;
+            // plus a small N = 160 shape (partial N tiles) with a host reference.
+            Shape {
+                tag: "small-2d-n160",
+                ci: 64,
+                co: 160,
+                dims: [2, 1, 9, 20],
+                k: [1, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: true,
+            },
+            Shape {
+                tag: "wan22-resample2d-160",
+                ci: 1024,
+                co: 1024,
+                dims: [4, 1, 88, 160],
+                k: [1, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "wan22-resample2d-320",
+                ci: 1024,
+                co: 1024,
+                dims: [8, 1, 176, 320],
+                k: [1, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "wan22-resample2d-640",
+                ci: 512,
+                co: 512,
+                dims: [4, 1, 352, 640],
+                k: [1, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
             // LTX-2.5 fast decoder tiles (zero pad, replicate time padding done by the caller).
             Shape {
                 tag: "ltx-1024",
@@ -2955,6 +3021,10 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
             let xt = t(x_host.clone(), &x_shape)?;
             let wt = t(w_host.clone(), &w_shape)?;
             let (xd, wd) = (xt.device_slice().unwrap(), wt.device_slice().unwrap());
+            // WO-3b-iv B1: a per-channel bias for the folded-bias route.
+            let bias_host: Vec<f32> = (0..sh.co).map(|i| 0.25 + 0.5 * (i % 7) as f32).collect();
+            let bias_t = t(bias_host.clone(), &[sh.co])?;
+            let bias_ref = bias_t.device_slice().unwrap();
             type Run<'a> = Box<dyn Fn() -> anyhow::Result<(CudaSlice<f32>, Vec<usize>)> + 'a>;
             let (xs, ws, pd, st) = (&x_shape, &w_shape, &pad, &stride);
             let variant = |name: &'static str| -> Run<'_> {
@@ -2998,9 +3068,65 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
             for v in conv::IGEMM_VARIANTS {
                 routes.push((format!("igemm_{}", v.name), variant(v.name)));
             }
+            // WO-3b-iv B1: the packed filter with the bias folded into the
+            // output pass (compared against the reference plus the bias), and
+            // the rank-4 conv through the kd = 1 case (the Tensor path's route).
+            routes.push((
+                "igemm_bias".into(),
+                Box::new(move || {
+                    let w16 = conv::igemm_prepack_weight(wd, ws)?;
+                    Ok(conv::conv3d_igemm_prepacked(
+                        xd,
+                        xs,
+                        &w16,
+                        ws,
+                        Some(bias_ref),
+                        pd,
+                        st,
+                    )?)
+                }),
+            ));
+            if two_d {
+                // The Tensor path itself (`CudaTensor::conv2d`): under
+                // FASTVIDEO_CONV3D=igemm it takes the kd = 1 route, else cuDNN.
+                let (xt_ref, wt_ref) = (&xt, &wt);
+                routes.push((
+                    "tensor_conv2d".into(),
+                    Box::new(move || {
+                        let y = xt_ref.conv2d(wt_ref, None, pd[0], st[0])?;
+                        let slice = y
+                            .device_slice()
+                            .ok_or_else(|| anyhow::anyhow!("tensor conv2d: no device result"))?
+                            .clone();
+                        Ok((slice, y.shape.clone()))
+                    }),
+                ));
+                routes.push((
+                    "igemm_2d_as_3d".into(),
+                    Box::new(|| {
+                        // The Tensor path's rank-5 `d = 1` geometry on the
+                        // implicit GEMM itself (whatever the knob says).
+                        let x5 = [xs[0], xs[1], 1, xs[2], xs[3]];
+                        let w5 = [ws[0], ws[1], 1, ws[2], ws[3]];
+                        let (y, y5) = conv::conv3d_igemm(
+                            xd,
+                            &x5,
+                            wd,
+                            &w5,
+                            &[0, pd[0], pd[1]],
+                            &[1, st[0], st[1]],
+                        )?;
+                        Ok((y, vec![y5[0], y5[1], y5[3], y5[4]]))
+                    }),
+                ));
+            }
             // Reference output: cuDNN bf16 (kept on the device).
             let (y_ref, y_shape) = (routes[0].1)()?;
             let n_out: usize = y_shape.iter().product();
+            // The folded-bias route's reference: cuDNN bf16 plus the bias.
+            let y_ref_bias = CudaTensor::from_device_slice(y_ref.clone(), y_shape.clone())?
+                .add_bias(&bias_t, 1)?;
+            let y_ref_bias = y_ref_bias.device_slice().unwrap();
             let want_host = if sh.host_ref {
                 let (want, _) = ref_conv3d(
                     &x_host,
@@ -3059,7 +3185,21 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                 }
                 // The probes are timing only (wrong values by design).
                 let probe = name.contains("probe");
+                let biased = *name == "igemm_bias";
                 if let (Some(want), false) = (want_host.as_ref(), probe) {
+                    let want_b: Vec<f32>;
+                    let want = if biased {
+                        // NC(D)HW: the channel is the second dim.
+                        let inner: usize = y_shape[2..].iter().product();
+                        want_b = want
+                            .iter()
+                            .enumerate()
+                            .map(|(i, v)| v + bias_host[(i / inner) % sh.co])
+                            .collect();
+                        &want_b
+                    } else {
+                        want
+                    };
                     c.cmp(
                         &format!("conv_routes_{}_{name}_vs_host", sh.tag),
                         &down(&y)?,
@@ -3068,7 +3208,8 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                     )?;
                 }
                 if *name != "cudnn_bf16" && !probe {
-                    let (num, den) = ops::abs_diff_sums_device(&y, &y_ref)?;
+                    let reference = if biased { y_ref_bias } else { &y_ref };
+                    let (num, den) = ops::abs_diff_sums_device(&y, reference)?;
                     let rel_l1 = if den > 0.0 { num / den } else { num };
                     c.report.check(
                         &format!("conv_routes_{}_{name}_vs_cudnn_bf16", sh.tag),

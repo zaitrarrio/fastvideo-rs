@@ -324,8 +324,10 @@ process: the first read is cached).
 | `FASTVIDEO_BF16` | env, then profile | flag | `1` | once per process | runtime | `ffn_precision` | cuBLAS tf32/bf16 compute. On unless set to `0`. |
 | `FASTVIDEO_BF16_ACT` | env, then profile | flag: set: a default-on flag | on for H3, LTX-2 and Wan on a GPU, f32 on the CPU | once per process | runtime | `activation_precision` | DiT activations (and residual) as bf16, as the reference runs them. On by default for H3, LTX-2 and Wan on a GPU (Wan's UMT5 and VAE stay f32, FastVideo's fp32 precisions); `0` restores f32, `1` forces bf16 for every model. CPU runs keep f32. FastWan 1.3B 480x832x81 on RTX PRO 6000: denoise 2.50 → 1.96 s, LPIPS 0.107 vs f32 (see [ports/wan.md](ports/wan.md)). |
 | `FASTVIDEO_CACHE` | env | text: a directory (empty = unset) | `$XDG_CACHE_HOME/fastvideo`, else `~/.cache/fastvideo` | per load | LTX-2 | `cache` | Root of the LTX text-conditioning cache (`<root>/ltx2-text`). |
+| `FASTVIDEO_CONV2D_IGEMM` | env, then profile | flag | `1` | once per process | runtime | `kernel_choice` | Under `FASTVIDEO_CONV3D=igemm`, route a VAE's 2-D convolutions through the implicit GEMM too (`0` keeps them on cuDNN). |
 | `FASTVIDEO_CONV3D` | env, then profile | keyword | `auto` | once per process | runtime | `kernel_choice` | 3D convolution kernel (profile `[kernels] conv3d`). |
 | `FASTVIDEO_CONV3D_TIMED` | env, then profile | flag | `0` | once per process | runtime | `debug` | Time every 3D convolution and log it. |
+| `FASTVIDEO_CONV_BIAS_FUSED` | env, then profile | flag | `1` | once per process | runtime | `kernel_choice` | Fold a convolution's bias into the implicit GEMM's output pass (`0` adds it in a separate pass). |
 | `FASTVIDEO_CONV_BWD_DATA_NONDETERMINISTIC` | env, then profile | flag | `0` | per call | runtime | `debug` | Allow cuDNN's non-deterministic backward-data convolution algorithms. |
 | `FASTVIDEO_COSMOS3_GEN` | env | text: `auto` / empty, `resident`, `parked` / `park` (trimmed); anything else is an error | `auto` | per load | Cosmos3 | `residency` | Cosmos3 gen tower placement: `auto` parks it when the free memory does not cover it plus the decode headroom. |
 | `FASTVIDEO_COSMOS3_MLP_CHUNK` | env, then profile | usize: at least 1 | `8192` | per call | Cosmos3 | `memory` | Cosmos3 MLP rows per chunk. |
@@ -539,6 +541,7 @@ process: the first read is cached).
 | `FASTVIDEO_WAN_TEXT_CACHE` | env | text: a directory (trimmed), or `off` / `0` / `false` / `none` | `$XDG_CACHE_HOME/fastvideo/wan-text`, else `~/.cache/fastvideo/wan-text` | per load | Wan | `cache` | UMT5 prompt cache directory, or `off`. |
 | `FASTVIDEO_WAN_UNIPC_SIGMAS` | env | text: `fastvideo` / `double` / empty, `diffusers` / `single` / `sol` (trimmed, any case); anything else is an error | `fastvideo` | per load | Wan | `scheduler` | `fastvideo` (FastVideo's double-shifted flow-UniPC sigmas) or `diffusers` (Diffusers' single shift, the sol-engine Wan baselines). |
 | `FASTVIDEO_WAN_VAE` | env | text: `auto`, `full`, `taehv` (trimmed, any case) | `auto` | per load | Wan | `video_decoder` | `auto` (TAEHV for distilled presets when found), `full`, `taehv`. |
+| `FASTVIDEO_WAN_VAE_FAST` | env, then profile | flag | `0` | once per process | Wan | `video_decoder` | Full Wan VAE decode on the channels-last bf16 decoder pass (`wan/vae_fast.rs`: bf16 NDHWC activations in frame rings, the implicit GEMM's NDHWC entry) when `FASTVIDEO_CONV3D=igemm`; default off (WO-3b-iv B2, gated). |
 | `FASTVIDEO_WEIGHTS` | env | text: a directory | `--weights`, else the Hugging Face snapshot | per load | harness | `weights` | Weights root when `--weights` is not given. |
 | `FASTVIDEO_WRITER_TRACE` | env, then profile | flag | `0` | per generate | runtime | `trace` | Log the frame writer's timing. |
 

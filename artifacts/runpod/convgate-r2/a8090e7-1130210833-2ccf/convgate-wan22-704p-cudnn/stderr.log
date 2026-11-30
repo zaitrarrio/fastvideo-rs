@@ -1,0 +1,34 @@
+[fastvideo] cuda device=0 sm_120 kernels=Cubin(120) gemm=Bf16 resident=true sdpa=dense sdpa_chunk=1024 oxide=[bf16_128x128x128,bf16_128x256x128,bf16_256x128x128,bf16_128x128x256,f32_128x128x128] oxide_embedded=10
+[fastvideo] wan load: host peak RSS 36.2 GiB (eager dit)
+[INFO] wan/load {"dit_residency":"resident","mem_used_mib":21794,"moe":null,"seconds":34.696995827}
+[fastvideo] generate preset=fast_wan_2_2_ti2v_5b tiny=false 1280x704 frames=121 steps=3 dmd=true rcm=false latent=1x48x31x44x80 nvfp4=off resident=true cuda=true
+[fastvideo] denoise=dmd steps=3
+[fastvideo] sdpa: fused mma B=1 H=24 Sq=27280 Sk=27280 D=128
+[fastvideo] dmd step 1/3 t=1000 done in 1628ms
+[fastvideo] dmd step 2/3 t=757 done in 1506ms
+[fastvideo] dmd step 3/3 t=522 done in 1510ms
+[fastvideo] dmd 3 steps done in 4645ms
+[fastvideo] sdpa: device dense B=1 H=1 Sq=3520 Sk=3520 D=1024 query_chunk=3520
+[fastvideo] vae.decode done in 11864ms
+[fastvideo] video writer: 121 frames, png deferred (0 inline, 121 after the mp4 in 0.09s, 0.11 GiB, synced), ffmpeg feed blocked 0.32s, mp4 tail 0.05s, buffered peak 0.30 GiB of 85.15
+[fastvideo] wrote mp4 /fvscratch/runs/convgate-r2/a8090e7-1130210833-2ccf/convgate-wan22-704p-cudnn/frames/cold/output.mp4
+[fastvideo] wrote 121 png frames → /fvscratch/runs/convgate-r2/a8090e7-1130210833-2ccf/convgate-wan22-704p-cudnn/frames/cold (text 0.43s, denoise 4.65s, decode+mp4 13.67s, png 0.09s)
+[fastvideo] generate done in 18872ms
+[INFO] wan/cold_generation {"audio_generate_s":0.0,"audio_s":0.0,"decode_s":13.667029012,"decoder":"wan-vae","denoise_s":4.650242408,"step_s":[1.633026851,1.506619362,1.510467722],"text_cache":"miss","text_s":0.426555884,"total_s":18.872132616000002,"video_encode_s":0.054783065,"video_push_s":0.00008577000000000001,"video_rgb_s":0.09853948701331945,"video_vae_s":13.599767822265626,"video_wait_s":1.7422901960000001,"write_s":0.090842654}
+[fastvideo] generate preset=fast_wan_2_2_ti2v_5b tiny=false 1280x704 frames=121 steps=3 dmd=true rcm=false latent=1x48x31x44x80 nvfp4=off resident=true cuda=true
+[fastvideo] denoise=dmd steps=3
+[fastvideo] dmd step 1/3 t=1000 done in 1515ms
+[fastvideo] dmd step 2/3 t=757 done in 1516ms
+[fastvideo] dmd step 3/3 t=522 done in 1521ms
+[fastvideo] dmd 3 steps done in 4553ms
+[fastvideo] vae.decode done in 11818ms
+[fastvideo] video writer: 121 frames, png deferred (0 inline, 121 after the mp4 in 0.09s, 0.11 GiB, synced), ffmpeg feed blocked 0.33s, mp4 tail 0.05s, buffered peak 0.30 GiB of 85.08
+[fastvideo] wrote mp4 /fvscratch/runs/convgate-r2/a8090e7-1130210833-2ccf/convgate-wan22-704p-cudnn/frames/output.mp4
+[fastvideo] wrote 121 png frames → /fvscratch/runs/convgate-r2/a8090e7-1130210833-2ccf/convgate-wan22-704p-cudnn/frames (text 0.00s, denoise 4.55s, decode+mp4 13.62s, png 0.09s)
+[fastvideo] generate done in 18300ms
+[INFO] wan/timings {"audio_generate_s":0.0,"audio_s":0.0,"decode_s":13.619801296,"decoder":"wan-vae","denoise_s":4.554826685,"frames_sha256":"c4ee6a81c6889d848dafd515b4782aec0f7b46b8cb31ea8881a29fe82538b66b","peak_mib":60100,"step_s":[1.51623727,1.517013545,1.5213228399999998],"text_cache":"hit","text_s":0.002092344,"total_s":18.212790819000002,"video_encode_s":0.053520579,"video_push_s":0.00011304099999999999,"video_rgb_s":0.09187363001184079,"video_vae_s":13.558059631347653,"video_wait_s":1.7466560949999999,"write_s":0.087515927}
+wan gen default: total 18.21s (text 0.00s, denoise 4.55s, decode 13.62s) png 0.09s peak Some(60100) MiB frames c4ee6a81c6889d848dafd515b4782aec0f7b46b8cb31ea8881a29fe82538b66b
+[PASS] wan/frames {"decoded":121,"written":121} (limits {"expected":121})
+[PASS] wan/middle_frame_not_flat {"frame":"/fvscratch/runs/convgate-r2/a8090e7-1130210833-2ccf/convgate-wan22-704p-cudnn/frames/frame-060.png","mean":0.4156310733171464,"std":0.23625215870984692} (limits {"std_min":0.02})
+benchmark.json → /fvscratch/runs/convgate-r2/a8090e7-1130210833-2ccf/convgate-wan22-704p-cudnn/benchmark.json
+[PASS] stage wan → gpucheck-out/wan.json (72.7s)

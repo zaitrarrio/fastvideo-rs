@@ -1997,6 +1997,28 @@ impl CudaTensor {
             bias,
             &[padding, padding],
             &[stride.max(1), stride.max(1)],
+            false,
+        )
+    }
+
+    /// [`Self::conv2d`] for a VAE's 2-D convolution: under
+    /// `FASTVIDEO_CONV3D=igemm` it takes the implicit GEMM as the `kd = 1`
+    /// case (WO-3b-iv B1), while [`Self::conv2d`] stays on cuDNN, so the
+    /// knob never reaches the denoiser's patch embedding (the kernel's bf16
+    /// inputs change the denoising trajectory, not the decode's error).
+    pub fn conv2d_vae(
+        &self,
+        weight: &CudaTensor,
+        bias: Option<&CudaTensor>,
+        padding: usize,
+        stride: usize,
+    ) -> Result<CudaTensor> {
+        self.conv_nd(
+            weight,
+            bias,
+            &[padding, padding],
+            &[stride.max(1), stride.max(1)],
+            true,
         )
     }
 
@@ -2076,7 +2098,7 @@ impl CudaTensor {
         pad: [usize; 3],
         stride: [usize; 3],
     ) -> Result<CudaTensor> {
-        self.conv_nd(weight, bias, &pad, &stride)
+        self.conv_nd(weight, bias, &pad, &stride, false)
     }
 
     /// [`Self::conv3d`] with groups. Depthwise filters use `groups == channels`
@@ -2144,12 +2166,15 @@ impl CudaTensor {
         }
     }
 
+    /// `vae_2d`: a rank-4 conv may take the implicit GEMM under the knob
+    /// ([`Self::conv2d_vae`]); rank-5 convs always follow the knob.
     fn conv_nd(
         &self,
         weight: &CudaTensor,
         bias: Option<&CudaTensor>,
         pad: &[usize],
         stride: &[usize],
+        vae_2d: bool,
     ) -> Result<CudaTensor> {
         let spatial = self.rank().saturating_sub(2);
         if !(2..=3).contains(&spatial)
@@ -2186,6 +2211,14 @@ impl CudaTensor {
                     [stride[0], stride[1], stride[2]],
                 )
                 .map_err(|e| msg(e.to_string()))?
+            } else if vae_2d
+                && super::conv::conv3d_backend() == "igemm"
+                && super::conv::conv2d_igemm_enabled()
+            {
+                // WO-3b-iv B1: a VAE's 2-D conv is the 3-D kernel's `kd = 1`
+                // case, so the knob routes it too; `auto` keeps cuDNN.
+                super::conv::conv2d_as_3d(&x, &self.shape, &w, &weight.shape, pad, stride)
+                    .map_err(|e| msg(e.to_string()))?
             } else {
                 super::conv::cudnn_conv(&x, &self.shape, &w, &weight.shape, pad, stride)
                     .map_err(|e| msg(e.to_string()))?

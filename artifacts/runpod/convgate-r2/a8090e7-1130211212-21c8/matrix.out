@@ -1,0 +1,18 @@
+[21:12:17] [convgate-r2] lpips weights: /fvscratch/lpips
+[21:12:17] [convgate-r2] matrix start image=a72de133321452a9
+GPU 0: NVIDIA RTX PRO 6000 Blackwell Server Edition (UUID: GPU-1f2bb1be-5c53-4e67-f112-4b50bebd6b69)
+NVIDIA RTX PRO 6000 Blackwell Server Edition, 97887 MiB, 595.112.07
+[21:12:18] [convgate-r2] pod memory: cgroup v2 /sys/fs/cgroup, limit 179290 MiB, oom_kills 0
+[21:12:18] [convgate-r2] weights /fvscratch/weights: no volume (weights r2); 1 R2 trees (24.20 GB) fetched before the arms that read them, at most 24.20 GB on the container disk at once
+[21:12:18] [convgate-r2] r2: no python3 in the image: apt-get install python3 (r2-apt.log)
+[21:12:22] [convgate-r2] r2 convgate-wan22-704p-cudnn: fetch fastwan22-ti2v-5b@3e187042a324f6f5fb68fd22110a78725253de8f (24.20 GB) into /fvscratch/weights
+[21:12:41] [convgate-r2] r2 convgate-wan22-704p-cudnn: weights ready: 1 tree(s), 24.20 GB fetched in 18.5s (1305 MB/s); retries 0, bad parts 1, resumed parts 0, slow restarts 5
+[21:12:41] [convgate-r2] ▶ convgate-wan22-704p-cudnn  env FASTVIDEO_WAN_VAE=full FASTVIDEO_CONV3D=cudnn-bf16 /opt/fastvideo-rs/target/release/fv-gpucheck --mode fast wan gen --weights /fvscratch/weights/fastwan22-ti2v-5b --preset fast_wan_2_2_ti2v_5b --steps 3 --flow-shift 5.0 --fps 24 --seed 1024 --warm --height 704 --width 1280 --num-frames 121 --prompt A man in his thirties talking to the camera in a bright living room, medium close-up, natural expressions and hand gestures, soft window light. He says: <d>Hello, this was generated entirely in Rust.</d> --clip-dir /fvscratch/runs/convgate-r2/a8090e7-1130211212-21c8/convgate-wan22-704p-cudnn/frames  (wall cap 2370s; 0=none)
+[21:14:02] [convgate-r2] ok convgate-wan22-704p-cudnn  80s  /fvscratch/runs/convgate-r2/a8090e7-1130211212-21c8/convgate-wan22-704p-cudnn/stderr.log:wan gen default: total 18.22s (text 0.00s, denoise 4.55s, decode 13.62s) png 0.08s peak Some(60100) MiB frames c4ee6a81c6889d848dafd515b4782aec0f7b46b8cb31ea8881a29fe82538b66b
+[21:14:02] [convgate-r2] ram convgate-wan22-704p-cudnn: ram 28013 MiB of 179290 MiB, oom_kills 0
+[21:14:02] [convgate-r2] ▶ convgate-wan22-704p-igemm  env FASTVIDEO_WAN_VAE=full FASTVIDEO_CONV3D=igemm /opt/fastvideo-rs/target/release/fv-gpucheck --mode fast wan gen --weights /fvscratch/weights/fastwan22-ti2v-5b --preset fast_wan_2_2_ti2v_5b --steps 3 --flow-shift 5.0 --fps 24 --seed 1024 --warm --height 704 --width 1280 --num-frames 121 --prompt A man in his thirties talking to the camera in a bright living room, medium close-up, natural expressions and hand gestures, soft window light. He says: <d>Hello, this was generated entirely in Rust.</d> --clip-dir /fvscratch/runs/convgate-r2/a8090e7-1130211212-21c8/convgate-wan22-704p-igemm/frames  (wall cap 2289s; 0=none)
+[21:15:14] [convgate-r2] ok convgate-wan22-704p-igemm  71s  /fvscratch/runs/convgate-r2/a8090e7-1130211212-21c8/convgate-wan22-704p-igemm/stderr.log:wan gen default: total 17.32s (text 0.00s, denoise 4.57s, decode 12.70s) png 0.09s peak Some(59315) MiB frames 3f46c2f293969c0e5e8dd723ce8b3fe13a66a4255fb25edb9f9c60cc7a4de382
+[21:15:14] [convgate-r2] ram convgate-wan22-704p-igemm: ram 27623 MiB of 179290 MiB, oom_kills 0
+[21:15:18] [convgate-r2] compare convgate-wan22-704p-cudnn--convgate-wan22-704p-igemm exit=0 "psnr_mean":57.643090208825384 "max":0.0001683411138969368 "mean":0.0001473260477775785 
+[21:15:18] [convgate-r2] matrix done
+matrix_exit=0
