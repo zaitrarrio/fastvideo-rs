@@ -56,10 +56,12 @@ extern "C" __global__ void conv_nchw_to_nhwc_bf16(
 }
 
 // [splits][n, s, c] f32 -> [n, c, s] f32: the transpose back, summing the
-// split-K planes (`plane` = n * s * c elements each) in z order. Grid
-// (ceil(c/32), ceil(s/32), n).
+// split-K planes (`plane` = n * s * c elements each) in z order, plus the
+// per-channel bias when `has_bias` (WO-3b-iv B1: the conv's bias folded into
+// the pass that writes the output anyway). Grid (ceil(c/32), ceil(s/32), n).
 extern "C" __global__ void conv_nhwc_to_nchw_f32(
-    const float* __restrict__ y, float* __restrict__ out, long c, long s, long splits, long plane
+    const float* __restrict__ y, float* __restrict__ out, long c, long s, long splits, long plane,
+    const float* __restrict__ bias, int has_bias
 ) {
     __shared__ float tile[32][33];
     const long b = blockIdx.z;
@@ -71,6 +73,7 @@ extern "C" __global__ void conv_nhwc_to_nchw_f32(
         if (ss < s && cc < c) {
             const long off = ss * c + cc;
             for (long z = 0; z < splits; z++) v += yb[z * plane + off];
+            if (has_bias) v += bias[cc];
         }
         tile[j][threadIdx.x] = v;
     }

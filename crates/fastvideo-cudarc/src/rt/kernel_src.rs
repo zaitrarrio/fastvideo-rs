@@ -16,7 +16,7 @@ mod tests {
     /// `rt/kernels/conv_igemm.cu` (ADR-0024 WO-3a). Changing a kernel
     /// changes this on purpose; update it in the same commit.
     const KERNELS_CU_SHA256: &str =
-        "14afbca6ce7473b70aa040a0954d27493f0b878249d52a3c0870194ce837ff01";
+        "75f2e2b4e5257a621ac4f60f6bc0d0fa0336e2724d3a71353ac703f28fd89fa5";
 
     fn sha256_hex(bytes: &[u8]) -> String {
         Sha256::digest(bytes)

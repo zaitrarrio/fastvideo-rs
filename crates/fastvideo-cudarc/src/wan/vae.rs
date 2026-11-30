@@ -68,6 +68,18 @@ pub(super) struct CausalConv3d {
     bias: CudaTensor,
     stride: [usize; 3],
     pad: [usize; 3],
+    /// The implicit GEMM's bf16 `[N, K]` filter, packed on first use
+    /// (`FASTVIDEO_CONV3D=igemm`; WO-3b-iv B1: once per model, not per call).
+    packed: std::sync::Arc<std::sync::OnceLock<PackedFilter>>,
+}
+
+/// [`CausalConv3d::packed`]: the bf16 filter the implicit GEMM reads.
+struct PackedFilter(cudarc::driver::CudaSlice<half::bf16>);
+
+impl std::fmt::Debug for PackedFilter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "PackedFilter({} bf16)", self.0.len())
+    }
 }
 
 impl CausalConv3d {
@@ -85,6 +97,7 @@ impl CausalConv3d {
             bias: pinned(CudaTensor::zeros(&[out_c])),
             stride,
             pad,
+            packed: Default::default(),
         }
     }
 
@@ -110,7 +123,44 @@ impl CausalConv3d {
             )?),
             stride,
             pad,
+            packed: Default::default(),
         })
+    }
+
+    /// The conv on the implicit GEMM with this filter packed once and the
+    /// bias folded into the output pass (`FASTVIDEO_CONV3D=igemm`); `None`
+    /// when the knob is not `igemm` or a buffer is not on the device, and the
+    /// caller takes the Tensor route.
+    fn igemm(&self, x: &CudaTensor) -> Result<Option<CudaTensor>> {
+        if crate::rt::conv::conv3d_backend() != "igemm" {
+            return Ok(None);
+        }
+        let (Some(xd), Some(bd)) = (x.dev()?, self.bias.dev()?) else {
+            return Ok(None);
+        };
+        let packed = match self.packed.get() {
+            Some(p) => p,
+            None => {
+                let Some(wd) = self.weight.dev()? else {
+                    return Ok(None);
+                };
+                let p = crate::rt::conv::igemm_prepack_weight(&wd, &self.weight.shape)
+                    .map_err(|e| TensorError::Message(e.to_string()))?;
+                let _ = self.packed.set(PackedFilter(p));
+                self.packed.get().expect("just set")
+            }
+        };
+        let (y, shape) = crate::rt::conv::conv3d_igemm_prepacked(
+            &xd,
+            &x.shape,
+            &packed.0,
+            &self.weight.shape,
+            Some(&bd),
+            &[0, self.pad[1], self.pad[2]],
+            &self.stride,
+        )
+        .map_err(|e| TensorError::Message(e.to_string()))?;
+        Ok(Some(CudaTensor::from_dev_result(y, shape)?))
     }
 
     pub(super) fn forward(&self, xs: &CudaTensor) -> Result<CudaTensor> {
@@ -136,6 +186,9 @@ impl CausalConv3d {
             x = x.pad_zeros(2, pad_t, 0)?;
         }
         let conv = |x: &CudaTensor| {
+            if let Some(y) = self.igemm(x)? {
+                return Ok(y);
+            }
             x.conv3d(
                 &self.weight,
                 Some(&self.bias),
