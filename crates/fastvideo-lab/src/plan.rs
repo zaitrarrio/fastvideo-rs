@@ -136,20 +136,43 @@ pub enum TierWeights {
     /// `{weights}` is `<scratch>/weights`, the volume's trees linked in.
     #[serde(rename = "volume+r2")]
     VolumeR2,
+    /// No volume: every tree an arm reads is fetched from the R2 weights
+    /// store onto the container disk before the arm, so the pod runs in any
+    /// data centre with stock (`region = "any"`; ADR-0019 §16.11, owner
+    /// 2026-11-30). `{weights}` is `<scratch>/weights`, fetched trees only;
+    /// no `verify-weights.sh` preflight (`preflight` is empty).
+    #[serde(rename = "r2")]
+    R2,
 }
+
+/// The region of a tier that runs in any data centre with stock: only a
+/// `weights = "r2"` tier (no volume to be near) may name it.
+pub const ANY_REGION: &str = "any";
 
 impl TierWeights {
     pub fn as_str(self) -> &'static str {
         match self {
             TierWeights::Volume => "volume",
             TierWeights::VolumeR2 => "volume+r2",
+            TierWeights::R2 => "r2",
         }
     }
 
-    /// The pod's own weights source: the volume is mounted either way (the
-    /// R2 trees are the runner's, not fv-boot's).
+    /// Whether the tier's pod mounts the EU volume at `/workspace` (`volume`
+    /// and `volume+r2`); an `r2` tier mounts none.
+    pub fn mounts_volume(self) -> bool {
+        !matches!(self, TierWeights::R2)
+    }
+
+    /// The pod's own weights source: the volume when it is mounted (the
+    /// `volume+r2` R2 trees are the runner's, not fv-boot's); `r2` for an
+    /// `r2` tier, which fv-deploy's guard lets launch without a volume
+    /// (owner decision 2026-11-30).
     pub fn launch_source(self) -> WeightsSource {
-        WeightsSource::Volume
+        match self {
+            TierWeights::Volume | TierWeights::VolumeR2 => WeightsSource::Volume,
+            TierWeights::R2 => WeightsSource::R2,
+        }
     }
 }
 
@@ -168,7 +191,9 @@ pub struct Tier {
     pub gpu_count: u32,
     #[serde(default)]
     pub cloud: CloudType,
-    /// fv-control's region id (`eu`: the only one with a weights volume).
+    /// fv-control's region id (`eu`: the only one with a weights volume), or
+    /// `any` for a `weights = "r2"` tier (no volume: any data centre with
+    /// stock, ADR-0019 §16.11).
     pub region: String,
     pub image: ImageFlavour,
     /// Price cap ($/hr): a quote over it is never created; a pod billed over
@@ -188,11 +213,13 @@ pub struct Tier {
     /// Where the arms' weight trees come from: `volume` (the EU volume,
     /// mounted at `/workspace`, trees under `/workspace/weights`) or
     /// `volume+r2` (the volume's trees, and the rest fetched from the R2
-    /// weights store per arm, ADR-0019 §16); the registry's `hydrate` later
-    /// (§4).
+    /// weights store per arm, ADR-0019 §16) or `r2` (no volume: every tree
+    /// fetched from R2, any data centre, §16.11); the registry's `hydrate`
+    /// later (§4).
     pub weights: TierWeights,
     /// `verify-weights.sh` cells the pod checks at start into `weights.log`
-    /// (a report only: each arm gates on its own cell).
+    /// (a report only: each arm gates on its own cell). Empty on an `r2`
+    /// tier (no volume to check).
     #[serde(default)]
     pub preflight: Vec<String>,
     /// Fetch the tiny autoencoders (`fetch-tae.sh`) onto the container disk
@@ -271,11 +298,22 @@ impl Tiers {
                     "the runner drives one GPU (1)",
                 ));
             }
-            if t.region != fastvideo_manifest::deploy::EU_REGION {
+            // A tier that mounts the volume runs where the volume is; an
+            // `r2` tier mounts none and may run anywhere with stock
+            // (ADR-0019 §16.11, owner 2026-11-30).
+            let eu = t.region == fastvideo_manifest::deploy::EU_REGION;
+            if t.weights.mounts_volume() && !eu {
                 return Err(field(
                     file,
                     at("region"),
                     "only `eu` (the EU weights volume, CLAUDE.md)",
+                ));
+            }
+            if !t.weights.mounts_volume() && !eu && t.region != ANY_REGION {
+                return Err(field(
+                    file,
+                    at("region"),
+                    "`eu` or `any` (an r2 tier mounts no volume, ADR-0019 §16.11)",
                 ));
             }
             if !(t.max_usd_per_hr.is_finite() && t.max_usd_per_hr > 0.0) {
@@ -296,6 +334,13 @@ impl Tiers {
                     file,
                     at("min_ram_gb"),
                     "a positive whole number of GB per GPU (Runpod gpu.minRamPerGpu), or leave it out",
+                ));
+            }
+            if !t.weights.mounts_volume() && !t.preflight.is_empty() {
+                return Err(field(
+                    file,
+                    at("preflight"),
+                    "an r2 tier mounts no volume: no verify-weights.sh preflight (leave it empty)",
                 ));
             }
             if let Some(p) = t.preflight.iter().find(|p| !is_token(p)) {
@@ -2970,6 +3015,7 @@ cells = ["c1"]
         assert_eq!(r2.tiers[0].weights, TierWeights::VolumeR2);
         assert_eq!(r2.tiers[0].weights.as_str(), "volume+r2");
         assert_eq!(r2.tiers[0].weights.launch_source(), WeightsSource::Volume);
+        assert!(r2.tiers[0].weights.mounts_volume());
         assert_eq!(t.tiers[0].cloud, CloudType::Secure);
         assert_eq!(
             t.tiers[0].image.image("abcdef1"),
@@ -2984,11 +3030,7 @@ cells = ["c1"]
                 "weights = \"hub\"",
                 "unknown variant `hub`",
             ),
-            (
-                "weights = \"volume\"",
-                "weights = \"r2\"",
-                "unknown variant `r2`",
-            ),
+            ("region = \"eu\"", "region = \"any\"", "only `eu`"),
             ("max_usd_per_hr = 2.5", "max_usd_per_hr = 0.0", "positive"),
             ("name = \"t1\"", "name = \"T1\"", "not [a-z0-9]"),
         ] {
@@ -2997,6 +3039,48 @@ cells = ["c1"]
                 .to_string();
             assert!(e.contains(want), "{e} lacks {want}");
         }
+    }
+
+    /// `weights = "r2"` (ADR-0019 §16.11): no volume, so the tier may run in
+    /// `any` region (or `eu`), its launch source is `r2`, and it has no
+    /// `verify-weights.sh` preflight; a volume tier may not name `any`.
+    #[test]
+    fn an_r2_tier_mounts_no_volume_and_may_run_anywhere() {
+        let any = TIERS
+            .replace("weights = \"volume\"", "weights = \"r2\"")
+            .replace("region = \"eu\"", "region = \"any\"");
+        let t = Tiers::parse(&any, "tiers.toml").unwrap();
+        assert_eq!(t.tiers[0].weights, TierWeights::R2);
+        assert_eq!(t.tiers[0].weights.as_str(), "r2");
+        assert!(!t.tiers[0].weights.mounts_volume());
+        assert_eq!(t.tiers[0].weights.launch_source(), WeightsSource::R2);
+        assert_eq!(t.tiers[0].region, ANY_REGION);
+        let eu = TIERS.replace("weights = \"volume\"", "weights = \"r2\"");
+        assert_eq!(
+            Tiers::parse(&eu, "tiers.toml").unwrap().tiers[0].region,
+            "eu"
+        );
+        for (from, to, want) in [
+            ("region = \"any\"", "region = \"us\"", "`eu` or `any`"),
+            (
+                "cells = [\"c1\"]",
+                "preflight = [\"sol-h3\"]\ncells = [\"c1\"]",
+                "no verify-weights.sh preflight",
+            ),
+        ] {
+            let e = Tiers::parse(&any.replace(from, to), "tiers.toml")
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains(want), "{e} lacks {want}");
+        }
+        // A volume+r2 tier mounts the volume too: `any` is refused for it.
+        let e = Tiers::parse(
+            &any.replace("weights = \"r2\"", "weights = \"volume+r2\""),
+            "tiers.toml",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("only `eu`"), "{e}");
     }
 
     /// `min_ram_gb`: optional (absent: no floor, and the serialized tier

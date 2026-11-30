@@ -19,7 +19,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use fastvideo_lab::plan::Lab;
+use fastvideo_lab::plan::{Lab, TierWeights};
 use fastvideo_lab::run::{dry_run_lines, RunConfig};
 use fastvideo_lab::weights::{R2Setup, TreeSources};
 
@@ -35,11 +35,18 @@ fn fixture_path(name: &str) -> PathBuf {
         .join(name)
 }
 
-fn config(tier: &str) -> RunConfig {
+fn config(lab: &Lab, tier: &str) -> RunConfig {
     let mut c = RunConfig::new(tier, Path::new("/opt/fastvideo-rs"));
     c.work = "/workspace".into();
     c.scratch = "/fvscratch".into();
     c.tag = Some(TAG.into());
+    // An `r2` tier's pod mounts no volume (ADR-0019 §16.11): its sources
+    // are the R2 table alone, and its `{tae}` the container disk's copy.
+    if lab.tier(tier).expect("tier").weights == TierWeights::R2 {
+        let sources = TreeSources::load_r2_only(&repo_root()).expect("weights-r2.tsv");
+        c.r2 = Some(R2Setup::new(sources, &c.scratch, None));
+        return c;
+    }
     c.tae_dir = Some("/workspace/weights/auxiliary/tae".into());
     let sources = TreeSources::load(&repo_root()).expect("volumes.sh, weights-r2.tsv");
     c.r2 = Some(R2Setup::new(sources, &c.scratch, None));
@@ -80,7 +87,7 @@ fn own_tiers_are_tiers_in_no_other_list_with_a_pod_body_golden() {
 fn own_tier_dry_runs_equal_their_goldens() {
     let lab = Lab::load(&repo_root()).expect("lab/ parses");
     for t in common::own_tiers() {
-        let cfg = config(&t);
+        let cfg = config(&lab, &t);
         let (_, cells) = lab.resolve(&t, None).expect("tier");
         let steps = Lab::steps(&cells, &cfg.bin, &cfg.paths()).expect("render");
         let ours = dry_run_lines(&cfg, &steps);

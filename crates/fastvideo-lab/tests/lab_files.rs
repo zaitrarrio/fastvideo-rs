@@ -533,7 +533,9 @@ fn every_cell_file_belongs_to_exactly_one_tier() {
     // in the script's order. It shares exactly ltxvae's cells. And `hd5`
     // (§22, S2) is FV_PROMPTS=scripts/gpu/prompts-hd5.json runpod-matrix.sh
     // hd, whose 10 s arms that setting does not reach: it shares exactly hd's
-    // `hd-10s`. No other tier shares any.
+    // `hd-10s`. And `convgate-r2` (ADR-0019 §16.11) is the convgate tier's
+    // Wan cell alone on a pod with no volume: it shares exactly
+    // `convgate-wan22-704p`. No other tier shares any.
     let lab = Lab::load(&repo_root()).expect("lab/ parses");
     let cells = |t: &str| -> Vec<&str> {
         lab.tier(t)
@@ -565,12 +567,26 @@ fn every_cell_file_belongs_to_exactly_one_tier() {
             .collect::<Vec<_>>(),
         ["ltxvae-gen-4k5s", "ltxvae-gen-1080p20s"]
     );
+    let convgate_r2 = cells("convgate-r2");
+    assert_eq!(
+        convgate_r2,
+        ["convgate-wan22-704p"],
+        "convgate-r2: the Wan cell alone"
+    );
+    assert!(
+        cells("convgate").contains(&"convgate-wan22-704p"),
+        "convgate-r2 shares convgate's Wan cell"
+    );
+    assert_eq!(
+        lab.tier("convgate-r2").expect("convgate-r2").weights,
+        TierWeights::R2
+    );
     let mut seen = BTreeSet::new();
     for t in lab
         .tiers
         .tiers
         .iter()
-        .filter(|t| t.name != "ltxvae-gen" && t.name != "hd5")
+        .filter(|t| t.name != "ltxvae-gen" && t.name != "hd5" && t.name != "convgate-r2")
     {
         for c in t.all_cells() {
             assert!(

@@ -425,9 +425,26 @@ fn region_guard_eu_volume_only() {
     let mut none = ok.clone();
     none.placement.volume = None;
     assert!(matches!(check_region(&none), Err(GuardError::Region(_))));
+    // Weights source r2 (owner decision 2026-11-30, ADR-0019 §16.11): no
+    // volume, any data centres (none included); with the volume still
+    // mounted it is refused, and a `us` region stays refused.
     let mut r2 = ok;
     r2.weights = crate::provider::WeightsSource::R2;
     assert!(matches!(check_region(&r2), Err(GuardError::Region(_))));
+    r2.placement.volume = None;
+    assert_eq!(check_region(&r2), Ok(()));
+    r2.placement.data_centers = Vec::new();
+    r2.placement.region = None;
+    assert_eq!(check_region(&r2), Ok(()));
+    r2.placement.data_centers = vec!["EUR-IS-1".into(), "CA-MTL-3".into()];
+    assert_eq!(check_region(&r2), Ok(()));
+    r2.placement.region = Some("us".into());
+    assert!(matches!(check_region(&r2), Err(GuardError::UsGone(_))));
+    // Any other source still needs the volume.
+    let mut hub = r2;
+    hub.placement.region = None;
+    hub.weights = crate::provider::WeightsSource::Hub;
+    assert!(matches!(check_region(&hub), Err(GuardError::Region(_))));
 }
 
 #[test]

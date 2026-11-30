@@ -189,7 +189,9 @@ changes the dry-run fixture in the same PR. `runpod-http.sh` refuses `run` / `al
 in-tree implicit GEMM (`FASTVIDEO_CONV3D=igemm`) against cuDNN, frames compared: the LTX-2.5 fast decoder at
 1080p20s (`convgate-ltx-1080p20s`, `ltx2 vae-bench`) and FastWan2.2 TI2V-5B at 704x1280x121 with the full Wan 2.2
 VAE (`convgate-wan22-704p`, `wan gen` at 3 steps, which reports the decode time apart from the denoise; its tree
-is R2-only, so the tier's weights are `volume+r2`).
+is R2-only, so the tier's weights are `volume+r2`). `convgate-r2` is that Wan cell alone on a pod with **no volume**
+(`weights = "r2"`, `region = "any"`, [below](#weights-from-r2-alone-r2-any-data-centre)): the Wan decode gate runnable in any data
+centre with a PRO 6000 in stock, for when `EU-RO-1` has none (owner, 2026-11-30).
 
 ### `runpod-http.sh` for a retired tier
 
@@ -905,6 +907,19 @@ tree from the R2 weights store onto the container disk, right before the first a
 
 The full gold run, its smoke run and the cost: ADR-0019 §16.7 (about 1.5-3.1 h, $3.70-$7.70, at most $9.96 at the 4 h
 cap).
+
+## Weights from R2 alone: `r2`, any data centre
+
+Design: [ADR-0019 §16.11](../adr/0019-fv-lab.md#1611-weights--r2-no-volume-any-data-centre-2026-11-30) (owner,
+2026-11-30). A tier's `weights = "r2"` mounts no volume: every tree its arms read is fetched from the R2 weights store
+as a `volume+r2` tier fetches the trees the volume lacks (same per-arm plan, cap, key references, idle watchdog and
+disk rule), and nothing is linked from `/workspace/weights`. Because no volume pins the pod to `EU-RO-1`, the tier's
+`region` may be `any`: the pod body has no `mounts` and no `dataCenterIds`, and Runpod places it wherever the GPU is
+in stock (`eu` keeps `EU-RO-1`). fv-deploy's region guard accepts such a launch (weights source `r2`, no volume) and
+refuses every other Runpod launch without the EU volume, as before. The start command skips the volume's tree listing
+and the `verify-weights.sh` preflight (`preflight` must be empty); a tree `weights-r2.tsv` does not publish skips its
+arm (`weights incomplete`). The only such tier is `convgate-r2` (`fv-lab pod up --sha <7> --family convgate-r2`); its
+pod body golden is `runpod-http.sh plan` with `RUNPOD_NO_VOLUME=1`.
 
 ## Keeping it equal to the scripts
 

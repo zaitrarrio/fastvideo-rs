@@ -243,10 +243,13 @@ impl RunConfig {
     /// A `volume+r2` run reads the marker on the volume itself: the merged
     /// root's link to it is made when the run starts, after the command
     /// lines are rendered, and the volume arms read the volume's
-    /// `auxiliary/tae` through it (ADR-0019 §16.3).
+    /// `auxiliary/tae` through it (ADR-0019 §16.3). An `r2` run (§16.11)
+    /// has no volume: its merged root's own marker, as a `volume` run's.
     pub fn tae(&self) -> PathBuf {
         let marker = match (&self.r2, &self.aux_dir) {
-            (Some(_), None) => self.volume_weights().join("auxiliary/tae/.complete"),
+            (Some(r), None) if r.sources.volume_backed() => {
+                self.volume_weights().join("auxiliary/tae/.complete")
+            }
             _ => self.aux().join("tae/.complete"),
         };
         match &self.tae_dir {
@@ -378,13 +381,21 @@ pub fn dry_run_lines(cfg: &RunConfig, steps: &[Step]) -> Vec<String> {
     out
 }
 
-/// `weights <root>: …`: a `volume+r2` run's weights, logged at its start.
+/// `weights <root>: …`: a `volume+r2` (or `r2`: no volume) run's weights,
+/// logged at its start.
 fn weights_line(cfg: &RunConfig, r: &R2Setup, p: &WeightsPlan) -> String {
+    let volume = if r.sources.volume_backed() {
+        format!(
+            "{} volume trees linked from {}",
+            r.sources.link_roots().len(),
+            cfg.volume_weights().display()
+        )
+    } else {
+        "no volume (weights r2)".to_owned()
+    };
     format!(
-        "weights {}: {} volume trees linked from {}; {} R2 trees ({}) fetched before the arms that read them, at most {} on the container disk at once",
+        "weights {}: {volume}; {} R2 trees ({}) fetched before the arms that read them, at most {} on the container disk at once",
         r.root.display(),
-        r.sources.link_roots().len(),
-        cfg.volume_weights().display(),
         p.fetched_trees().len(),
         gb(p.fetch_bytes),
         gb(p.peak_bytes),
@@ -1072,7 +1083,8 @@ impl Runner {
 
     /// A `volume+r2` run's merged root (`<scratch>/weights`): one symlink per
     /// volume tree into `<work>/weights` (the volume is only read), made
-    /// once; the fetched trees land beside them.
+    /// once; the fetched trees land beside them. An `r2` run's sources have
+    /// no volume trees (ADR-0019 §16.11): the root alone, no link.
     fn link_volume(&self) -> Result<(), RunError> {
         let Some(r) = &self.cfg.r2 else {
             return Ok(());
@@ -3098,10 +3110,14 @@ mod tests {
         let mut c = RunConfig::new("sfstream", Path::new("/opt/fastvideo-rs"));
         c.work = dir.join("work");
         c.scratch = dir.join("scratch");
+        // A volume+r2 tier's sources always hold the volume's trees
+        // (`TreeSources::load` refuses an empty list); without any they
+        // would be an r2 tier's.
         let sources = crate::weights::TreeSources {
-            volume: Vec::new(),
+            volume: vec!["auxiliary/tae".into()],
             r2: std::collections::BTreeMap::new(),
         };
+        assert!(sources.volume_backed());
         c.r2 = Some(crate::weights::R2Setup::new(sources, &c.scratch, None));
         let merged = dir.join("scratch/weights");
         assert_eq!(c.weights(), merged);
@@ -3127,6 +3143,40 @@ mod tests {
         // FV_TAE_DIR wins over everything.
         c.tae_dir = Some("/t".into());
         assert_eq!(c.tae(), Path::new("/t"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `RunConfig::tae` on an `r2` run (ADR-0019 §16.11): no volume, so the
+    /// volume's marker is never consulted (a stray `<work>/weights` copy
+    /// does not count); the merged root's own `auxiliary/tae/.complete`
+    /// (fetched from R2) does, else `<scratch>/tae`.
+    #[test]
+    fn an_r2_run_never_reads_the_volumes_tae_marker() {
+        let dir = std::env::temp_dir().join(format!("fv-lab-r2-only-tae-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut c = RunConfig::new("convgate-r2", Path::new("/opt/fastvideo-rs"));
+        c.work = dir.join("work");
+        c.scratch = dir.join("scratch");
+        let sources = crate::weights::TreeSources {
+            volume: Vec::new(),
+            r2: crate::weights::parse_r2_table("auxiliary/tae\tr\t4\t5\tsha\tdir\n").unwrap(),
+        };
+        assert!(!sources.volume_backed());
+        c.r2 = Some(crate::weights::R2Setup::new(sources, &c.scratch, None));
+        let merged = dir.join("scratch/weights");
+        assert_eq!(c.weights(), merged);
+        assert_eq!(c.tae(), dir.join("scratch/tae"));
+        let vol = dir.join("work/weights/auxiliary/tae");
+        std::fs::create_dir_all(&vol).unwrap();
+        std::fs::write(vol.join(".complete"), "").unwrap();
+        assert_eq!(
+            c.tae(),
+            dir.join("scratch/tae"),
+            "the volume's marker is not read"
+        );
+        std::fs::create_dir_all(merged.join("auxiliary/tae")).unwrap();
+        std::fs::write(merged.join("auxiliary/tae/.complete"), "").unwrap();
+        assert_eq!(c.tae(), merged.join("auxiliary/tae"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

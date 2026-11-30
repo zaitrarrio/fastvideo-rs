@@ -70,7 +70,7 @@ fn pod_body_equals_runpod_http_sh_but_the_runner() {
         // Difference 2.
         let env = match tier.weights {
             TierWeights::Volume => json!({}),
-            TierWeights::VolumeR2 => {
+            TierWeights::VolumeR2 | TierWeights::R2 => {
                 let refs = r2_env_refs();
                 assert!(refs.values().all(|v| v.starts_with("{{ RUNPOD_SECRET_")));
                 json!(refs)
@@ -81,7 +81,7 @@ fn pod_body_equals_runpod_http_sh_but_the_runner() {
             Some(env),
             "{family}"
         );
-        r2_tiers += usize::from(tier.weights == TierWeights::VolumeR2);
+        r2_tiers += usize::from(tier.weights != TierWeights::Volume);
         assert_eq!(
             ours["gpu"].get("minRamPerGpu").and_then(Value::as_u64),
             tier.min_ram_gb.map(u64::from),
@@ -110,7 +110,32 @@ fn pod_body_equals_runpod_http_sh_but_the_runner() {
             1,
             "{family}: the runner line moved"
         );
-        theirs["cmd"][2] = Value::String(cmd.replace(&script, &lab_run));
+        let mut cmd = cmd.replace(&script, &lab_run);
+        // Difference 3: an `r2` tier's pod mounts no volume (ADR-0019
+        // §16.11; the script's RUNPOD_NO_VOLUME=1 body, with no `mounts` and
+        // no `dataCenterIds`), and its start command has no tree listing
+        // and no `verify-weights.sh` preflight where the script's has
+        // both; nothing else of the command differs.
+        if tier.weights == TierWeights::R2 {
+            assert!(theirs.get("mounts").is_none(), "{family}: no volume");
+            assert!(
+                theirs.get("dataCenterIds").is_none(),
+                "{family}: any data centre"
+            );
+            let block = "( cd /workspace/weights && for d in *; do echo \"== $d\"; find -L \"$d\" -maxdepth 3 \\( -name '*.safetensors' -o -name '*.json' \\) -printf '%s %p\\n' 2>/dev/null | head -60; done ) >\"$OUT/tree.txt\" 2>&1\n\
+# A pod script (FV_POD_SCRIPT) gates each of its cells on its own trees.\n\
+if [ -z \"\" ]; then\n\
+FV_WEIGHTS=/workspace/weights bash /opt/fastvideo-rs/scripts/gpu/verify-weights.sh fasth3-8step fasth3-4step-vsa fasth3-4step-dense sol-h3 sol-h3-spark ltx25-two-stage >\"$OUT/weights.log\" 2>&1\n\
+echo \"exit=$?\" >>\"$OUT/weights.log\"\n\
+fi\n";
+            assert_eq!(cmd.matches(block).count(), 1, "{family}: the volume block");
+            cmd = cmd.replace(
+                block,
+                "# No volume (weights = \"r2\", docs/adr/0019-fv-lab.md §16.11): no tree listing, no preflight;\n\
+# the runner fetches each arm's trees from R2 and gates on them.\n",
+            );
+        }
+        theirs["cmd"][2] = Value::String(cmd);
         restored += usize::from(common::restored_tier(family).is_some());
         if ours != theirs {
             let a = ours["cmd"][2].as_str().unwrap_or("");
@@ -130,10 +155,11 @@ fn pod_body_equals_runpod_http_sh_but_the_runner() {
     // read R2 trees (ADR-0019 §16, §21, §22 S3, S4, S5, S6), and the 20
     // sol-bench tiers but a1 / a3 (§23); every other tier's pod is unchanged.
     // The variants and convgate tiers (fv-lab's own, FV_LAB_OWN) fetch Wan
-    // trees (and the Plug adapters) from R2 too.
+    // trees (and the Plug adapters) from R2 too, and convgate-r2 (weights
+    // `r2`, §16.11) fetches its one tree with no volume at all.
     assert_eq!(
-        r2_tiers, 28,
-        "six volume+r2 tiers (gold, oracle-r2, serve-engine, sfstream, mmaudio, wan), 20 sol-bench tiers, variants and convgate"
+        r2_tiers, 29,
+        "six volume+r2 tiers (gold, oracle-r2, serve-engine, sfstream, mmaudio, wan), 20 sol-bench tiers, variants and convgate, and the r2 tier convgate-r2"
     );
     // The sol-bench tiers' pods (ADR-0019 §23): the TAE fetch skipped (tae =
     // false), the self-delete at the 3900 s cap, the 3300 s cell cap; a
