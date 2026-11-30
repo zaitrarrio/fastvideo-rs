@@ -686,3 +686,41 @@ groups, a persistent schedule, the 24 × 24 latent stages).
   narrow-latent work under 2; the kernel's own 1.13× against cuDNN's
   same-tile kernel is the lever, outside this WO. Proposed: B first, C1
   with it; C2 and D after B's measurements, kernel round 4 as its own WO.
+
+## WO-3b-iv B1: the packed filter, the bias in the output pass, the 2-D convs on the knob (2026-11-30)
+
+B1 (d17c188, PR #261) makes three changes to the Wan path under
+`FASTVIDEO_CONV3D=igemm`: `CausalConv3d` packs its filter once and runs
+`conv3d_igemm_prepacked` (no repack per call), the bias is added in the
+output transpose (`conv_nhwc_to_nchw_f32`, `has_bias`) instead of a separate
+pass, and `Tensor::conv_nd` sends a rank-4 conv through the kernel as the
+`kd = 1` case instead of cuDNN TF32. Two switches bisect it:
+`FASTVIDEO_CONV2D_IGEMM=0` (rank-4 convs stay on cuDNN) and
+`FASTVIDEO_CONV_BIAS_FUSED=0` (the bias in its own pass).
+
+### The convgate-r2 Wan gate (FastWan2.2 TI2V-5B 704 × 1280 × 121, RTX PRO 6000, no volume)
+
+| record | 2-D on igemm | bias fused | cuDNN decode | igemm decode | ratio | LPIPS vs cuDNN | frames |
+|---|---|---|---|---|---|---|---|
+| `convgate-r2/42266d2-1130201813-5d32` | yes | yes | 13.89 s | 12.40 s | 0.89× | 0.069 (PSNR 23.3 dB) | **wrong** |
+| `convgate-r2/a8090e7-1130205828-2d0c` | no | no | — | — | — | 1.5e-4 | right |
+| `convgate-r2/a8090e7-1130210833-2ccf` | yes | no | — | — | — | 0.069 | **wrong** |
+| `convgate-r2/a8090e7-1130211212-21c8` | no | yes | 13.69 s | 12.72 s | 0.93× | 1.5e-4 | right |
+
+The cuDNN arm's frames are byte-identical to the earlier gates
+(`convgate/5f102c3-…`, `convgate/ba19614-1130191911-5ff7`), so the reference
+is stable; the packed filter and the fused bias are correct in the model and
+give 0.93× (from 0.97×); the 2-D convs on the kernel break the frames.
+
+### What conv_routes says (kernels group, `FASTVIDEO_CONV3D=igemm`, `rtx6000/103f052-11302131`)
+
+Every route passes on every shape, including the Wan 2-D resample
+geometries and the Tensor path itself (`CudaTensor::conv2d` under the knob,
+route `tensor_conv2d`): `igemm_bias` (packed filter + fused bias) is within
+8e-4 rel-L1 of cuDNN bf16 plus the bias on all 25 shapes, and `igemm_2d_as_3d`
+/ `tensor_conv2d` within 1.4e-3 on the 2-D ones. The 1 × 1 × 1 shortcut
+convs, which B1 also sends to the kernel, pass (`small-1x1x1`,
+`wan-shortcut-1x1x1`). The first conv_routes shapes used output widths of
+128 / 192 / 256; the decoder's real 2-D convs are 640 → 320 (88 × 160),
+320 → 160 (176 × 320 and 352 × 640), added as `wan22-resample2d-*` and
+`small-2d-n160` (b991425).
