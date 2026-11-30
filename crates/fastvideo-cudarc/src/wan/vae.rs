@@ -8,6 +8,12 @@ use super::weights::{self, WeightMap};
 
 pub(super) const CACHE_T: usize = 2;
 
+/// The channels-last bf16 decoder pass (WO-3b-iv B2): `FASTVIDEO_WAN_VAE_FAST=1`
+/// with `FASTVIDEO_CONV3D=igemm`. A child module so it reads the decoder's
+/// weights in place.
+#[path = "vae_fast.rs"]
+pub mod fast;
+
 /// Weights live on the device (a no-op on CPU runs). An upload failure here is
 /// fatal: there is no host path to continue on.
 pub(super) fn pinned(mut t: CudaTensor) -> CudaTensor {
@@ -70,6 +76,7 @@ pub(super) struct CausalConv3d {
     pad: [usize; 3],
     /// The implicit GEMM's bf16 `[N, K]` filter, packed on first use
     /// (`FASTVIDEO_CONV3D=igemm`; WO-3b-iv B1: once per model, not per call).
+    #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
     packed: std::sync::Arc<std::sync::OnceLock<PackedFilter>>,
 }
 
@@ -143,6 +150,14 @@ impl CausalConv3d {
         Ok(None)
     }
 
+    /// The implicit GEMM's bf16 `[N, K]` filter (`[N, kd, kh, kw, c]`: the
+    /// NDHWC filter the channels-last entry reads too), packed on first use;
+    /// `None` when the weight is not on the device.
+    #[cfg(feature = "cuda")]
+    pub(super) fn packed_filter(&self) -> Result<Option<&cudarc::driver::CudaSlice<half::bf16>>> {
+        packed_filter(&self.packed, &self.weight)
+    }
+
     /// See the `cuda` build's [`CausalConv3d::igemm`].
     #[cfg(feature = "cuda")]
     fn igemm(&self, x: &CudaTensor) -> Result<Option<CudaTensor>> {
@@ -152,23 +167,14 @@ impl CausalConv3d {
         let (Some(xd), Some(bd)) = (x.dev()?, self.bias.dev()?) else {
             return Ok(None);
         };
-        let packed = match self.packed.get() {
-            Some(p) => p,
-            None => {
-                let Some(wd) = self.weight.dev()? else {
-                    return Ok(None);
-                };
-                let p = crate::rt::conv::igemm_prepack_weight(&wd, &self.weight.shape)
-                    .map_err(|e| TensorError::Message(e.to_string()))?;
-                let _ = self.packed.set(PackedFilter(p));
-                self.packed.get().expect("just set")
-            }
+        let Some(packed) = self.packed_filter()? else {
+            return Ok(None);
         };
         let fused = crate::rt::conv::conv_bias_fused_enabled();
         let (y, shape) = crate::rt::conv::conv3d_igemm_prepacked(
             &xd,
             &x.shape,
-            &packed.0,
+            packed,
             &self.weight.shape,
             fused.then_some(&bd),
             &[0, self.pad[1], self.pad[2]],
@@ -242,6 +248,25 @@ impl CausalConv3d {
         let refs: Vec<&CudaTensor> = pieces.iter().collect();
         CudaTensor::cat(&refs, 2)
     }
+}
+
+/// [`CausalConv3d::packed`] / [`Resample::packed`]: the `[oc, ic, (kd,) kh,
+/// kw]` f32 filter as the implicit GEMM's bf16 `[N, K]`, packed once.
+#[cfg(feature = "cuda")]
+fn packed_filter<'a>(
+    slot: &'a std::sync::OnceLock<PackedFilter>,
+    weight: &CudaTensor,
+) -> Result<Option<&'a cudarc::driver::CudaSlice<half::bf16>>> {
+    if let Some(p) = slot.get() {
+        return Ok(Some(&p.0));
+    }
+    let Some(wd) = weight.dev()? else {
+        return Ok(None);
+    };
+    let p = crate::rt::conv::igemm_prepack_weight(&wd, &weight.shape)
+        .map_err(|e| TensorError::Message(e.to_string()))?;
+    let _ = slot.set(PackedFilter(p));
+    Ok(slot.get().map(|p| &p.0))
 }
 
 /// Largest conv input or output (elements) handed to cuDNN in one call:
@@ -489,6 +514,10 @@ pub(super) struct Resample {
     conv_w: CudaTensor,
     conv_b: CudaTensor,
     time_conv: Option<CausalConv3d>,
+    /// The spatial conv's filter as the implicit GEMM's bf16 `[N, K]`
+    /// (`[N, kh, kw, c]`), packed on first use by the channels-last pass.
+    #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+    packed: std::sync::Arc<std::sync::OnceLock<PackedFilter>>,
 }
 
 impl Resample {
@@ -510,6 +539,7 @@ impl Resample {
             conv_w: pinned(CudaTensor::zeros(&[out, dim, 3, 3])),
             conv_b: pinned(CudaTensor::zeros(&[out])),
             time_conv,
+            packed: Default::default(),
         }
     }
 
@@ -545,7 +575,14 @@ impl Resample {
                 &[out],
             )?),
             time_conv,
+            packed: Default::default(),
         })
+    }
+
+    /// The spatial 3x3 conv's packed filter (see [`CausalConv3d::packed_filter`]).
+    #[cfg(feature = "cuda")]
+    pub(super) fn packed_filter(&self) -> Result<Option<&cudarc::driver::CudaSlice<half::bf16>>> {
+        packed_filter(&self.packed, &self.conv_w)
     }
 
     pub(super) fn forward(
@@ -1191,6 +1228,10 @@ impl AutoencoderKlWan {
         sink: &mut dyn FnMut(usize, &CudaTensor) -> Result<()>,
     ) -> Result<CudaTensor> {
         let z = self.post_quant.forward(latents)?;
+        #[cfg(feature = "cuda")]
+        if fast::active(&self.decoder) {
+            return self.decode_streaming_fast(&z, sink);
+        }
         let t = z.dim(2)?;
         let mut cache = FeatCache::new();
         let mut frames = Vec::with_capacity(t);
@@ -1234,6 +1275,49 @@ impl AutoencoderKlWan {
         }
         let refs: Vec<&CudaTensor> = frames.iter().collect();
         CudaTensor::cat(&refs, 2)
+    }
+
+    /// [`decode_streaming_f32`](Self::decode_streaming_f32) on the
+    /// channels-last bf16 pass (`fast`): the same chunking (latent frame 0
+    /// alone, then `FASTVIDEO_VAE_CHUNK`), each chunk's `[f, 3, H, W]` f32
+    /// frames to the sink as the kernel wrote them, the `[1, 3, F, H, W]`
+    /// tensor assembled at the end.
+    #[cfg(feature = "cuda")]
+    fn decode_streaming_fast(
+        &self,
+        z: &CudaTensor,
+        sink: &mut dyn FnMut(usize, &CudaTensor) -> Result<()>,
+    ) -> Result<CudaTensor> {
+        let t = z.dim(2)?;
+        let chunk = super::envflag::usize_flag("FASTVIDEO_VAE_CHUNK", 2).max(1);
+        let mut state = fast::State::new();
+        let mut frames = Vec::with_capacity(t);
+        let mut i = 0usize;
+        let mut emitted = 0usize;
+        while i < t {
+            let n = if i == 0 { 1 } else { chunk.min(t - i) };
+            let zi = z.narrow(2, i, n)?;
+            let piece = fast::decode_chunk(
+                &self.decoder,
+                &zi,
+                &mut state,
+                i == 0,
+                self.cfg.patch_size.max(1),
+            )?;
+            sink(emitted, &piece)?;
+            emitted += piece.shape[0];
+            frames.push(piece);
+            i += n;
+        }
+        let refs: Vec<&CudaTensor> = frames.iter().collect();
+        let all = CudaTensor::cat(&refs, 0)?;
+        let [f, c, hh, ww] = all.shape[..] else {
+            return Err(TensorError::Message(format!(
+                "fast decode: {:?}",
+                all.shape
+            )));
+        };
+        all.permute(&[1, 0, 2, 3])?.reshape(vec![1, c, f, hh, ww])
     }
 }
 
