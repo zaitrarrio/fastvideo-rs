@@ -378,8 +378,15 @@ mod device {
         p
     }
 
-    fn cfg_n(n: usize) -> LaunchConfig {
-        LaunchConfig::for_num_elems(n.max(1) as u32)
+    /// One thread per element; an error, not a silent truncation, past the
+    /// grid's 32-bit element count (a large `FASTVIDEO_VAE_CHUNK` at 1080p).
+    fn cfg_n(n: usize) -> Result<LaunchConfig> {
+        let n = u32::try_from(n.max(1)).map_err(|_| {
+            msg(format!(
+                "wan vae fast: {n} elements in one launch, more than u32"
+            ))
+        })?;
+        Ok(LaunchConfig::for_num_elems(n))
     }
 
     /// A pinned f32 weight's device address.
@@ -409,8 +416,10 @@ mod device {
         if c == 0 || !c.is_multiple_of(4) || c > 1024 {
             return Err(msg(format!("wan_rms_silu_nhwc: {c} channels")));
         }
+        let blocks = u32::try_from(pixels.div_ceil(8).max(1))
+            .map_err(|_| msg(format!("wan_rms_silu_nhwc: {pixels} pixels in one launch")))?;
         let cfg = LaunchConfig {
-            grid_dim: (pixels.div_ceil(8).max(1) as u32, 1, 1),
+            grid_dim: (blocks, 1, 1),
             block_dim: (256, 1, 1),
             shared_mem_bytes: 0,
         };
@@ -444,7 +453,7 @@ mod device {
             .stream
             .launch_builder(&dev.kernels.wan_ncdhw_to_nhwc_bf16);
         b.arg(&x).arg(&out).arg(&c_i).arg(&t_i).arg(&p_i);
-        unsafe { b.launch(cfg_n(c * t * p)) }
+        unsafe { b.launch(cfg_n(c * t * p)?) }
             .map(|_| ())
             .map_err(err)
     }
@@ -464,7 +473,7 @@ mod device {
             .stream
             .launch_builder(&dev.kernels.wan_nhwc_to_ncdhw_f32);
         b.arg(&x).arg(&out).arg(&c_i).arg(&t_i).arg(&p_i);
-        unsafe { b.launch(cfg_n(c * t * p)) }
+        unsafe { b.launch(cfg_n(c * t * p)?) }
             .map(|_| ())
             .map_err(err)
     }
@@ -496,7 +505,7 @@ mod device {
             .arg(&c_i)
             .arg(&ft_i)
             .arg(&has);
-        unsafe { b.launch(cfg_n(t_in * ft * 4 * h * w * c)) }
+        unsafe { b.launch(cfg_n(t_in * ft * 4 * h * w * c)?) }
             .map(|_| ())
             .map_err(err)
     }
@@ -528,7 +537,7 @@ mod device {
         for v in &b3 {
             b.arg(v);
         }
-        unsafe { b.launch(cfg_n(n)) }.map(|_| ()).map_err(err)
+        unsafe { b.launch(cfg_n(n)?) }.map(|_| ()).map_err(err)
     }
 
     /// `wan_out_frames_f32`.
@@ -553,7 +562,7 @@ mod device {
             b.arg(v);
         }
         b.arg(&p_i);
-        unsafe { b.launch(cfg_n(t * co * h * p * w * p)) }
+        unsafe { b.launch(cfg_n(t * co * h * p * w * p)?) }
             .map(|_| ())
             .map_err(err)
     }
@@ -925,6 +934,10 @@ mod device {
                 let s = &up.conv_w.shape;
                 if s.len() != 4 || s[2] != 3 || s[3] != 3 || !s[1].is_multiple_of(8) {
                     return Some(format!("block {bi}: upsampler conv {s:?}"));
+                }
+                // Its output pass (bias, the DupUp3D add) is the norm kernel.
+                if let Some(w) = normed(s[0], &format!("block {bi} upsampler conv")) {
+                    return Some(w);
                 }
                 match (up.mode, &up.time_conv) {
                     (ResampleMode::Upsample3d, Some(tc)) => {
