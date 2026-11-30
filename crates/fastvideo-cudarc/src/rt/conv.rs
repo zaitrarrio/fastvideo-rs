@@ -1350,8 +1350,11 @@ fn igemm_tma_launch(
     Ok(())
 }
 
-/// `FASTVIDEO_CONV2D_IGEMM=0`: keep the rank-4 convs on cuDNN under the
-/// `igemm` knob (WO-3b-iv B1's bisect switch; default on).
+/// `FASTVIDEO_CONV2D_IGEMM=0`: keep a VAE's rank-4 convs
+/// (`CudaTensor::conv2d_vae`) on cuDNN under the `igemm` knob (WO-3b-iv B1's
+/// bisect switch; default on). Other rank-4 convs (the denoiser's patch
+/// embedding) never take the kernel: its bf16 inputs change the denoising
+/// trajectory (the B1 gate's 23 dB frames), not the decode's error.
 pub fn conv2d_igemm_enabled() -> bool {
     static FLAG: super::envflag::CachedBool = super::envflag::CachedBool::new();
     FLAG.get_or_init(|| super::envflag::bool_flag("FASTVIDEO_CONV2D_IGEMM", true))

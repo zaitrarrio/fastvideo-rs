@@ -602,7 +602,7 @@ impl Resample {
                 x2.narrow(0, i, n)?
             };
             let up = xi.upsample_nearest2d(h * 2, w * 2)?;
-            pieces.push(up.conv2d(&self.conv_w, Some(&self.conv_b), 1, 1)?);
+            pieces.push(up.conv2d_vae(&self.conv_w, Some(&self.conv_b), 1, 1)?);
             i += n;
         }
         let y = if pieces.len() == 1 {

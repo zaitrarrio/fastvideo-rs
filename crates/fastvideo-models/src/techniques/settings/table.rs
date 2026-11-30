@@ -218,7 +218,7 @@ mod rows {
         row("FASTVIDEO_CACHE", Env, Text, "a directory (empty = unset)", Computed("`$XDG_CACHE_HOME/fastvideo`, else `~/.cache/fastvideo`"), Ltx2, "cache", Load,
             "Root of the LTX text-conditioning cache (`<root>/ltx2-text`)."),
         row("FASTVIDEO_CONV2D_IGEMM", Layered, Flag, "", Value("1"), Runtime, "kernel_choice", Process,
-            "Under `FASTVIDEO_CONV3D=igemm`, route 2-D convolutions through the implicit GEMM too (`0` keeps them on cuDNN)."),
+            "Under `FASTVIDEO_CONV3D=igemm`, route a VAE's 2-D convolutions through the implicit GEMM too (`0` keeps them on cuDNN)."),
         row("FASTVIDEO_CONV3D", Layered, Keyword, "", Value("auto"), Runtime, "kernel_choice", Process,
             "3D convolution kernel (profile `[kernels] conv3d`)."),
         row("FASTVIDEO_CONV3D_TIMED", Layered, Flag, "", Value("0"), Runtime, "debug", Process,

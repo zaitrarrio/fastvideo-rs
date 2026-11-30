@@ -2906,9 +2906,10 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                 p: [0, 1, 1],
                 host_ref: false,
             },
-            // The Wan 2.2 decoder's 2-D resample convs at 704p (decoder base
-            // 160: 640 -> 320 at 88x160, 320 -> 160 at 176x320 and 352x640;
-            // N is not a multiple of the 128-wide tile).
+            // The Wan 2.2 decoder's 2-D resample convs at 704 x 1280 (the
+            // gate's per-call log, `convgate-r2/12231e8-1130221143-610a`):
+            // 1024 -> 1024 at 88 x 160 and 176 x 320, 512 -> 512 at 352 x 640;
+            // plus a small N = 160 shape (partial N tiles) with a host reference.
             Shape {
                 tag: "small-2d-n160",
                 ci: 64,
@@ -2921,9 +2922,9 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
             },
             Shape {
                 tag: "wan22-resample2d-160",
-                ci: 640,
-                co: 320,
-                dims: [8, 1, 88, 160],
+                ci: 1024,
+                co: 1024,
+                dims: [4, 1, 88, 160],
                 k: [1, 3, 3],
                 s: [1, 1, 1],
                 p: [0, 1, 1],
@@ -2931,8 +2932,8 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
             },
             Shape {
                 tag: "wan22-resample2d-320",
-                ci: 320,
-                co: 160,
+                ci: 1024,
+                co: 1024,
                 dims: [8, 1, 176, 320],
                 k: [1, 3, 3],
                 s: [1, 1, 1],
@@ -2941,9 +2942,9 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
             },
             Shape {
                 tag: "wan22-resample2d-640",
-                ci: 320,
-                co: 160,
-                dims: [9, 1, 352, 640],
+                ci: 512,
+                co: 512,
+                dims: [4, 1, 352, 640],
                 k: [1, 3, 3],
                 s: [1, 1, 1],
                 p: [0, 1, 1],
