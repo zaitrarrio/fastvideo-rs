@@ -650,3 +650,39 @@ convs 5.5 s + norm 0.8 s + upsample 0.3 s ≈ 6.6 s against cuDNN's
 13.9 s, about 0.5×, if the copies, the layout passes and the bias passes
 go. The remaining 1.3 s of cuDNN 2-D convs moves to the TMA kernel at
 about its 3-D efficiency.
+
+### LTX-2.5 1080p20s fast decode (the EU volume pod, record `artifacts/runpod/convgate/ba19614-1130192842-f4a4/`)
+
+GPU busy 13.37 s (cuDNN arm) / 14.05 s (igemm arm), idle fraction 0.003.
+
+| kernel class | cuDNN arm | igemm arm |
+|---|---|---|
+| conv kernels | 11.16 s, 83 % (`sm80_xmma_fprop_implicit_gemm_bf16 … nhwc tilesize128x128x64_stage3`, 12 228 calls, plus the indexed / 128×64 / 256×128 variants) | 11.85 s, **87 %** (`conv_igemm_bf16_tma`, 13 257 calls; plus `conv_sum_planes_bf16` 0.08 s) |
+| `ltxv_norm_silu` (12 213 calls) | 1.10 s, 8.6 % | 1.08 s, 8.0 % |
+| `ltxv_d2s_bias` | 0.25 s, 1.9 % | 0.25 s, 1.8 % |
+| copies (`block_copy`, `mx_block_copy`) | 0.17 s, 1.3 % | 0.17 s, 1.2 % |
+| everything else (bcast, unpatch, casts, rgb) | 0.17 s | 0.17 s |
+
+The LTX fast decoder is the mirror image of Wan: it already keeps its
+activations channels-last in a padded frame ring, so there is no layout
+traffic and almost no copying, and the conv kernel is 87 % of the decode.
+**On LTX the kill criterion of increment A holds**: the layers around the
+kernel hold at most 13 points (8 of them the norm + SiLU pass, which C2
+can fuse only on the 256-channel stages). The remaining gap to cuDNN is
+in the kernel itself: cuDNN's 128×128×64 three-stage NHWC kernel does the
+same work in 10.5 s where ours takes 11.85 s (1.13× per kernel; the
+decode ratio is 1.05× because the other 13 % is common). Nothing in
+B, C or D changes that; it is round-4 kernel work (pingpong consumer
+groups, a persistent schedule, the 24 × 24 latent stages).
+
+### What A decides for the work order
+- **Wan (B, C):** go. Convs are 42 % of the decode and the copies around
+  them 32 %; the channels-last decoder pass with the frame ring, the 2-D
+  convs on the kernel, and the bias / residual epilogue can take the Wan
+  decode to about half of cuDNN's time.
+- **LTX (C2, D):** the WO's objective (≤ 0.90× cuDNN) is out of reach of
+  the layers around the kernel (A's kill criterion, 87 %). C2's fused
+  norm on the 256-channel stages is worth at most 5-8 points and D's
+  narrow-latent work under 2; the kernel's own 1.13× against cuDNN's
+  same-tile kernel is the lever, outside this WO. Proposed: B first, C1
+  with it; C2 and D after B's measurements, kernel round 4 as its own WO.
