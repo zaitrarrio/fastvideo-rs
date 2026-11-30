@@ -254,6 +254,13 @@ kernel_fns!(
     wan_qk_norm_rope16,
     // ---- adapter fuse on the device (rt/kernels/lora_fuse.cu) ----
     lora_fuse_bf16,
+    // ---- Wan VAE channels-last decoder (wan/kernels/vae_fast.cu) ----
+    wan_rms_silu_nhwc,
+    wan_ncdhw_to_nhwc_bf16,
+    wan_nhwc_to_ncdhw_f32,
+    wan_upsample_nhwc,
+    wan_dup_up_nhwc,
+    wan_out_frames_f32,
 );
 
 /// NVRTC-compile the kernel module for `sm_major.sm_minor` without touching a
