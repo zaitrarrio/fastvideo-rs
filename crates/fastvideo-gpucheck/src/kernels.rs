@@ -2906,6 +2906,27 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                 p: [0, 1, 1],
                 host_ref: false,
             },
+            // The Wan 2.2 decoder's 2-D resample convs at 704p (four frames a chunk).
+            Shape {
+                tag: "wan22-resample2d-640",
+                ci: 256,
+                co: 128,
+                dims: [4, 1, 352, 640],
+                k: [1, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "wan22-resample2d-320",
+                ci: 512,
+                co: 256,
+                dims: [4, 1, 176, 320],
+                k: [1, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
             // LTX-2.5 fast decoder tiles (zero pad, replicate time padding done by the caller).
             Shape {
                 tag: "ltx-1024",
@@ -3045,7 +3066,21 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
             if two_d {
                 routes.push((
                     "igemm_2d_as_3d".into(),
-                    Box::new(|| Ok(conv::conv2d_as_3d(xd, xs, wd, ws, pd, st)?)),
+                    Box::new(|| {
+                        // The Tensor path's rank-5 `d = 1` geometry on the
+                        // implicit GEMM itself (whatever the knob says).
+                        let x5 = [xs[0], xs[1], 1, xs[2], xs[3]];
+                        let w5 = [ws[0], ws[1], 1, ws[2], ws[3]];
+                        let (y, y5) = conv::conv3d_igemm(
+                            xd,
+                            &x5,
+                            wd,
+                            &w5,
+                            &[0, pd[0], pd[1]],
+                            &[1, st[0], st[1]],
+                        )?;
+                        Ok((y, vec![y5[0], y5[1], y5[3], y5[4]]))
+                    }),
                 ));
             }
             // Reference output: cuDNN bf16 (kept on the device).
