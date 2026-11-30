@@ -1,0 +1,525 @@
+{
+  "checks": [
+    {
+      "limits": {},
+      "name": "load",
+      "ok": true,
+      "values": {
+        "dit_residency": "resident",
+        "mem_used_mib": 21794,
+        "moe": null,
+        "seconds": 72.656404937
+      }
+    },
+    {
+      "limits": {},
+      "name": "cold_generation",
+      "ok": true,
+      "values": {
+        "audio_generate_s": 0.0,
+        "audio_s": 0.0,
+        "decode_s": 13.453983527,
+        "decoder": "wan-vae",
+        "denoise_s": 4.669458673,
+        "step_s": [
+          1.6641063059999999,
+          1.501612022,
+          1.503459334
+        ],
+        "text_cache": "miss",
+        "text_s": 0.680235671,
+        "total_s": 18.972061709,
+        "video_encode_s": 0.148453304,
+        "video_push_s": 0.000149971,
+        "video_rgb_s": 0.19030481100024388,
+        "video_vae_s": 13.266891052246093,
+        "video_wait_s": 1.895975784,
+        "write_s": 0.128814522
+      }
+    },
+    {
+      "limits": {},
+      "name": "timings",
+      "ok": true,
+      "values": {
+        "audio_generate_s": 0.0,
+        "audio_s": 0.0,
+        "decode_s": 13.410347261,
+        "decoder": "wan-vae",
+        "denoise_s": 4.548091235,
+        "frames_sha256": "75e56bcc3776ed9a74e8dc1797541e4e648c12a985c75335efda09dafcfc4e91",
+        "gpu_trace_decode": {
+          "busy_s": 13.244127081,
+          "by_category": [
+            {
+              "calls": 772,
+              "category": "gemm",
+              "share": 0.3268810841973184,
+              "total_s": 4.326378823000001
+            },
+            {
+              "calls": 2719,
+              "category": "layout",
+              "share": 0.318408587394525,
+              "total_s": 4.2142425370000005
+            },
+            {
+              "calls": 1589,
+              "category": "norm_modulate_elementwise",
+              "share": 0.14465932940316378,
+              "total_s": 1.9146138750000001
+            },
+            {
+              "calls": 2217,
+              "category": "other",
+              "share": 0.10980543682799586,
+              "total_s": 1.453311126
+            },
+            {
+              "calls": 63,
+              "category": "conv",
+              "share": 0.1001266267162478,
+              "total_s": 1.325208886
+            },
+            {
+              "calls": 16,
+              "category": "attention",
+              "share": 0.00009373019460182008,
+              "total_s": 0.00124055
+            },
+            {
+              "calls": 16,
+              "category": "cast",
+              "share": 0.00002520526614740815,
+              "total_s": 0.00033360000000000003
+            }
+          ],
+          "dropped_records": 0,
+          "gap_count": 6642,
+          "gap_histogram": [
+            {
+              "bucket": "<5us",
+              "count": 6634,
+              "idle_s": 0.0020994990000000003
+            },
+            {
+              "bucket": "5-50us",
+              "count": 6,
+              "idle_s": 0.000044896000000000005
+            },
+            {
+              "bucket": "50-500us",
+              "count": 2,
+              "idle_s": 0.00040752100000000004
+            },
+            {
+              "bucket": ">500us",
+              "count": 0,
+              "idle_s": 0.0
+            }
+          ],
+          "host": {
+            "device_tail_s": -0.0015304088592529297,
+            "enqueue_s": 13.248259517000001,
+            "first_activity_lag_s": 0.000050067901611328125
+          },
+          "host_launches": 7059,
+          "idle_frac": 0.00019264571901968314,
+          "idle_s": 0.002551916,
+          "kernel_count": 7392,
+          "kernel_s": 13.235329397000001,
+          "largest_gaps": [
+            {
+              "after": "bcast_binary",
+              "at_s": 7.040000000000001e-7,
+              "before": "memcpy HtoD",
+              "gap_us": 291.48900000000003
+            },
+            {
+              "after": "cutlass::Kernel2<cutlass_80_tensorop_s1688gemm_64x64_16x6_nn_align4>",
+              "at_s": 0.000347969,
+              "before": "bcast_binary",
+              "gap_us": 116.032
+            },
+            {
+              "after": "conv_nchw_to_nhwc_bf16",
+              "at_s": 0.000514913,
+              "before": "block_copy",
+              "gap_us": 11.36
+            },
+            {
+              "after": "bcast_binary",
+              "at_s": 0.000317857,
+              "before": "memcpy HtoD",
+              "gap_us": 10.56
+            },
+            {
+              "after": "conv_weight_bf16",
+              "at_s": 0.000528385,
+              "before": "conv_nchw_to_nhwc_bf16",
+              "gap_us": 6.848
+            },
+            {
+              "after": "memcpy HtoD",
+              "at_s": 0.000311809,
+              "before": "bcast_binary",
+              "gap_us": 5.76
+            },
+            {
+              "after": "fill_f",
+              "at_s": 0.0005016970000000001,
+              "before": "block_copy",
+              "gap_us": 5.344
+            },
+            {
+              "after": "block_copy",
+              "at_s": 0.0005086730000000001,
+              "before": "fill_f",
+              "gap_us": 5.024
+            },
+            {
+              "after": "pack_rgb_u8",
+              "at_s": 0.130424869,
+              "before": "clamp_f",
+              "gap_us": 4.32
+            },
+            {
+              "after": "block_copy",
+              "at_s": 3.6640172420000003,
+              "before": "pack_rgb_u8",
+              "gap_us": 4.16
+            }
+          ],
+          "memcpy": {
+            "DtoH": {
+              "bytes": 327106560,
+              "count": 16
+            },
+            "HtoD": {
+              "bytes": 384,
+              "count": 2
+            }
+          },
+          "memset": {
+            "bytes": 448,
+            "count": 1
+          },
+          "pass": "wan/decode",
+          "step": 0,
+          "sync_count": 96,
+          "top_kernels": [
+            {
+              "calls": 644,
+              "category": "gemm",
+              "name": "conv_igemm_bf16_tma",
+              "share": 0.3183839799223397,
+              "total_s": 4.213916849
+            },
+            {
+              "calls": 2300,
+              "category": "layout",
+              "name": "block_copy",
+              "share": 0.16912877850304098,
+              "total_s": 2.238475094
+            },
+            {
+              "calls": 309,
+              "category": "layout",
+              "name": "gather_nd",
+              "share": 0.14724222998497694,
+              "total_s": 1.948799415
+            },
+            {
+              "calls": 480,
+              "category": "norm_modulate_elementwise",
+              "name": "rms_norm_channels",
+              "share": 0.058959384809635196,
+              "total_s": 0.780346879
+            },
+            {
+              "calls": 32,
+              "category": "conv",
+              "name": "cutlass__5x_cudnn::Kernel<cutlass_tensorop_s1688fprop_optimized_tf32_128x64_32x3_nhwc_align4>",
+              "share": 0.05411004362024644,
+              "total_s": 0.716164251
+            },
+            {
+              "calls": 803,
+              "category": "norm_modulate_elementwise",
+              "name": "add_bias_inplace",
+              "share": 0.050892295597318254,
+              "total_s": 0.673576296
+            },
+            {
+              "calls": 660,
+              "category": "other",
+              "name": "conv_nchw_to_nhwc_bf16",
+              "share": 0.04746540778519621,
+              "total_s": 0.6282203070000001
+            },
+            {
+              "calls": 31,
+              "category": "conv",
+              "name": "sm80_xmma_fprop_implicit_gemm_tf32f32_tf32f32_f32_nhwckrsc_nchw_tilesize128x128x16_stage4_warpsize2x2x1_g1_tensor16x8x8_…",
+              "share": 0.04601658309600135,
+              "total_s": 0.6090446350000001
+            },
+            {
+              "calls": 288,
+              "category": "norm_modulate_elementwise",
+              "name": "elem_add",
+              "share": 0.034656523554598466,
+              "total_s": 0.458690505
+            },
+            {
+              "calls": 660,
+              "category": "other",
+              "name": "conv_nhwc_to_nchw_f32",
+              "share": 0.02915791465586597,
+              "total_s": 0.385914605
+            },
+            {
+              "calls": 63,
+              "category": "other",
+              "name": "upsample_nearest",
+              "share": 0.01205314580505714,
+              "total_s": 0.159527355
+            },
+            {
+              "calls": 126,
+              "category": "other",
+              "name": "cudnn::engines_precompiled::nchwToNhwcKernel<…>",
+              "share": 0.009571269833957726,
+              "total_s": 0.126678909
+            },
+            {
+              "calls": 660,
+              "category": "other",
+              "name": "conv_weight_bf16",
+              "share": 0.008334612059221121,
+              "total_s": 0.11031133600000001
+            },
+            {
+              "calls": 46,
+              "category": "gemm",
+              "name": "cutlass::Kernel2<cutlass_80_tensorop_s1688bf16gemm_256x64_16x4_nn_align4>",
+              "share": 0.007420115136859408,
+              "total_s": 0.09820766800000001
+            },
+            {
+              "calls": 32,
+              "category": "other",
+              "name": "cudnn::engines_precompiled::nhwcToNchwKernel<…>",
+              "share": 0.0031467673187975435,
+              "total_s": 0.041648502000000004
+            },
+            {
+              "calls": 62,
+              "category": "layout",
+              "name": "fill_f",
+              "share": 0.0018510303948727632,
+              "total_s": 0.024498997
+            },
+            {
+              "calls": 30,
+              "category": "gemm",
+              "name": "cutlass::Kernel2<cutlass_80_tensorop_s1688gemm_128x128_16x6_nn_align4>",
+              "share": 0.00041486666748502684,
+              "total_s": 0.005490897000000001
+            },
+            {
+              "calls": 15,
+              "category": "gemm",
+              "name": "nvjet_sm120_sss_tf32_mma_224x128x16_4_112x32x16_tmaAB_alignCD4_bz_TNNN",
+              "share": 0.0003159694688783423,
+              "total_s": 0.00418196
+            },
+            {
+              "calls": 48,
+              "category": "layout",
+              "name": "split_heads_bhsd",
+              "share": 0.00018654851163429643,
+              "total_s": 0.002469031
+            },
+            {
+              "calls": 15,
+              "category": "gemm",
+              "name": "nvjet_sm120_tss_mma_128x112x64_3_32x56x64_tmaAB_alignCD4_bz_NNNN",
+              "share": 0.00015832314687044884,
+              "total_s": 0.002095459
+            },
+            {
+              "calls": 16,
+              "category": "norm_modulate_elementwise",
+              "name": "clamp_f",
+              "share": 0.00014816608950015995,
+              "total_s": 0.001961027
+            },
+            {
+              "calls": 16,
+              "category": "gemm",
+              "name": "conv_igemm_bf16",
+              "share": 0.00013200102147786387,
+              "total_s": 0.001747077
+            },
+            {
+              "calls": 16,
+              "category": "attention",
+              "name": "softmax_last_bf16",
+              "share": 0.00009373019460182008,
+              "total_s": 0.00124055
+            },
+            {
+              "calls": 16,
+              "category": "other",
+              "name": "pack_rgb_u8",
+              "share": 0.00007631936990015209,
+              "total_s": 0.001010112
+            },
+            {
+              "calls": 2,
+              "category": "gemm",
+              "name": "cutlass::Kernel2<cutlass_80_tensorop_s1688gemm_256x128_16x3_nn_align4>",
+              "share": 0.00003530920810372333,
+              "total_s": 0.00046732900000000005
+            },
+            {
+              "calls": 16,
+              "category": "cast",
+              "name": "cast_f32_bf16",
+              "share": 0.00002520526614740815,
+              "total_s": 0.00033360000000000003
+            },
+            {
+              "calls": 1,
+              "category": "gemm",
+              "name": "nvjet_sm120_sss_tf32_mma_128x176x32_2_32x88x32_tmaAB_alignCD4_bz_TNNN",
+              "share": 0.000010106284172294106,
+              "total_s": 0.00013376000000000002
+            },
+            {
+              "calls": 1,
+              "category": "gemm",
+              "name": "nvjet_sm120_tss_mma_128x160x64_2_64x40x64_tmaAB_alignCD4_bz_NNNN",
+              "share": 4.944342376158241e-6,
+              "total_s": 0.00006544000000000001
+            },
+            {
+              "calls": 1,
+              "category": "gemm",
+              "name": "cutlass::Kernel2<cutlass_80_tensorop_s1688gemm_128x256_16x3_nn_align4>",
+              "share": 4.436610396210451e-6,
+              "total_s": 0.00005872000000000001
+            },
+            {
+              "calls": 2,
+              "category": "norm_modulate_elementwise",
+              "name": "bcast_binary",
+              "share": 2.9593521116956906e-6,
+              "total_s": 0.000039168
+            },
+            {
+              "calls": 1,
+              "category": "gemm",
+              "name": "cutlass::Kernel2<cutlass_80_tensorop_s1688gemm_64x64_16x6_nn_align4>",
+              "share": 1.032388359227173e-6,
+              "total_s": 0.000013664000000000002
+            }
+          ],
+          "wall_s": 13.248244067,
+          "window_s": 13.246678997
+        },
+        "peak_mib": 57906,
+        "step_s": [
+          1.514283511,
+          1.514765742,
+          1.518668313
+        ],
+        "text_cache": "hit",
+        "text_s": 0.002765582,
+        "total_s": 18.006029696000002,
+        "video_encode_s": 0.142480301,
+        "video_push_s": 0.000152069,
+        "video_rgb_s": 0.16668552798921465,
+        "video_vae_s": 13.235082824707032,
+        "video_wait_s": 1.8988834239999999,
+        "write_s": 0.098852023
+      }
+    },
+    {
+      "limits": {
+        "expected": 121
+      },
+      "name": "frames",
+      "ok": true,
+      "values": {
+        "decoded": 121,
+        "written": 121
+      }
+    },
+    {
+      "limits": {
+        "std_min": 0.02
+      },
+      "name": "middle_frame_not_flat",
+      "ok": true,
+      "values": {
+        "frame": "/fvscratch/runs/convgate/ba19614-1130191911-5ff7/convgate-wan22-704p-igemm/frames/frame-060.png",
+        "mean": 0.4156409549908646,
+        "std": 0.23623851465604292
+      }
+    }
+  ],
+  "context": {
+    "benchmark_json": "/fvscratch/runs/convgate/ba19614-1130191911-5ff7/convgate-wan22-704p-igemm/benchmark.json",
+    "cuda_feature": true,
+    "device": {
+      "compute_capability": [
+        12,
+        0
+      ],
+      "free_mib": 96545,
+      "name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "spec": "cuda",
+      "total_mib": 97251
+    },
+    "mode": "fast",
+    "request": {
+      "cond_cache": true,
+      "dmd": true,
+      "dmd_steps": [
+        1000,
+        757,
+        522
+      ],
+      "flow_shift": 5.0,
+      "guidance": 1.0,
+      "guidance_2": null,
+      "height": 704,
+      "num_frames": 121,
+      "plug": null,
+      "preset": "fast_wan_2_2_ti2v_5b",
+      "prompt_set": null,
+      "step_distill": null,
+      "steps": 3,
+      "text_cache": "/fvscratch/runs/convgate/ba19614-1130191911-5ff7/convgate-wan22-704p-igemm/text-cache",
+      "unipc_sigmas": "fastvideo",
+      "vae": "full",
+      "vsa": false,
+      "warm": true,
+      "weights": "/fvscratch/weights/fastwan22-ti2v-5b",
+      "width": 1280
+    }
+  },
+  "elapsed_s": 110.86139019,
+  "env": {
+    "FASTVIDEO_CONV3D": "igemm",
+    "FASTVIDEO_GPU_TRACE_DECODE": "1",
+    "FASTVIDEO_GPU_TRACE_TOP": "40",
+    "FASTVIDEO_WAN_VAE": "full"
+  },
+  "error": null,
+  "git_sha": null,
+  "stage": "wan",
+  "status": "pass"
+}

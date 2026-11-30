@@ -595,3 +595,58 @@ The Wan 2.2 decode is faster on the in-tree kernel than on cuDNN, at
 2.5 GB less device memory. Both decode gates (LTX 1.05×, Wan 0.97×) are
 within the owner's margin; the `auto` flip for sm_90+ is the owner's
 call.
+
+## WO-3b-iv A: the decode by kernel class (2026-11-30)
+
+`FASTVIDEO_GPU_TRACE_DECODE=1` (CUPTI, every kernel of the decode, no
+synchronisation) on the convgate arms. The Wan cell ran on a hand-built
+pod in EUR-IS-1 with no volume and the tree from R2 (EU-RO-1 had no RTX
+PRO 6000 stock for hours; the owner then decided on a third tier mode,
+`weights = "r2"`, any data centre): record
+`artifacts/runpod/convgate/ba19614-1130191911-5ff7/`. The LTX cell's
+trace waits for EU-RO-1 capacity (its tree is on the volume).
+
+### FastWan2.2 TI2V-5B 704 × 1280 × 121, full Wan 2.2 VAE decode
+
+GPU busy 13.75 s (cuDNN arm) / 13.25 s (igemm arm); the device never idles
+(idle fraction 0.000): the decode is kernel-bound, not launch-bound.
+
+| kernel class | cuDNN arm | igemm arm | what it is |
+|---|---|---|---|
+| conv, in-tree (`conv_igemm_bf16_tma`, 644 calls) | | 4.22 s, 32 % | the 3-D convs on the TMA kernel |
+| conv, cuDNN | 5.36 s, 39 % | 1.33 s, 10 % | the igemm arm's remainder is 63 **2-D** convs on cuDNN TF32 (`conv_nd` routes rank-4 convs to `cudnn_conv`, past the knob) |
+| copies (`block_copy` 2300 calls, `gather_nd` 309) | 4.20 s, 31 % | 4.19 s, 32 % | `cat` / `pad_zeros` / `narrow` around every causal conv (the time padding, the feature cache, the 4 GB split pieces) |
+| the igemm route's layout (NCDHW → NDHWC cast, transpose back, weight repack) | | 1.12 s, 8.5 % | `conv3d_igemm`'s wrappers |
+| cuDNN's own layout (nchwToNhwc, nhwcToNchw) | 0.83 s, 6 % | 0.17 s, 1 % | |
+| bias and residual (`add_bias_inplace`, `elem_add`) | 1.14 s, 8 % | 1.13 s, 9 % | one pass per conv, one per resnet |
+| norm (`rms_norm_channels`, 480 calls) | 0.78 s, 6 % | 0.78 s, 6 % | per-pixel RMS + SiLU |
+| casts (`cast_f32_bf16`, `cast_bf16_f32_bias_act`) | 1.13 s, 8 % | | the cuDNN bf16 route's own casts |
+| upsample, other | 0.30 s, 2 % | 0.30 s, 2 % | |
+
+The kill criterion (convs ≥ 85 %) is far from met: the conv kernels are
+42 % of the igemm arm's decode, and **the tensor copies around them are
+as large as the convs themselves**. Three findings for B:
+
+1. **The copies are the biggest class after the convs (32 %).** Every
+   `CausalConv3d::forward_with_cache` builds its input by `cat` of the
+   cache frames and `pad_zeros` of the causal time padding, and the
+   4 GB `CONV_SPLIT_ELEMS` split cuts the big stages into pieces by
+   `narrow` + `cat` of the outputs: 2 600 copy kernels, 4.2 s. A
+   channels-last decoder pass (B2) that keeps a padded ring of frames
+   and hands the conv the view (the LTX fast decoder's way: `nt + 2`
+   padded frames in place, no cat) removes nearly all of it. This is
+   the same on the cuDNN arm, so it is the Wan decode's own cost, not the
+   kernel route's: the decode can drop well below cuDNN's time, not
+   just match it.
+2. **The route's layout traffic is 8.5 %** (B1 / B2 as written), the
+   bias and residual passes 9 % (C1), the norm 6 % (C2 once NDHWC).
+3. **The 2-D convs are not on the knob**: 63 calls, 1.3 s (10 %), still
+   cuDNN TF32 (`Tensor::conv_nd` sends rank-4 convs to `cudnn_conv`).
+   The implicit GEMM handles 2-D as `kd = 1`; routing them is part of B
+   and a prerequisite for 3d (removing the library).
+
+Projected for B + C on this decode (from the table, to be measured):
+convs 5.5 s + norm 0.8 s + upsample 0.3 s ≈ 6.6 s against cuDNN's
+13.9 s, about 0.5×, if the copies, the layout passes and the bias passes
+go. The remaining 1.3 s of cuDNN 2-D convs moves to the TMA kernel at
+about its 3-D efficiency.
