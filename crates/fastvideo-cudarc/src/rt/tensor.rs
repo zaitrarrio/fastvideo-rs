@@ -2191,8 +2191,24 @@ impl CudaTensor {
             {
                 // WO-3b-iv B1: a 2-D conv is the 3-D kernel's `kd = 1` case,
                 // so the knob routes it too; `auto` keeps cuDNN.
-                super::conv::conv2d_as_3d(&x, &self.shape, &w, &weight.shape, pad, stride)
-                    .map_err(|e| msg(e.to_string()))?
+                let r = super::conv::conv2d_as_3d(&x, &self.shape, &w, &weight.shape, pad, stride)
+                    .map_err(|e| msg(e.to_string()))?;
+                // FV_CONV2D_CHECK=1 (debug, B1's bisect): cuDNN beside every
+                // rank-4 conv on the kernel, the relative L1 to stderr.
+                if std::env::var_os("FV_CONV2D_CHECK").is_some_and(|v| v == "1") {
+                    let (yc, _) =
+                        super::conv::cudnn_conv(&x, &self.shape, &w, &weight.shape, pad, stride)
+                            .map_err(|e| msg(e.to_string()))?;
+                    let (num, den) = super::ops::abs_diff_sums_device(&r.0, &yc)
+                        .map_err(|e| msg(e.to_string()))?;
+                    eprintln!(
+                        "[conv2d-check] x={:?} w={:?} pad={pad:?} stride={stride:?} rel_l1={:.3e}",
+                        self.shape,
+                        weight.shape,
+                        if den > 0.0 { num / den } else { num }
+                    );
+                }
+                r
             } else {
                 super::conv::cudnn_conv(&x, &self.shape, &w, &weight.shape, pad, stride)
                     .map_err(|e| msg(e.to_string()))?
