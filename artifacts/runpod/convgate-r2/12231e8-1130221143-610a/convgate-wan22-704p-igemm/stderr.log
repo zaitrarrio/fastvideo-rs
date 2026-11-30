@@ -1,0 +1,166 @@
+[fastvideo] cuda device=0 sm_120 kernels=Cubin(120) gemm=Bf16 resident=true sdpa=dense sdpa_chunk=1024 oxide=[bf16_128x128x128,bf16_128x256x128,bf16_256x128x128,bf16_128x128x256,f32_128x128x128] oxide_embedded=10
+[fastvideo] wan load: host peak RSS 36.1 GiB (eager dit)
+[INFO] wan/load {"dit_residency":"resident","mem_used_mib":21794,"moe":null,"seconds":76.141523876}
+[fastvideo] generate preset=fast_wan_2_2_ti2v_5b tiny=false 1280x704 frames=121 steps=3 dmd=true rcm=false latent=1x48x31x44x80 nvfp4=off resident=true cuda=true
+[fastvideo] denoise=dmd steps=3
+[conv2d-check] x=[31, 48, 44, 80] w=[3072, 48, 2, 2] pad=[0, 0] stride=[2, 2] rel_l1=1.685e-3
+[fastvideo] sdpa: fused mma B=1 H=24 Sq=27280 Sk=27280 D=128
+[fastvideo] dmd step 1/3 t=1000 done in 1677ms
+[conv2d-check] x=[31, 48, 44, 80] w=[3072, 48, 2, 2] pad=[0, 0] stride=[2, 2] rel_l1=1.657e-3
+[fastvideo] dmd step 2/3 t=757 done in 1527ms
+[conv2d-check] x=[31, 48, 44, 80] w=[3072, 48, 2, 2] pad=[0, 0] stride=[2, 2] rel_l1=1.482e-3
+[fastvideo] dmd step 3/3 t=522 done in 1533ms
+[fastvideo] dmd 3 steps done in 4737ms
+[fastvideo] sdpa: device dense B=1 H=1 Sq=3520 Sk=3520 D=1024 query_chunk=3520
+[conv2d-check] x=[1, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.479e-3
+[conv2d-check] x=[1, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.216e-3
+[conv2d-check] x=[1, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.363e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.361e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.348e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.397e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.425e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.423e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.330e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.431e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.415e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.456e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.327e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.434e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.407e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.436e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.358e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.427e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.428e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.458e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.354e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.428e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.427e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.442e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.362e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.429e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.423e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.437e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.363e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.430e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.427e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.447e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.363e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.408e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.407e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.438e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.368e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.419e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.412e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.445e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.360e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.425e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.420e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.460e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.362e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.413e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.417e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.435e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.375e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.404e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.418e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.430e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.373e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.418e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.407e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.463e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.351e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.413e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.396e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.491e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.359e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.404e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.400e-3
+[fastvideo] vae.decode done in 13702ms
+[fastvideo] video writer: 121 frames, png deferred (0 inline, 121 after the mp4 in 0.14s, 0.11 GiB, synced), ffmpeg feed blocked 0.95s, mp4 tail 0.13s, buffered peak 0.30 GiB of 85.15
+[fastvideo] wrote mp4 /fvscratch/runs/convgate-r2/12231e8-1130221143-610a/convgate-wan22-704p-igemm/frames/cold/output.mp4
+[fastvideo] wrote 121 png frames → /fvscratch/runs/convgate-r2/12231e8-1130221143-610a/convgate-wan22-704p-igemm/frames/cold (text 0.64s, denoise 4.74s, decode+mp4 14.22s, png 0.14s)
+[fastvideo] generate done in 19776ms
+[INFO] wan/cold_generation {"audio_generate_s":0.0,"audio_s":0.0,"decode_s":14.218506537,"decoder":"wan-vae","denoise_s":4.744631713,"step_s":[1.683539509,1.527651953,1.533076079],"text_cache":"miss","text_s":0.64274202,"total_s":19.776477556,"video_encode_s":0.130366066,"video_push_s":0.000104128,"video_rgb_s":0.5903496470012232,"video_vae_s":14.067245651245116,"video_wait_s":0.378813168,"write_s":0.137915306}
+[fastvideo] generate preset=fast_wan_2_2_ti2v_5b tiny=false 1280x704 frames=121 steps=3 dmd=true rcm=false latent=1x48x31x44x80 nvfp4=off resident=true cuda=true
+[fastvideo] denoise=dmd steps=3
+[conv2d-check] x=[31, 48, 44, 80] w=[3072, 48, 2, 2] pad=[0, 0] stride=[2, 2] rel_l1=1.685e-3
+[fastvideo] dmd step 1/3 t=1000 done in 1540ms
+[conv2d-check] x=[31, 48, 44, 80] w=[3072, 48, 2, 2] pad=[0, 0] stride=[2, 2] rel_l1=1.657e-3
+[fastvideo] dmd step 2/3 t=757 done in 1547ms
+[conv2d-check] x=[31, 48, 44, 80] w=[3072, 48, 2, 2] pad=[0, 0] stride=[2, 2] rel_l1=1.482e-3
+[fastvideo] dmd step 3/3 t=522 done in 1547ms
+[fastvideo] dmd 3 steps done in 4636ms
+[conv2d-check] x=[1, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.479e-3
+[conv2d-check] x=[1, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.216e-3
+[conv2d-check] x=[1, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.363e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.361e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.348e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.397e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.425e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.423e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.330e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.431e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.415e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.456e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.327e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.434e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.407e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.436e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.358e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.427e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.428e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.458e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.354e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.428e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.427e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.442e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.362e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.429e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.423e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.437e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.363e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.430e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.427e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.447e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.363e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.408e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.407e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.438e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.368e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.419e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.412e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.445e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.360e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.425e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.420e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.460e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.362e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.413e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.417e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.435e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.375e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.404e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.418e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.430e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.373e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.418e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.407e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.463e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.351e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.413e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.396e-3
+[conv2d-check] x=[4, 1024, 88, 160] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.491e-3
+[conv2d-check] x=[8, 1024, 176, 320] w=[1024, 1024, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.359e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.404e-3
+[conv2d-check] x=[4, 512, 352, 640] w=[512, 512, 3, 3] pad=[1, 1] stride=[1, 1] rel_l1=1.400e-3
+[fastvideo] vae.decode done in 13623ms
+[fastvideo] video writer: 121 frames, png deferred (0 inline, 121 after the mp4 in 0.13s, 0.11 GiB, synced), ffmpeg feed blocked 0.87s, mp4 tail 0.15s, buffered peak 0.30 GiB of 85.07
+[fastvideo] wrote mp4 /fvscratch/runs/convgate-r2/12231e8-1130221143-610a/convgate-wan22-704p-igemm/frames/output.mp4
+[fastvideo] wrote 121 png frames → /fvscratch/runs/convgate-r2/12231e8-1130221143-610a/convgate-wan22-704p-igemm/frames (text 0.00s, denoise 4.64s, decode+mp4 14.14s, png 0.13s)
+[fastvideo] generate done in 18957ms
+[INFO] wan/timings {"audio_generate_s":0.0,"audio_s":0.0,"decode_s":14.140285209,"decoder":"wan-vae","denoise_s":4.637220793,"frames_sha256":"fde5c7fd2857b8babae896f3edfd0fd842017f38dda327af1c2ab2501808e559","peak_mib":59876,"step_s":[1.541489951,1.547434465,1.547827847],"text_cache":"hit","text_s":0.003739481,"total_s":18.831170009,"video_encode_s":0.154981045,"video_push_s":0.00011681499999999997,"video_rgb_s":0.5928076220076935,"video_vae_s":13.971416290283203,"video_wait_s":0.36128174500000004,"write_s":0.126604295}
+wan gen default: total 18.83s (text 0.00s, denoise 4.64s, decode 14.14s) png 0.13s peak Some(59876) MiB frames fde5c7fd2857b8babae896f3edfd0fd842017f38dda327af1c2ab2501808e559
+[PASS] wan/frames {"decoded":121,"written":121} (limits {"expected":121})
+[PASS] wan/middle_frame_not_flat {"frame":"/fvscratch/runs/convgate-r2/12231e8-1130221143-610a/convgate-wan22-704p-igemm/frames/frame-060.png","mean":0.41643740468850626,"std":0.23697827939599342} (limits {"std_min":0.02})
+benchmark.json → /fvscratch/runs/convgate-r2/12231e8-1130221143-610a/convgate-wan22-704p-igemm/benchmark.json
+[PASS] stage wan → gpucheck-out/wan.json (116.0s)
