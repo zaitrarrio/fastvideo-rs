@@ -3064,6 +3064,20 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                 }),
             ));
             if two_d {
+                // The Tensor path itself (`CudaTensor::conv2d`): under
+                // FASTVIDEO_CONV3D=igemm it takes the kd = 1 route, else cuDNN.
+                let (xt_ref, wt_ref) = (&xt, &wt);
+                routes.push((
+                    "tensor_conv2d".into(),
+                    Box::new(move || {
+                        let y = xt_ref.conv2d(wt_ref, None, pd[0], st[0])?;
+                        let slice = y
+                            .device_slice()
+                            .ok_or_else(|| anyhow::anyhow!("tensor conv2d: no device result"))?
+                            .clone();
+                        Ok((slice, y.shape.clone()))
+                    }),
+                ));
                 routes.push((
                     "igemm_2d_as_3d".into(),
                     Box::new(|| {
