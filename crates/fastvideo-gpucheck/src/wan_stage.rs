@@ -641,6 +641,11 @@ fn gen(report: &mut Report, a: &GenArgs<'_>) -> StageResult<()> {
         if let Some(u) = &upscaled {
             values["upscale"] = u.clone();
         }
+        // FASTVIDEO_GPU_TRACE_DECODE: the decode's kernel trace (as ltx2 vae-bench's).
+        if let Some(trace) = fastvideo_cudarc::rt::gpu_trace::last_window_report() {
+            values["gpu_trace_decode"] = trace;
+            fastvideo_cudarc::rt::gpu_trace::reset_report();
+        }
         report.note(
             if a.multi {
                 format!("timings/{}", spec.name)

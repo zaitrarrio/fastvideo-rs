@@ -1091,6 +1091,10 @@ impl WanPipeline {
         let mut drain = crate::h3::drain::FrameDrain::new(writer)?;
         let use_taehv = self.uses_taehv(cfg);
         hooks.stage(Stage::VideoDecode, 0)?;
+        // `FASTVIDEO_GPU_TRACE_DECODE=1`: every kernel, copy and gap of the
+        // decode (the LTX pipeline's window; ADR-0024 step 3, WO-3b-iv A).
+        crate::rt::gpu_trace::window_begin("wan/decode");
+        let decode_t0 = std::time::Instant::now();
         let video = self.decode_streaming_with(&latents, use_taehv, &mut |offset, frames| {
             drain.push(offset, frames)?;
             hooks.frames(offset + frames.shape[0])
@@ -1098,6 +1102,7 @@ impl WanPipeline {
         let frames = video.shape[2];
         drop(video);
         let (mut writer, split) = drain.finish()?;
+        crate::rt::gpu_trace::window_end(decode_t0.elapsed().as_secs_f64());
         let tail = std::time::Instant::now();
         let mp4_path = writer.finish_video()?;
         if let Some(sent) = hooks.finish_sink()? {
