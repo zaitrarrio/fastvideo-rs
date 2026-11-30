@@ -213,6 +213,31 @@ preflight = ["fasth3-8step", "fasth3-4step-vsa", "fasth3-4step-dense", "sol-h3",
 tae = true
 cells = ["convgate-ltx-1080p20s", "convgate-wan22-704p"]
 
+# fv-lab's own tier (FV_LAB_OWN): the convgate Wan cell alone on a pod with no
+# volume (weights "r2", docs/adr/0019-fv-lab.md §16.11; owner 2026-11-30): its
+# one tree (fastwan22-ti2v-5b, 24.20 GB) is fetched from the R2 weights store,
+# so the pod runs in any data centre with a PRO 6000 in stock (region "any",
+# no dataCenterIds), not only EU-RO-1 where the volume is. No preflight (no
+# volume to check), no TAE fetch (the Wan arms read none). The LTX cell stays
+# on `convgate`: its trees are the volume's.
+[[tier]]
+name = "convgate-r2"
+description = "ADR-0024 step 3 conv gate, the Wan decode gate alone, runnable in any data centre with stock: FastWan2.2 TI2V-5B generation with the full Wan 2.2 VAE, cuDNN bf16 convs vs the implicit GEMM (igemm), frames compared; every tree fetched from R2, no volume"
+provider = "runpod-pod"
+gpu = "NVIDIA RTX PRO 6000 Blackwell Server Edition"
+gpu_count = 1
+cloud = "SECURE"
+region = "any"
+image = "runtime"
+max_usd_per_hr = 3.0
+wall_cap_s = 7200
+cell_timeout_s = 3600
+container_disk_gb = 120
+weights = "r2"
+preflight = []
+tae = false
+cells = ["convgate-wan22-704p"]
+
 # Was runpod-matrix.sh `precision`, its default mode (retired, ADR-0019 §10). Its FV_PRECISION_ARM=ltx-nvfp4 mode is the `precision-nvfp4` tier (§12).
 [[tier]]
 name = "precision"

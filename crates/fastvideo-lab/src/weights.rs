@@ -1,7 +1,10 @@
 //! Weights by tree for a `weights = "volume+r2"` tier (docs/adr/0019-fv-lab.md
 //! §16): every tree an arm reads comes from the EU volume when the volume
 //! holds it (`scripts/gpu/volumes.sh` `FV_EU_VOLUME_TREES`), else from the R2
-//! weights store when it is published there (`scripts/gpu/weights-r2.tsv`),
+//! weights store when it is published there (`scripts/gpu/weights-r2.tsv`);
+//! and for a `weights = "r2"` tier (§16.11), whose pod mounts no volume: the
+//! same sources with no volume trees ([`TreeSources::load_r2_only`]), so
+//! every published tree is fetched and nothing is linked. The R2 part is
 //! fetched onto the container disk before the arm by the repository's own
 //! tools (`r2-weights.py plan`, then `r2-fetch.py`, the fetcher fv-boot runs);
 //! a tree in neither is not fetched, and the arm's gate records it as skipped
@@ -231,7 +234,8 @@ pub enum Source<'a> {
     Missing,
 }
 
-/// The trees of the EU volume and of the R2 weights store.
+/// The trees of the EU volume and of the R2 weights store. An `r2` tier's
+/// sources ([`TreeSources::load_r2_only`]) have no volume trees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeSources {
     pub volume: Vec<String>,
@@ -239,6 +243,27 @@ pub struct TreeSources {
 }
 
 impl TreeSources {
+    /// `<root>/scripts/gpu/weights-r2.tsv` alone, for a `weights = "r2"`
+    /// tier (ADR-0019 §16.11): the pod mounts no volume, so no tree is the
+    /// volume's ([`TreeSources::source`] never answers `Volume`, there are
+    /// no [`TreeSources::link_roots`]) and every published tree an arm reads
+    /// is fetched.
+    pub fn load_r2_only(root: &Path) -> Result<TreeSources, String> {
+        let p = root.join(R2_TABLE);
+        let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        Ok(TreeSources {
+            volume: Vec::new(),
+            r2: parse_r2_table(&text)?,
+        })
+    }
+
+    /// Whether a volume backs these sources (`volume`, `volume+r2`): the
+    /// runner links its trees and reads its TAE marker. An `r2` tier's do
+    /// not.
+    pub fn volume_backed(&self) -> bool {
+        !self.volume.is_empty()
+    }
+
     /// `<root>/scripts/gpu/volumes.sh` and `<root>/scripts/gpu/weights-r2.tsv`.
     pub fn load(root: &Path) -> Result<TreeSources, String> {
         let read = |rel: &str| {
@@ -468,6 +493,36 @@ mod tests {
         assert!(parse_r2_table("a\tr\t1\tx\n").is_err());
         assert!(parse_r2_table("../a\tr\t1\t2\n").is_err());
         assert!(parse_r2_table("a\tr/x\t1\t2\n").is_err());
+    }
+
+    /// An `r2` tier's sources (ADR-0019 §16.11): the table alone, no volume
+    /// tree, so nothing is linked, every published tree an arm reads is
+    /// fetched (a volume tree of the `volume+r2` sources included), and a
+    /// tree nowhere is still missing.
+    #[test]
+    fn r2_only_sources_fetch_every_published_tree_and_link_nothing() {
+        let dir = std::env::temp_dir().join(format!("fv-lab-r2-only-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scripts/gpu")).unwrap();
+        std::fs::write(dir.join(R2_TABLE), TABLE).unwrap();
+        let s = TreeSources::load_r2_only(&dir).unwrap();
+        assert!(!s.volume_backed());
+        assert!(sources().volume_backed());
+        assert!(s.link_roots().is_empty());
+        assert_eq!(s.r2, parse_r2_table(TABLE).unwrap());
+        assert_eq!(s.source("vol"), Source::R2(&s.r2["vol"]));
+        assert_eq!(s.source("big/nested/x"), Source::R2(&s.r2["big/nested"]));
+        assert_eq!(s.source("nowhere"), Source::Missing);
+        let need = s
+            .arm_r2("a", &v(&["vol", "small", "loras/a/x", "nowhere"]))
+            .unwrap();
+        assert_eq!(
+            need.iter().map(|t| t.dest.as_str()).collect::<Vec<_>>(),
+            ["loras/a", "small", "vol"]
+        );
+        // No volumes.sh is read: `load` would need one.
+        assert!(TreeSources::load(&dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

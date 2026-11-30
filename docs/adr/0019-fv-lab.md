@@ -2318,6 +2318,54 @@ arm's 84.09 GB fetch not yet written back are charged to the same cgroup (item 5
   then fails the `pod up` as before. UNVERIFIED: how many EU-RO-1 PRO 6000 hosts give 256 GB or more (both gold pods
   got 283 GB at a 192 floor).
 
+#### 16.11 `weights = "r2"`: no volume, any data centre (2026-11-30)
+
+Status: accepted 2026-11-30 (owner: "yes we should have a third tier mode that uses weights-rs to download
+weights"); decision-id FVID-2026-11-30-fv-lab-r2-tier. CPU-tested (the goldens, `tests/payload_golden.rs`,
+`tests/own_tiers.rs`, `guard.rs`'s tests); the GPU check is the first `convgate-r2` run.
+
+*Why.* Every tier so far mounts the EU volume `bz0ofkfx45`, which exists in `EU-RO-1` alone, so every pod needs a
+PRO 6000 there. On 2026-11-30, during ADR-0024 WO-3b-iv A, `EU-RO-1` had none for hours while `EUR-IS-1` and
+`CA-MTL-3` had stock, and the `convgate` tier's Wan cell (`convgate-wan22-704p`) reads one tree, `fastwan22-ti2v-5b`,
+which is R2-only: the volume added nothing to that pod but its data centre. The run was done on a hand-built pod in
+`EUR-IS-1`, one-off, outside fv-lab's records.
+
+*Decision.* A third `TierWeights`, **`r2`**: the pod mounts no volume, every tree an arm reads comes from the R2
+weights store through the `volume+r2` machinery (§16.4: `r2-weights.py plan`, `r2-fetch.py`, per arm, under the
+arm's cap, the key as Runpod secret references, §16.5), and the tier's `region` may be **`any`** (or `eu`): a
+`Placement` with no region, no data centre and no volume, so the pod body carries no `mounts` and no
+`dataCenterIds` and Runpod places it wherever the GPU is in stock. fv-deploy's `check_region` accepts a Runpod
+launch with `weights == r2` and no volume, whatever its data centres; this supersedes, for `r2` launches only, the
+owner instruction of 2026-10-23 that a Runpod GPU instance mounts the EU weights volume. Volume tiers keep every
+rule (a `volume` or `volume+r2` tier must still be `eu`, mount the volume, run in `EU-RO-1`), and CLAUDE.md's
+weights rules (add-only volume writes, no US volume) are untouched: an `r2` pod never sees a volume.
+
+*What differs from `volume+r2`.*
+
+- `TreeSources::load_r2_only`: the R2 table alone, no `FV_EU_VOLUME_TREES`, so `source` never answers `Volume`,
+  `link_roots` is empty (the merged root `<scratch>/weights` holds fetched trees only, no symlink into
+  `/workspace/weights`, which does not exist) and `arm_r2` is every published tree the arm reads. A tree the table
+  lacks is still `Missing`: the arm's gate skips it (`weights incomplete`).
+- The start command (`pod-start.sh.in` `@VOLUME_PREFLIGHT@`): no `/workspace/weights` listing into `tree.txt` and no
+  `verify-weights.sh` preflight (`preflight` must be empty: `Tiers::validate`); the TAE fetch stays, and
+  `RunConfig::tae` never consults the volume's marker (the merged root's own, if R2 fetched `auxiliary/tae`, else
+  `<scratch>/tae`). A volume tier's command is byte-identical to before (the goldens did not change).
+- The pod body golden of an `r2` tier is `runpod-http.sh plan` with `RUNPOD_NO_VOLUME=1` (`fv-lab-goldens.sh`), and
+  `tests/payload_golden.rs` allows one more difference (3): the volume block the script still renders is dropped.
+- The idle watchdog, the R2 key references and the container-disk rule are `volume+r2`'s.
+
+*The tier.* `convgate-r2` (fv-lab's own, `FV_LAB_OWN`): `convgate`'s GPU, cloud and caps, `region = "any"`,
+`weights = "r2"`, `preflight = []`, `tae = false`, `cells = ["convgate-wan22-704p"]` (the LTX cell stays on
+`convgate`: its trees are the volume's). The only cell shared between two tiers besides `ltxvae-gen`'s and `hd5`'s
+(`tests/lab_files.rs`). `fv-lab pod up --sha <7> --family convgate-r2` prints a body with no `mounts`, no
+`dataCenterIds` and the two `FV_WEIGHTS_R2_*` secret references.
+
+*Not chosen.* Fetching R2 trees from inside a `volume+r2` pod placed elsewhere (the volume is the placement);
+a second EU volume in another data centre (Runpod no longer creates volumes in `EUR-IS-1`, and CLAUDE.md fixes the
+volume plan with the owner); fv-control's `weights_source r2` serve path (fv-lab's pods are not fv-control pods, §16.1).
+
+*Reversibility.* Cheap: the variant, the guard branch and the tier; nothing on any volume.
+
 ### 17. D1f: `fuse`, `attn3` and `ltx` as tiers; the B4 families stay; `h3` proposed for retirement
 
 Status: accepted 2026-10-26 for the three moved families: their GPU checks (§17.5) passed on `762ce4d`, and `fuse`,
