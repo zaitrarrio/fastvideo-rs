@@ -721,6 +721,35 @@ route `tensor_conv2d`): `igemm_bias` (packed filter + fused bias) is within
 / `tensor_conv2d` within 1.4e-3 on the 2-D ones. The 1 × 1 × 1 shortcut
 convs, which B1 also sends to the kernel, pass (`small-1x1x1`,
 `wan-shortcut-1x1x1`). The first conv_routes shapes used output widths of
-128 / 192 / 256; the decoder's real 2-D convs are 640 → 320 (88 × 160),
-320 → 160 (176 × 320 and 352 × 640), added as `wan22-resample2d-*` and
-`small-2d-n160` (b991425).
+128 / 192 / 256; wider ones (`wan22-resample2d-*`, `small-2d-n160`, b991425)
+pass too.
+
+### The cause: the knob reached the denoiser (12231e8, `convgate-r2/12231e8-1130221143-610a`)
+
+A one-off check ran cuDNN beside every rank-4 conv the kernel took and
+logged the relative L1 per call (132 calls): every one is at the bf16 input
+level (1.33e-3 … 1.69e-3). The calls are the VAE's resample convs
+(1024 → 1024 at 88 × 160 and 176 × 320, 512 → 512 at 352 × 640) **and the
+Wan transformer's patch embedding** (`[31, 48, 44, 80]` × `[3072, 48, 2, 2]`,
+stride 2, `transformer.rs`), six calls per generation. `Tensor::conv_nd`'s
+rank-4 branch served both, so the igemm arm denoised a different
+trajectory: a different, plausible sample (PSNR 23 dB, LPIPS 0.07), not a
+wrong decode. The fix (ec379fe): `Tensor::conv2d` stays on cuDNN whatever
+the knob; the Wan VAE's resample conv calls `conv2d_vae`, the only caller of
+the `kd = 1` route. `FASTVIDEO_CONV2D_IGEMM=0` keeps that one on cuDNN.
+
+### The gate after the fix (ec379fe, `convgate-r2/ec379fe-1130223448-c78d`)
+
+| arm | decode | ratio | peak | LPIPS vs cuDNN |
+|---|---|---|---|---|
+| cuDNN bf16 | 14.01 s | 1 | 60.1 GB | — |
+| igemm (B1) | 12.39 s | **0.88×** | 56.3 GB | 1.5e-4 (max 1.7e-4) |
+
+B1 meets the WO's ≤ 0.90× (from 0.97× at WO-3b-iii). The igemm arm's
+decode by kernel class (`FASTVIDEO_GPU_TRACE_DECODE=1`): conv 52 % (the TMA
+kernel 41 %, 754 calls; the two NCDHW ↔ NDHWC transposes 11 %), layout 35 %
+(`block_copy` 18.5 %, `gather_nd` 16 %), norm / elementwise 11 %. The
+repack kernel runs 63 times (once per filter) and the bias pass 95 times
+(the attention block's 1 × 1 convs and the resample convs), down from
+every call; cuDNN's TF32 2-D kernels are gone from the decode. What is left
+is B2's: the transposes and copies around every conv are 46 % of the time.
