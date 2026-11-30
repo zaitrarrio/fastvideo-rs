@@ -2772,6 +2772,28 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                 p: [0, 1, 1],
                 host_ref: true,
             },
+            // WO-3b-iv B1: the 1x1x1 shortcut convs the Wan path now sends to
+            // the implicit GEMM (one tap; K = C).
+            Shape {
+                tag: "small-1x1x1",
+                ci: 64,
+                co: 40,
+                dims: [1, 2, 9, 12],
+                k: [1, 1, 1],
+                s: [1, 1, 1],
+                p: [0, 0, 0],
+                host_ref: true,
+            },
+            Shape {
+                tag: "wan-shortcut-1x1x1",
+                ci: 384,
+                co: 192,
+                dims: [2, 3, 60, 104],
+                k: [1, 1, 1],
+                s: [1, 1, 1],
+                p: [0, 0, 0],
+                host_ref: false,
+            },
             Shape {
                 tag: "small-timeconv",
                 ci: 32,
