@@ -1350,6 +1350,49 @@ fn igemm_tma_launch(
     Ok(())
 }
 
+/// `FASTVIDEO_CONV2D_IGEMM=0`: keep the rank-4 convs on cuDNN under the
+/// `igemm` knob (WO-3b-iv B1's bisect switch; default on).
+pub fn conv2d_igemm_enabled() -> bool {
+    static FLAG: super::envflag::CachedBool = super::envflag::CachedBool::new();
+    FLAG.get_or_init(|| super::envflag::bool_flag("FASTVIDEO_CONV2D_IGEMM", true))
+}
+
+/// `FASTVIDEO_CONV_BIAS_FUSED=0`: add a conv's bias in a separate pass
+/// instead of the implicit GEMM's output pass (B1's bisect switch; default on).
+pub fn conv_bias_fused_enabled() -> bool {
+    static FLAG: super::envflag::CachedBool = super::envflag::CachedBool::new();
+    FLAG.get_or_init(|| super::envflag::bool_flag("FASTVIDEO_CONV_BIAS_FUSED", true))
+}
+
+/// A 2-D conv (`x` NCHW `[n, c, h, w]`, `w` OIHW) through [`conv3d`] as its
+/// `kd = 1` case: NCHW is NCDHW with `D = 1` in memory, so no copy is made;
+/// the result is `[n, oc, oh, ow]` (WO-3b-iv B1).
+pub fn conv2d_as_3d(
+    x: &CudaSlice<f32>,
+    x_shape: &[usize],
+    w: &CudaSlice<f32>,
+    w_shape: &[usize],
+    pad: &[usize],
+    stride: &[usize],
+) -> Result<(CudaSlice<f32>, Vec<usize>)> {
+    if x_shape.len() != 4 || w_shape.len() != 4 || pad.len() != 2 || stride.len() != 2 {
+        return Err(DeviceError::Message(format!(
+            "conv2d_as_3d: x {x_shape:?} w {w_shape:?} pad {pad:?} stride {stride:?}"
+        )));
+    }
+    let x5 = [x_shape[0], x_shape[1], 1, x_shape[2], x_shape[3]];
+    let w5 = [w_shape[0], w_shape[1], 1, w_shape[2], w_shape[3]];
+    let (y, y5) = conv3d(
+        x,
+        &x5,
+        w,
+        &w5,
+        [0, pad[0], pad[1]],
+        [1, stride[0], stride[1]],
+    )?;
+    Ok((y, vec![y5[0], y5[1], y5[3], y5[4]]))
+}
+
 /// Route R2: the implicit GEMM (`conv_igemm_bf16*`, mma.sync bf16, f32
 /// accumulate) with the tile and split-K of [`IgemmPlan`]. Same contract as
 /// [`cudnn_conv`].

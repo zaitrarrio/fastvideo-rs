@@ -340,7 +340,7 @@ fn sol_bench_tiers_run_the_pod_scripts_commands() {
         // (FV_WORK=/fvscratch, ADR-0019 §21.8). Nothing else is mapped.
         let root = match t.weights {
             TierWeights::Volume => "/workspace/weights",
-            TierWeights::VolumeR2 => "/fvscratch/weights",
+            TierWeights::VolumeR2 | TierWeights::R2 => "/fvscratch/weights",
         };
         let ours = arms(&sol_steps(&lab, &tier));
         assert_eq!(

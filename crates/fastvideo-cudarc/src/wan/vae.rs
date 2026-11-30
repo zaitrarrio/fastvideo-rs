@@ -170,17 +170,23 @@ impl CausalConv3d {
         let Some(packed) = self.packed_filter()? else {
             return Ok(None);
         };
+        let fused = crate::rt::conv::conv_bias_fused_enabled();
         let (y, shape) = crate::rt::conv::conv3d_igemm_prepacked(
             &xd,
             &x.shape,
             packed,
             &self.weight.shape,
-            Some(&bd),
+            fused.then_some(&bd),
             &[0, self.pad[1], self.pad[2]],
             &self.stride,
         )
         .map_err(|e| TensorError::Message(e.to_string()))?;
-        Ok(Some(CudaTensor::from_dev_result(y, shape)?))
+        let y = CudaTensor::from_dev_result(y, shape)?;
+        if fused {
+            Ok(Some(y))
+        } else {
+            Ok(Some(y.add_bias(&self.bias, 1)?))
+        }
     }
 
     pub(super) fn forward(&self, xs: &CudaTensor) -> Result<CudaTensor> {

@@ -110,7 +110,7 @@
           "type": "string"
         },
         "preflight": {
-          "description": "`verify-weights.sh` cells the pod checks at start into `weights.log`\n(a report only: each arm gates on its own cell).",
+          "description": "`verify-weights.sh` cells the pod checks at start into `weights.log`\n(a report only: each arm gates on its own cell). Empty on an `r2`\ntier (no volume to check).",
           "type": "array",
           "default": [],
           "items": {
@@ -121,7 +121,7 @@
           "$ref": "#/$defs/TierProvider"
         },
         "region": {
-          "description": "fv-control's region id (`eu`: the only one with a weights volume).",
+          "description": "fv-control's region id (`eu`: the only one with a weights volume), or\n`any` for a `weights = \"r2\"` tier (no volume: any data centre with\nstock, ADR-0019 §16.11).",
           "type": "string"
         },
         "tae": {
@@ -136,7 +136,7 @@
           "minimum": 0
         },
         "weights": {
-          "description": "Where the arms' weight trees come from: `volume` (the EU volume,\nmounted at `/workspace`, trees under `/workspace/weights`) or\n`volume+r2` (the volume's trees, and the rest fetched from the R2\nweights store per arm, ADR-0019 §16); the registry's `hydrate` later\n(§4).",
+          "description": "Where the arms' weight trees come from: `volume` (the EU volume,\nmounted at `/workspace`, trees under `/workspace/weights`) or\n`volume+r2` (the volume's trees, and the rest fetched from the R2\nweights store per arm, ADR-0019 §16) or `r2` (no volume: every tree\nfetched from R2, any data centre, §16.11); the registry's `hydrate`\nlater (§4).",
           "$ref": "#/$defs/TierWeights"
         }
       },
@@ -176,6 +176,11 @@
           "description": "The EU volume for the trees it holds, the R2 weights store for the\nrest: fetched onto the container disk before the arm that reads them;\n`{weights}` is `<scratch>/weights`, the volume's trees linked in.",
           "type": "string",
           "const": "volume+r2"
+        },
+        {
+          "description": "No volume: every tree an arm reads is fetched from the R2 weights\nstore onto the container disk before the arm, so the pod runs in any\ndata centre with stock (`region = \"any\"`; ADR-0019 §16.11, owner\n2026-11-30). `{weights}` is `<scratch>/weights`, fetched trees only;\nno `verify-weights.sh` preflight (`preflight` is empty).",
+          "type": "string",
+          "const": "r2"
         }
       ]
     }

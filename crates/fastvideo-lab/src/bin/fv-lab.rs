@@ -689,16 +689,21 @@ fn cmd_run(a: &RunArgs) -> Result<ExitCode, String> {
         ));
     }
     // A `volume+r2` tier (ADR-0019 §16): `{weights}` is the merged root on
-    // the scratch disk, and the trees the volume lacks come from R2. The key
+    // the scratch disk, and the trees the volume lacks come from R2; an `r2`
+    // tier (§16.11) mounts no volume, so every tree comes from R2. The key
     // is read here (the Runpod secrets fill these in on the pod), held in
     // memory and handed to the plan step only.
-    if tier.weights == TierWeights::VolumeR2 {
+    if matches!(tier.weights, TierWeights::VolumeR2 | TierWeights::R2) {
         let r2_root = cfg.scratch.join(WEIGHTS_DIR);
         if let Err(e) = check_off_volume(&cfg.scratch, &r2_root, &cfg.work) {
             eprintln!("[fv-lab] FATAL: {e}");
             return Ok(ExitCode::from(2));
         }
-        let sources = TreeSources::load(&root)?;
+        let sources = if tier.weights.mounts_volume() {
+            TreeSources::load(&root)?
+        } else {
+            TreeSources::load_r2_only(&root)?
+        };
         cfg.r2 = Some(R2Setup::new(
             sources,
             &cfg.scratch,
