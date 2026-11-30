@@ -2186,22 +2186,13 @@ impl CudaTensor {
                     [stride[0], stride[1], stride[2]],
                 )
                 .map_err(|e| msg(e.to_string()))?
-            } else if super::conv::conv3d_backend() == "igemm" {
-                // WO-3b-iv B1: a 2-D conv is the 3-D kernel's `kd = 1` case
-                // (NCHW is NCDHW with D = 1 in memory), so the knob routes it
-                // too; `auto` keeps cuDNN.
-                let x5 = [n, c, 1, self.shape[2], self.shape[3]];
-                let w5 = [oc, weight.shape[1], 1, weight.shape[2], weight.shape[3]];
-                let (y, y5) = super::conv::conv3d(
-                    &x,
-                    &x5,
-                    &w,
-                    &w5,
-                    [0, pad[0], pad[1]],
-                    [1, stride[0], stride[1]],
-                )
-                .map_err(|e| msg(e.to_string()))?;
-                (y, vec![y5[0], y5[1], y5[3], y5[4]])
+            } else if super::conv::conv3d_backend() == "igemm"
+                && super::conv::conv2d_igemm_enabled()
+            {
+                // WO-3b-iv B1: a 2-D conv is the 3-D kernel's `kd = 1` case,
+                // so the knob routes it too; `auto` keeps cuDNN.
+                super::conv::conv2d_as_3d(&x, &self.shape, &w, &weight.shape, pad, stride)
+                    .map_err(|e| msg(e.to_string()))?
             } else {
                 super::conv::cudnn_conv(&x, &self.shape, &w, &weight.shape, pad, stride)
                     .map_err(|e| msg(e.to_string()))?
