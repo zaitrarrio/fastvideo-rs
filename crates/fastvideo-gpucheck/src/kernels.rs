@@ -3029,6 +3029,10 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
             // Reference output: cuDNN bf16 (kept on the device).
             let (y_ref, y_shape) = (routes[0].1)()?;
             let n_out: usize = y_shape.iter().product();
+            // The folded-bias route's reference: cuDNN bf16 plus the bias.
+            let y_ref_bias = CudaTensor::from_device_slice(y_ref.clone(), y_shape.clone())?
+                .add_bias(&bias_t, 1)?;
+            let y_ref_bias = y_ref_bias.device_slice().unwrap();
             let want_host = if sh.host_ref {
                 let (want, _) = ref_conv3d(
                     &x_host,
@@ -3109,8 +3113,9 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                         5e-3,
                     )?;
                 }
-                if *name != "cudnn_bf16" && !probe && !biased {
-                    let (num, den) = ops::abs_diff_sums_device(&y, &y_ref)?;
+                if *name != "cudnn_bf16" && !probe {
+                    let reference = if biased { y_ref_bias } else { &y_ref };
+                    let (num, den) = ops::abs_diff_sums_device(&y, reference)?;
                     let rel_l1 = if den > 0.0 { num / den } else { num };
                     c.report.check(
                         &format!("conv_routes_{}_{name}_vs_cudnn_bf16", sh.tag),
