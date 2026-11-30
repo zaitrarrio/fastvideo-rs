@@ -796,3 +796,26 @@ kill criterion (convs ≥ 85 %) is reached for Wan too, so the next
 lever is the kernel (C's epilogue work is the norm's 0.44 s at most).
 
 ### Determinism (two runs of the same image, `convgate-r2/927020c-*`)
+
+`convgate-r2/927020c-1130230819-f2dc` and `convgate-r2/927020c-1130231533-3d06`
+(two pods, the same image): every arm's `frames.sha256.json` is identical
+between the runs (cuDNN, igemm, fast), and the times repeat (fast 6.27 /
+6.21 s, igemm 12.25 / 12.18 s, cuDNN 13.96 / 13.98 s). The fast arm's
+frames differ from the igemm arm's (bf16 residency rounds the hidden state
+at every store), each at the same distance from cuDNN.
+
+### What B leaves open
+
+- **The oracle decision point** (the WO's B2 gate against the Wan 2.2
+  oracle, 65.7 dB / rel-L2 1.8e-3 with `--exact`): not run. The
+  `wan-wan22-ti2v-oracle` cell needs the Diffusers reference dump served
+  from an upstream pod (`FV_ORACLE_URL`) and the `wan` tier runs on the EU
+  volume, which had no capacity all day; about an hour of two pods. The
+  gate here (fast vs cuDNN bf16 57.7 dB, the same as the f32-resident
+  igemm arm's 57.6 dB) says the bf16 residency adds nothing measurable
+  over the bf16 convs at 704p; the owner decides whether the oracle run is
+  still wanted before `FASTVIDEO_WAN_VAE_FAST` defaults on.
+- C (the epilogue) has 0.44 s of norm to fuse on Wan and nothing on the
+  copies; the conv kernel is 85 % of the decode in both decoders now. The
+  kernel's own round (WO-3b-ii's leftovers, the 1.13× against cuDNN's
+  same-tile kernel on LTX) is the lever for both.
