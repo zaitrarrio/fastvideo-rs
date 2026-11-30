@@ -753,3 +753,46 @@ repack kernel runs 63 times (once per filter) and the bias pass 95 times
 (the attention block's 1 × 1 convs and the resample convs), down from
 every call; cuDNN's TF32 2-D kernels are gone from the decode. What is left
 is B2's: the transposes and copies around every conv are 46 % of the time.
+
+## WO-3b-iv B2: the channels-last bf16 Wan decoder pass (2026-11-30, PR #263, merged at 927020c)
+
+`wan/vae_fast.rs` behind `FASTVIDEO_WAN_VAE_FAST=1` with `FASTVIDEO_CONV3D=igemm`:
+the activations stay `[t, h, w, c]` bf16 in frame rings (two history
+frames per conv site, the feat-cache rule of `conv_cached`), every conv is
+the TMA kernel's NDHWC entry (`conv3d_igemm_nhwc_bf16`), and the norm +
+SiLU, upsample, dup-up and unpatchify are NHWC kernels (`wan_*` in
+`wan/kernels/vae_fast.cu`). The attention block converts to f32 and back.
+
+### The convgate-r2 Wan gate, three arms (`convgate-r2/927020c-1130230819-f2dc`)
+
+FastWan2.2 TI2V-5B 704 × 1280 × 121, RTX PRO 6000 Blackwell, no volume
+(weights from R2), the compare against the cuDNN bf16 arm:
+
+| arm | decode | ratio | peak | PSNR mean / min | LPIPS mean / max |
+|---|---|---|---|---|---|
+| cuDNN bf16 (`FASTVIDEO_CONV3D=cudnn-bf16`) | 13.96 s | 1 | 60.1 GB | — | — |
+| igemm, f32 NCDHW (B1) | 12.25 s | 0.88× | 56.0 GB | 57.6 / 57.2 dB | 1.5e-4 / 1.7e-4 |
+| **fast, bf16 NDHWC (B2)** | **6.27 s** | **0.45×** | **38.9 GB** | 57.7 / 57.0 dB | 1.5e-4 / 1.7e-4 |
+
+B2's gate (≤ 0.6× cuDNN, PSNR ≥ 50 dB) passes on its first GPU run; the
+bf16 residency costs nothing against the cuDNN arm that the bf16 convs
+alone did not already cost (the two rows agree to 0.1 dB). The whole
+generation goes 10.8 s (denoise 4.55 s, decode 6.25 s).
+
+### The fast arm's decode by kernel class (`FASTVIDEO_GPU_TRACE_DECODE=1`)
+
+| kernel | s | calls | share |
+|---|---|---|---|
+| `conv_igemm_bf16_tma` | 5.17 | 619 | 85.3 % |
+| `wan_rms_silu_nhwc` | 0.44 | 653 | 7.3 % |
+| `wan_dup_up_nhwc` | 0.23 | 48 | 3.8 % |
+| `wan_upsample_nhwc` | 0.16 | 48 | 2.7 % |
+| everything else | 0.07 | | 1 % |
+
+Conv 85 %, norm / elementwise 7 %, layout 0.4 % (from 35 % in B1's arm:
+`block_copy` 2.24 s and `gather_nd` 1.95 s are gone, with the two
+transposes per conv). The conv kernel's own 5.17 s is now the decode; A's
+kill criterion (convs ≥ 85 %) is reached for Wan too, so the next
+lever is the kernel (C's epilogue work is the norm's 0.44 s at most).
+
+### Determinism (two runs of the same image, `convgate-r2/927020c-*`)
