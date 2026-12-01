@@ -630,7 +630,7 @@ __device__ __forceinline__ bool ig_mbar_wait(unsigned int mbar, unsigned int pha
     return false;
 }
 
-template <int STAGES, int MODE, bool PERSIST, int BN_>
+template <int STAGES, int MODE, bool PERSIST, int BN_, int GROUPS>
 __device__ __forceinline__ void ig_tma_body(
     const FvTensorMap* tmx, const FvTensorMap* tmw, float* __restrict__ y,
     unsigned short* __restrict__ y16, int out16,
@@ -642,17 +642,26 @@ __device__ __forceinline__ void ig_tma_body(
     // (WO-3b-v K2, the narrow-N tile for N <= 64: the decoders' output convs):
     // the same eight warps as 64 x 16, 16 KB + 8 KB a stage, half the mma
     // wasted on an N = 12 conv instead of 91 %.
-    constexpr int BM = 128, BN = BN_, BK = 64, WM = 64, WN = BN_ / 4;
-    constexpr int WARPS_N = BN / WN, CONSUMER_WARPS = (BM / WM) * WARPS_N;   // 8
+    // GROUPS = 2 (WO-3b-v K3a, ping-pong): the eight consumer warps are two
+    // groups of four (each 2 x 2 of 64 x 32 on a 128 x 64 tile) that take the
+    // CTA's tiles alternately, so one group's epilogue and fill run under the
+    // other's mainloop; an ordering barrier per group keeps a group from
+    // starting its mainloop before the other finished its own, which bounds
+    // the skew on the ring to one stage round (the mbarrier parity's limit).
+    constexpr int BM = 128, BN = BN_, BK = 64, WM = 64, WN = GROUPS == 2 ? 32 : BN_ / 4;
+    constexpr int WARPS_N = BN / WN, GW = (BM / WM) * WARPS_N, CONSUMER_WARPS = GROUPS * GW;   // 8
     constexpr int MT = WM / 16, NTL = WN / 8, KC = BK / 16;
     constexpr int TILE_A = BM * BK * 2, TILE_B = BN * BK * 2, STAGE_B = TILE_A + TILE_B;
     static_assert(BN_ == 128 || BN_ == 64, "BN 128 or 64");
+    static_assert(GROUPS == 1 || GROUPS == 2, "one or two consumer groups");
+    static_assert(CONSUMER_WARPS == 8, "eight consumer warps");
     static_assert(NTL % 2 == 0, "B fragments load in pairs");
 
     // The ring needs 1024-byte alignment for the 128B swizzle pattern.
     unsigned int sbase = mma_smem_u32(smem_raw);
     sbase = (sbase + 1023u) & ~1023u;
     const unsigned int bar_full = sbase + STAGES * STAGE_B, bar_empty = bar_full + 8 * STAGES;
+    const unsigned int bar_order = bar_empty + 8 * STAGES;   // GROUPS == 2: two more
 
     const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
     const int BW = 1 << bwl2, BH = 1 << bhl2, BD = BM >> (bwl2 + bhl2);
@@ -685,7 +694,11 @@ __device__ __forceinline__ void ig_tma_body(
         #pragma unroll
         for (int s = 0; s < STAGES; s++) {
             mma_mbar_init(bar_full + 8 * s, 1);
-            mma_mbar_init(bar_empty + 8 * s, CONSUMER_WARPS);
+            mma_mbar_init(bar_empty + 8 * s, GW);
+        }
+        if (GROUPS == 2) {
+            mma_mbar_init(bar_order, GW);
+            mma_mbar_init(bar_order + 8, GW);
         }
         mma_tma_fence();
         ig_tma_prefetch(tmx);
@@ -731,15 +744,32 @@ __device__ __forceinline__ void ig_tma_body(
     }
 
     // ---- the consumer warps ----
-    const int wm = warp / WARPS_N, wn = warp % WARPS_N;
+    const int group = warp / GW, wl = warp % GW;
+    const int wm = wl / WARPS_N, wn = wl % WARPS_N;
     float acc[MT][NTL][4];
     unsigned int af[MT][4];
     unsigned int bfr[NTL / 2][4];
     float probe_sink = 0.0f;
     unsigned int g = 0;
+    long seq = 0;       // this CTA's tiles with work, in order
+    unsigned int mine = 0;   // this group's mainloops done
     for (long tile = tile0; tile < total; tile += tstep) {
         IG_TILE_DECODE(tile)
         if (nk <= 0) continue;
+        if (GROUPS == 2) {
+            const int owner = (int)(seq & 1);
+            seq++;
+            if (owner != group) {
+                g += nk;   // the other group's k-tiles pass through the ring
+                continue;
+            }
+            // Wait for the other group's previous mainloop: group 0's n-th tile
+            // needs group 1's (n-1)-th done, group 1's n-th needs group 0's n-th.
+            if (!(group == 0 && mine == 0)) {
+                const unsigned int ph = group == 0 ? mine - 1 : mine;
+                if (!ig_mbar_wait(bar_order + 8 * group, ph & 1)) return;
+            }
+        }
         #pragma unroll
         for (int mt = 0; mt < MT; mt++)
             #pragma unroll
@@ -775,6 +805,12 @@ __device__ __forceinline__ void ig_tma_body(
             }
             __syncwarp();
             if (lane == 0) ig_mbar_arrive(bar_empty + 8 * s);
+        }
+        if (GROUPS == 2) {
+            // This mainloop is done: let the other group start its next one.
+            mine++;
+            __syncwarp();
+            if (lane == 0) ig_mbar_arrive(bar_order + 8 * (group ^ 1));
         }
 
         if (MODE == 3) {
@@ -883,13 +919,13 @@ extern "C" __global__ void __launch_bounds__(160, 2) conv_igemm_bf16_ws_probe_no
 extern "C" __global__ void __launch_bounds__(288, 1) conv_igemm_bf16_tma(IG_TMA_ARGS) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
     extern __shared__ __align__(1024) unsigned char ig_tma_smem[];
-    ig_tma_body<3, 0, false, 128>(IG_TMA_PASS, ig_tma_smem);
+    ig_tma_body<3, 0, false, 128, 1>(IG_TMA_PASS, ig_tma_smem);
 #endif
 }
 extern "C" __global__ void __launch_bounds__(288, 1) conv_igemm_bf16_tma_probe_noepi(IG_TMA_ARGS) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
     extern __shared__ __align__(1024) unsigned char ig_tma_smem[];
-    ig_tma_body<3, 3, false, 128>(IG_TMA_PASS, ig_tma_smem);
+    ig_tma_body<3, 3, false, 128, 1>(IG_TMA_PASS, ig_tma_smem);
 #endif
 }
 // WO-3b-v K1: the persistent grid (one CTA per SM walks the tiles; the
@@ -897,14 +933,22 @@ extern "C" __global__ void __launch_bounds__(288, 1) conv_igemm_bf16_tma_probe_n
 extern "C" __global__ void __launch_bounds__(288, 1) conv_igemm_bf16_tma_p(IG_TMA_ARGS) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
     extern __shared__ __align__(1024) unsigned char ig_tma_smem[];
-    ig_tma_body<3, 0, true, 128>(IG_TMA_PASS, ig_tma_smem);
+    ig_tma_body<3, 0, true, 128, 1>(IG_TMA_PASS, ig_tma_smem);
 #endif
 }
 // WO-3b-v K2: the narrow-N tile (128 x 64, 72 KB dynamic) for N <= 64.
 extern "C" __global__ void __launch_bounds__(288, 1) conv_igemm_bf16_tma_n64(IG_TMA_ARGS) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
     extern __shared__ __align__(1024) unsigned char ig_tma_smem[];
-    ig_tma_body<3, 0, false, 64>(IG_TMA_PASS, ig_tma_smem);
+    ig_tma_body<3, 0, false, 64, 1>(IG_TMA_PASS, ig_tma_smem);
+#endif
+}
+// WO-3b-v K3a: ping-pong, two consumer groups on 128 x 64 tiles over the
+// persistent loop, four 24 KB stages (96 KB dynamic).
+extern "C" __global__ void __launch_bounds__(288, 1) conv_igemm_bf16_tma_pp(IG_TMA_ARGS) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+    extern __shared__ __align__(1024) unsigned char ig_tma_smem[];
+    ig_tma_body<4, 0, true, 64, 2>(IG_TMA_PASS, ig_tma_smem);
 #endif
 }
 
