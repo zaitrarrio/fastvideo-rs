@@ -306,6 +306,7 @@ pub fn cudnn_conv_bf16(
     let dev = global_device()
         .ok_or_else(|| DeviceError::Message("no global CUDA device context".into()))?;
     let cast = |e: super::tensor::TensorError| DeviceError::Message(e.to_string());
+    trace_conv_tag("cudnn-bf16", x_shape, w_shape, pad, stride, None);
     let xb = super::ops::cast_f32_bf16_device(x).map_err(cast)?;
     let wb = super::ops::cast_f32_bf16_device(w).map_err(cast)?;
     let key = ConvKey::plain(x_shape, w_shape, pad, stride, false, true);
@@ -362,6 +363,7 @@ pub fn cudnn_conv(
     pad: &[usize],
     stride: &[usize],
 ) -> Result<(CudaSlice<f32>, Vec<usize>)> {
+    trace_conv_tag("cudnn-f32", x_shape, w_shape, pad, stride, None);
     cudnn_conv_ext(x, x_shape, w, w_shape, pad, stride, &vec![1; pad.len()], 1)
 }
 
@@ -1396,6 +1398,92 @@ pub fn conv2d_as_3d(
     Ok((y, vec![y5[0], y5[1], y5[3], y5[4]]))
 }
 
+/// WO-3b-v K0: the decode trace's per-call conv tag (`gpu_trace::tag_conv`)
+/// from the NC(D)HW shapes: route, channels, the output volume, taps, stride,
+/// batch, and the plan's tile block and split when the route has one.
+pub(crate) fn trace_conv_tag(
+    route: &str,
+    x_shape: &[usize],
+    w_shape: &[usize],
+    pad: &[usize],
+    stride: &[usize],
+    plan: Option<&IgemmPlan>,
+) {
+    if !super::gpu_trace::decode_enabled() {
+        return;
+    }
+    let rank = x_shape.len();
+    if !(rank == 4 || rank == 5)
+        || w_shape.len() != rank
+        || pad.len() + 2 != rank
+        || stride.len() + 2 != rank
+    {
+        return;
+    }
+    let (b, c, n) = (x_shape[0], x_shape[1], w_shape[0]);
+    let sp = &x_shape[2..];
+    let k = &w_shape[2..];
+    let out: Vec<usize> = (0..sp.len())
+        .map(|i| (sp[i] + 2 * pad[i]).saturating_sub(k[i]) / stride[i].max(1) + 1)
+        .collect();
+    let m: usize = b * out.iter().product::<usize>();
+    let taps: usize = k.iter().product();
+    let flop = 2.0 * m as f64 * n as f64 * (taps * c) as f64;
+    let route = route.to_string();
+    let (plan_s, blk) = match plan {
+        Some(p) => {
+            let blk = if p.variant.tma {
+                ConvGeom::new(x_shape, w_shape, pad, stride)
+                    .map(|g| {
+                        let (bd, bh, bw) = igemm_tma_block(&g);
+                        format!(" blk{bd}x{bh}x{bw}")
+                    })
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            (
+                format!("/{}", p.variant.name),
+                format!("{blk} sp{}", p.splits),
+            )
+        }
+        None => (String::new(), String::new()),
+    };
+    super::gpu_trace::tag_conv(
+        move || {
+            let dims = out
+                .iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join("x");
+            let kk = k
+                .iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join("x");
+            let ss = stride
+                .iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+                .join("x");
+            format!("{route}{plan_s} {c}->{n} {dims} k{kk} s{ss} b{b}{blk}")
+        },
+        flop,
+    );
+}
+
+/// [`trace_conv_tag`] from a [`ConvGeom`] (the implicit-GEMM entries).
+fn trace_conv_tag_geom(route: &str, g: &ConvGeom, plan: Option<&IgemmPlan>) {
+    if !super::gpu_trace::decode_enabled() {
+        return;
+    }
+    let x_shape = [g.b, g.c, g.d, g.h, g.w];
+    let w_shape = [g.n, g.c, g.kd, g.kh, g.kw];
+    let pad = [g.pd, g.ph, g.pw];
+    let stride = [g.sd, g.sh, g.sw];
+    trace_conv_tag(route, &x_shape, &w_shape, &pad, &stride, plan);
+}
+
 /// Route R2: the implicit GEMM (`conv_igemm_bf16*`, mma.sync bf16, f32
 /// accumulate) with the tile and split-K of [`IgemmPlan`]. Same contract as
 /// [`cudnn_conv`].
@@ -1499,6 +1587,7 @@ fn igemm_run(
     let (m, n) = (g.m(), g.n);
     let plan =
         plan.unwrap_or_else(|| IgemmPlan::for_geom(g, super::ops::sm_count(dev), dev.sm_major));
+    trace_conv_tag_geom("igemm", g, Some(&plan));
     let mut y = unsafe { dev.stream.alloc::<f32>((m * n * plan.splits).max(1)) }?;
     if plan.variant.tma {
         use cudarc::driver::DevicePtr;
@@ -1578,6 +1667,7 @@ pub fn conv3d_igemm_nhwc_bf16(
         )));
     }
     let plan = IgemmPlan::for_geom(&g, super::ops::sm_count(dev), dev.sm_major);
+    trace_conv_tag_geom("igemm-nhwc", &g, Some(&plan));
     if plan.variant.tma {
         let (xp, _gx) = x.device_ptr(&dev.stream);
         let (wp, _gw) = w16.device_ptr(&dev.stream);

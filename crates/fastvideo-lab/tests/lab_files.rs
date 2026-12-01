@@ -534,7 +534,8 @@ fn every_cell_file_belongs_to_exactly_one_tier() {
     // (§22, S2) is FV_PROMPTS=scripts/gpu/prompts-hd5.json runpod-matrix.sh
     // hd, whose 10 s arms that setting does not reach: it shares exactly hd's
     // `hd-10s`. And `convgate-r2` (ADR-0019 §16.11) is the convgate tier's
-    // Wan cell alone on a pod with no volume: it shares exactly
+    // two cells on a pod with no volume (the Wan cell since 4f26e92, the LTX
+    // cell since WO-3b-v K0): it shares exactly `convgate-ltx-1080p20s` and
     // `convgate-wan22-704p`. No other tier shares any.
     let lab = Lab::load(&repo_root()).expect("lab/ parses");
     let cells = |t: &str| -> Vec<&str> {
@@ -570,13 +571,15 @@ fn every_cell_file_belongs_to_exactly_one_tier() {
     let convgate_r2 = cells("convgate-r2");
     assert_eq!(
         convgate_r2,
-        ["convgate-wan22-704p"],
-        "convgate-r2: the Wan cell alone"
+        ["convgate-ltx-1080p20s", "convgate-wan22-704p"],
+        "convgate-r2: convgate's two cells"
     );
-    assert!(
-        cells("convgate").contains(&"convgate-wan22-704p"),
-        "convgate-r2 shares convgate's Wan cell"
-    );
+    for c in &convgate_r2 {
+        assert!(
+            cells("convgate").contains(c),
+            "convgate-r2 shares convgate's cell {c}"
+        );
+    }
     assert_eq!(
         lab.tier("convgate-r2").expect("convgate-r2").weights,
         TierWeights::R2

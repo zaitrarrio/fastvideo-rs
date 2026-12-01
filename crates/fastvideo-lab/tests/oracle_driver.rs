@@ -630,10 +630,10 @@ fn the_plan_brings_up_one_pod_per_stack_of_the_selected_targets() {
     );
     // The refs wait is what the upstream cap leaves: 14400 - 2100 - 1800.
     assert_eq!((p.stock_wait_s, p.refs_wait_s), (2100, 10500));
-    // Two pods at $2.50/hr for 4 h each, and two replaced readiness cycles
-    // (2 × 600 s) each.
+    // Two pods for 4 h each (the fastvideo stack at $3.00/hr, the oracle
+    // tier at $2.50/hr), and two replaced readiness cycles (2 × 600 s) each.
     assert!(
-        (p.projection_usd - 2.5 * (4.0 + 4.0 + 1.0 / 3.0 + 1.0 / 3.0)).abs() < 1e-9,
+        (p.projection_usd - (3.0 + 2.5) * (4.0 + 1.0 / 3.0)).abs() < 1e-9,
         "{}",
         p.projection_usd
     );
@@ -664,7 +664,13 @@ fn the_plan_brings_up_one_pod_per_stack_of_the_selected_targets() {
         .iter()
         .all(|u| u.start.cap_s == 7200 && u.launch.guards.cap_s == Some(7200)));
     assert_eq!(p.refs_wait_s, 7200 - 2100 - 1800);
-    assert!((p.projection_usd - 2.5 * (1.5 + 2.0 + 2.0 + 1.0)).abs() < 1e-9);
+    // The runtime pod 1.5 h and the sol-ltx25 pod 2 h at $2.50/hr, the
+    // fastvideo pod 2 h at $3.00/hr, a readiness cycle (1/3 h) each.
+    assert!(
+        (p.projection_usd - (2.5 * (1.5 + 2.0 + 2.0 / 3.0) + 3.0 * (2.0 + 1.0 / 3.0))).abs() < 1e-9,
+        "{}",
+        p.projection_usd
+    );
     // The tier's order, whatever --cells' order.
     assert_eq!(
         p.cells,
@@ -822,13 +828,13 @@ fn the_balance_must_cover_every_pod_of_the_run() {
         balance_usd: b,
         spend_per_hr_usd: s,
     };
-    // $21.67 for the two pods at their caps with two replaced readiness
-    // cycles each, $8 floor.
-    assert!(check_balance(&acct(29.67, None), &p).is_ok());
-    assert!(check_balance(&acct(29.66, None), &p).is_err());
+    // $23.83 for the two pods at their caps with two replaced readiness
+    // cycles each ($3.00 + $2.50 per hour over 4 h 20 min), $8 floor.
+    assert!(check_balance(&acct(31.84, None), &p).is_ok());
+    assert!(check_balance(&acct(31.83, None), &p).is_err());
     // What the account already spends counts over the run's longest cap.
-    assert!(check_balance(&acct(33.67, Some(1.0)), &p).is_ok());
-    assert!(check_balance(&acct(33.66, Some(1.0)), &p).is_err());
+    assert!(check_balance(&acct(35.84, Some(1.0)), &p).is_ok());
+    assert!(check_balance(&acct(35.83, Some(1.0)), &p).is_err());
 }
 
 // ------------------------------------------------------------------ the driver

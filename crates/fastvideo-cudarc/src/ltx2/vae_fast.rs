@@ -941,6 +941,14 @@ mod device {
                 .map_err(err)?;
                 return Ok(());
             }
+            crate::rt::conv::trace_conv_tag(
+                "cudnn-nhwc",
+                &[1, cin, nt + 2, h, ww],
+                &[cout, cin, 3, 3, 3],
+                &[0, 1, 1],
+                &[1, 1, 1],
+                None,
+            );
             let key = Key {
                 nt,
                 h,

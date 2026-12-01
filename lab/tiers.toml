@@ -222,7 +222,7 @@ cells = ["convgate-ltx-1080p20s", "convgate-wan22-704p"]
 # on `convgate`: its trees are the volume's.
 [[tier]]
 name = "convgate-r2"
-description = "ADR-0024 step 3 conv gate, the Wan decode gate alone, runnable in any data centre with stock: FastWan2.2 TI2V-5B generation with the full Wan 2.2 VAE, cuDNN bf16 convs vs the implicit GEMM (igemm), frames compared; every tree fetched from R2, no volume"
+description = "ADR-0024 step 3 conv gate, runnable in any data centre with stock: the LTX-2.5 fast VAE decode and the FastWan2.2 TI2V-5B generation with the full Wan 2.2 VAE, cuDNN bf16 convs vs the implicit GEMM (igemm), frames compared; every tree fetched from R2, no volume"
 provider = "runpod-pod"
 gpu = "NVIDIA RTX PRO 6000 Blackwell Server Edition"
 gpu_count = 1
@@ -232,11 +232,11 @@ image = "runtime"
 max_usd_per_hr = 3.0
 wall_cap_s = 7200
 cell_timeout_s = 3600
-container_disk_gb = 120
+container_disk_gb = 160
 weights = "r2"
 preflight = []
 tae = false
-cells = ["convgate-wan22-704p"]
+cells = ["convgate-ltx-1080p20s", "convgate-wan22-704p"]
 
 # Was runpod-matrix.sh `precision`, its default mode (retired, ADR-0019 §10). Its FV_PRECISION_ARM=ltx-nvfp4 mode is the `precision-nvfp4` tier (§12).
 [[tier]]
@@ -835,7 +835,7 @@ gpu_count = 1
 cloud = "SECURE"
 region = "eu"
 image = "runtime"
-max_usd_per_hr = 2.5
+max_usd_per_hr = 3.0
 wall_cap_s = 14400
 cell_timeout_s = 3600
 container_disk_gb = 210

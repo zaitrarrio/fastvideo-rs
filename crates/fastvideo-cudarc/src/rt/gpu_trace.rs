@@ -39,10 +39,23 @@ pub enum ActivityKind {
     Memset { bytes: u64 },
 }
 
+/// One convolution call's geometry and work, tagged by the conv route while
+/// a phase window is open (`tag_conv`), matched to the conv kernels in launch
+/// order by `analyze` (WO-3b-v K0).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConvTag {
+    /// The geometry class, e.g. `igemm/tma 512->512 2x352x640 k3x3x3 s1 b4 blk1x1x128 sp1`.
+    pub geom: String,
+    /// 2 M N K of the call.
+    pub flop: f64,
+}
+
 /// Everything collected for one traced step.
 #[derive(Debug, Clone, Default)]
 pub struct TraceInput {
     pub activities: Vec<Activity>,
+    /// The conv calls of the window in launch order ([`ConvTag`]).
+    pub conv_tags: Vec<ConvTag>,
     pub syncs: u64,
     pub dropped: u64,
     /// Host wall time of the step (as the pipeline's step timer reports it).
@@ -409,6 +422,7 @@ pub fn analyze(label: &str, step: usize, input: &TraceInput) -> Value {
             }
         }
     }
+    let conv_by_geometry = conv_by_geometry(&acts, &input.conv_tags);
     let kernel_count: u64 = kernels.values().map(|v| v.0).sum();
     let kernel_ns: u64 = kernels.values().map(|v| v.1).sum();
     let share = |ns: u64| {
@@ -474,8 +488,84 @@ pub fn analyze(label: &str, step: usize, input: &TraceInput) -> Value {
         "largest_gaps": largest,
         "top_kernels": top_kernels,
         "by_category": by_category,
+        "conv_by_geometry": conv_by_geometry,
         "host": host,
     })
+}
+
+/// A kernel that carries one convolution call's main work: the in-tree
+/// implicit GEMM (`conv_igemm_bf16*`, one launch per call) or cuDNN's engine
+/// kernels (`xmma` / `implicit_gemm` / `fprop`; the layout kernels around them
+/// are not counted).
+fn is_conv_main_kernel(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.starts_with("conv_igemm_bf16")
+        || n.contains("xmma")
+        || n.contains("implicit_gemm")
+        || n.contains("fprop")
+}
+
+/// The conv kernels' time by geometry class: the window's conv main kernels
+/// (in start order) matched one to one with the route's tags (in launch
+/// order). Rows by time; `tag_mismatch` when the counts differ (the rows
+/// then cover the matched prefix only).
+fn conv_by_geometry(acts: &[Activity], tags: &[ConvTag]) -> Value {
+    let mains: Vec<&Activity> = acts
+        .iter()
+        .filter(|a| a.kind == ActivityKind::Kernel && is_conv_main_kernel(&a.name))
+        .collect();
+    if tags.is_empty() {
+        return Value::Null;
+    }
+    let n = mains.len().min(tags.len());
+    let mut by: BTreeMap<&str, (u64, u64, f64)> = BTreeMap::new();
+    for (a, t) in mains.iter().zip(tags.iter()).take(n) {
+        let e = by.entry(t.geom.as_str()).or_default();
+        e.0 += 1;
+        e.1 += a.end.saturating_sub(a.start);
+        e.2 += t.flop;
+    }
+    let total_ns: u64 = by.values().map(|v| v.1).sum();
+    let mut rows: Vec<(&str, u64, u64, f64)> =
+        by.iter().map(|(g, v)| (*g, v.0, v.1, v.2)).collect();
+    rows.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(b.0)));
+    let rows: Vec<Value> = rows
+        .iter()
+        .take(40)
+        .map(|(g, calls, ns, flop)| {
+            let secs = *ns as f64 * 1e-9;
+            json!({
+                "geom": g,
+                "calls": calls,
+                "total_s": secs,
+                "share": if total_ns > 0 { *ns as f64 / total_ns as f64 } else { 0.0 },
+                "us_per_call": if *calls > 0 { secs * 1e6 / *calls as f64 } else { 0.0 },
+                "tflops": if secs > 0.0 { flop / secs * 1e-12 } else { 0.0 },
+            })
+        })
+        .collect();
+    json!({
+        "conv_kernels": mains.len(),
+        "tags": tags.len(),
+        "tag_mismatch": mains.len() != tags.len(),
+        "matched_s": total_ns as f64 * 1e-9,
+        "rows": rows,
+    })
+}
+
+static CONV_TAGS: Mutex<Vec<ConvTag>> = Mutex::new(Vec::new());
+static TAGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The conv route's hook: one call per convolution, before its main kernel's
+/// launch, while a phase window is open; a cached-bool check otherwise.
+pub fn tag_conv(geom: impl FnOnce() -> String, flop: f64) {
+    if !TAGGING.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    CONV_TAGS
+        .lock()
+        .expect("gpu_trace lock")
+        .push(ConvTag { geom: geom(), flop });
 }
 
 // ---- step hooks -------------------------------------------------------------
@@ -577,6 +667,7 @@ pub fn step_end(wall_s: f64) {
             step,
             &TraceInput {
                 activities,
+                conv_tags: Vec::new(),
                 syncs,
                 dropped,
                 wall_s,
@@ -636,6 +727,8 @@ pub fn window_begin(label: &'static str) {
         eprintln!("[INFO] {label}/gpu_trace disabled: {e}");
         return;
     }
+    CONV_TAGS.lock().expect("gpu_trace lock").clear();
+    TAGGING.store(true, std::sync::atomic::Ordering::Relaxed);
     *g = Some(WindowState {
         label,
         host_begin_ns: backend::now(),
@@ -654,6 +747,8 @@ pub fn window_end(wall_s: f64) {
         return;
     };
     let enqueued = backend::now();
+    TAGGING.store(false, std::sync::atomic::Ordering::Relaxed);
+    let conv_tags = std::mem::take(&mut *CONV_TAGS.lock().expect("gpu_trace lock"));
     backend::stop_syncs();
     let launches = super::stats::snapshot()
         .launches
@@ -664,6 +759,7 @@ pub fn window_end(wall_s: f64) {
             0,
             &TraceInput {
                 activities,
+                conv_tags,
                 syncs,
                 dropped,
                 wall_s,
@@ -1106,6 +1202,49 @@ mod tests {
     fn analyze_empty_is_an_error_row() {
         let v = analyze("h3", 1, &TraceInput::default());
         assert!(v["error"].is_string());
+    }
+
+    #[test]
+    fn conv_tags_match_main_kernels_in_order() {
+        let k = |name: &str, start: u64, end: u64| Activity {
+            start,
+            end,
+            kind: ActivityKind::Kernel,
+            name: name.into(),
+        };
+        let acts = vec![
+            k("conv_nchw_to_nhwc_bf16", 0, 10),
+            k("conv_igemm_bf16_tma", 10, 110),
+            k("conv_nhwc_to_nchw_f32", 110, 120),
+            k("sm80_xmma_fprop_implicit_gemm_bf16_nhwc", 120, 320),
+            k("conv_igemm_bf16", 320, 370),
+        ];
+        let tags = vec![
+            ConvTag {
+                geom: "a".into(),
+                flop: 1e9,
+            },
+            ConvTag {
+                geom: "b".into(),
+                flop: 2e9,
+            },
+            ConvTag {
+                geom: "a".into(),
+                flop: 1e9,
+            },
+        ];
+        let v = conv_by_geometry(&acts, &tags);
+        assert_eq!(v["conv_kernels"], 3);
+        assert_eq!(v["tag_mismatch"], false);
+        assert_eq!(v["rows"][0]["geom"], "b");
+        assert_eq!(v["rows"][0]["calls"], 1);
+        assert_eq!(v["rows"][1]["geom"], "a");
+        assert_eq!(v["rows"][1]["calls"], 2);
+        assert!((v["rows"][1]["total_s"].as_f64().unwrap() - 150e-9).abs() < 1e-15);
+        assert!(conv_by_geometry(&acts, &[]).is_null());
+        let short = conv_by_geometry(&acts, &tags[..2]);
+        assert_eq!(short["tag_mismatch"], true);
+        assert_eq!(short["rows"].as_array().unwrap().len(), 2);
     }
 
     #[test]
