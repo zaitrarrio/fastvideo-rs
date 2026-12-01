@@ -888,3 +888,67 @@ B1. The output conv (N = 12) runs at 38 TFLOP/s: one 128-wide N tile with
   are not in the decode).
 - K3 (the mainloop) stays the decision point: the 512 class's 1.05× at
   387 against 405 TFLOP/s is what the persistent grid cannot reach.
+
+## WO-3b-v K1: the persistent grid (2026-12-01, PR #266): no gain; the hypothesis falsified
+
+`conv_igemm_bf16_tma_p` (variant `tma_p`, `FASTVIDEO_CONV_IGEMM_VARIANT`):
+the same TMA body with a tile loop, one CTA per SM walking the tiles
+`gridDim.x` apart in the n-fastest order, the mbarrier phases running on
+across tiles, the accumulators zeroed per tile; the one-tile kernel is the
+same body with one iteration.
+
+### conv_routes (`rtx6000/5c5ef33-12010045`, `rtx6000/fd676a8-12010124`)
+
+Every correctness check passes and `tma_p`'s error statistics against the
+host and cuDNN references are identical to `tma`'s on every shape, split-K
+shapes and the decode's own classes included: the two kernels produce the
+same bits in isolation. Time: within ±2 % of `tma` on every shape
+(ltx-dec-512 1.02×, ltx-dec-256 1.00×, ltx-dec-128 0.99×, wan22-1024
+1.02×, ltx-up-4096 1.03×, ltx-256 0.99×).
+
+The decode's three LTX classes, added as `ltx-dec-512 / -256 / -128`
+(b = 1, D = 16 → OD = 14), run at 0.98× / 0.99× / 0.87× of cuDNN's
+**NCDHW** bf16 plans here, while the decode's cuDNN arm uses its NHWC
+kernel (`sm80_xmma_fprop_implicit_gemm_bf16 … nhwc tilesize128x128x64`),
+which is 5-20 % faster than the same library's NCDHW plan on these
+shapes: the micro-benchmark's reference flatters us on LTX. A
+`cudnn_nhwc` route (the LTX fast decoder's plan machinery) belongs in
+conv_routes before the next kernel round is judged by it.
+
+### The LTX decode gate on `tma_p` (`convgate-r2/fd676a8-1201011359-081a`)
+
+| | cuDNN NHWC | `tma` (K0, 8b22e12) | `tma_p` |
+|---|---|---|---|
+| conv kernels, 13 257 calls | 11.12 s | 11.85 s (1.070×) | 11.82 s (1.063×) |
+| 512 → 512 | 4.21 s | 1.045× | 1.042× |
+| 256 → 256 | 2.95 s | 1.062× | 1.064× |
+| 128 → 128 | 1.93 s | 1.128× | 1.118× |
+| frames vs cuDNN, LPIPS | | 1.37e-4 | 1.37e-4 |
+
+Nothing moved. The reading of K0 was that a fixed cost per tile (prologue,
+pipeline fill, epilogue) explains the gap growing as K shrinks; the
+persistent grid removes the prologue and lets the producer prefetch the
+next tile under this tile's epilogue, and that changed the time by less
+than a point. So the fixed cost is not the producer's: it is the
+consumers' own work per tile (the first three k-tiles' wait, the
+accumulator zeroing, the epilogue's 32 KB of stores through the same
+warps that issue the mma), which a single consumer group cannot overlap
+whatever the grid does. Hiding it takes a second consumer group that runs
+the next tile's mainloop while this one stores (CUTLASS's ping-pong
+schedule, with `setmaxnreg` to fit two groups' accumulators): that is K3,
+and it is now the one increment with a mechanism behind the measured gap.
+
+One open observation: the `tma_p` decode's frames differ from the `tma`
+decode's in 41 of 481 frames (163-277), at the fourth decimal of the mean
+squared error, while `tma` itself has been byte-identical across four
+runs and `tma_p` is bit-identical to `tma` on every conv_routes shape
+(the decode's classes included). Not explained; `tma_p` is not served
+(the default stays `tma`) and the question is parked with the variant.
+
+### What K1 decides
+- `tma_p` stays a conv_routes variant, not the served kernel.
+- K2 (the narrow-N tile for the N = 12 / 48 output convs, 2-3 % of each
+  decode at 1.3-2.2×) is cheap and certain; K3 (ping-pong consumer
+  groups with `setmaxnreg`) is the lever for the 128 / 256 classes and is
+  the decision point the WO named: about $3 of kernels runs and the two
+  gates, one or two sessions of kernel work.
