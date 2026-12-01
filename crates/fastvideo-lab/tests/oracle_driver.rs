@@ -91,11 +91,11 @@ fn the_upstream_pod_body_equals_runpod_http_sh_plan_upstream_but_the_cap_watchdo
         ),
         // A target with an R2 tree (ADR-0019 §21).
         ("fastvideo-sfwan13", "fastvideo", &["sfwan13"]),
-        // The wan tier's two references, each with its R2 tree (ADR-0019
-        // §22, S6).
+        // The two Wan 2.2 references, each with its R2 tree (ADR-0019 §22,
+        // S6), on their own stack with no volume (§24, owner 2026-12-01).
         (
             "fastvideo-wan22",
-            "fastvideo",
+            "fastvideo-wan22",
             &["wan22-ti2v", "fastwan22-ti2v"],
         ),
     ];
@@ -167,6 +167,26 @@ fn the_upstream_pod_body_equals_runpod_http_sh_plan_upstream_but_the_cap_watchdo
         assert_eq!(
             ours["gpu"]["minRamPerGpu"].as_u64(),
             stack.min_ram_gb.map(u64::from),
+            "{golden}"
+        );
+        // An `any` stack's pod (ADR-0019 §24): no volume, no data centre,
+        // weights source r2; a `eu` stack's mounts the EU volume there.
+        let any = stack.region == fastvideo_lab::plan::ANY_REGION;
+        assert_eq!(any, golden == "fastvideo-wan22", "{golden}");
+        assert_eq!(ours.get("mounts").is_none(), any, "{golden}");
+        assert_eq!(ours.get("dataCenterIds").is_none(), any, "{golden}");
+        assert_eq!(
+            l.weights,
+            if any {
+                fastvideo_deploy::provider::WeightsSource::R2
+            } else {
+                fastvideo_deploy::provider::WeightsSource::Volume
+            },
+            "{golden}"
+        );
+        assert_eq!(l.placement.volume.is_none(), any, "{golden}");
+        assert!(
+            fastvideo_deploy::guard::check_region(&l).is_ok(),
             "{golden}"
         );
     }
@@ -361,6 +381,14 @@ fn the_stacks_file_refuses_what_it_cannot_run() {
     for (from, to) in [
         ("schema = 1", "schema = 2"),
         ("region = \"eu\"", "region = \"us\""),
+        // `any` (ADR-0019 §24) only for a stack whose targets read no volume
+        // view: the fastvideo stack's weights:* steps refuse it.
+        ("region = \"eu\"", "region = \"any\""),
+        ("region = \"any\"", "region = \"EU-RO-1\""),
+        (
+            "name = \"wan22-ti2v\"\nsteps = []",
+            "name = \"wan22-ti2v\"\nsteps = [\"weights:h3-diffusers\"]",
+        ),
         ("gpu_count = 1", "gpu_count = 2"),
         ("wall_cap_s = 14400", "wall_cap_s = 14401"),
         ("min_ram_gb = 192", "min_ram_gb = 0"),
@@ -504,12 +532,13 @@ fn the_plan_of_sfwan13_fetches_its_tree_upstream_and_runs_on_oracle_r2() {
     assert!(p.upstream[0].launch.env.is_empty());
 }
 
-/// The `wan` tier's two oracle cells (ADR-0019 §22, S6): one `fastvideo` pod
-/// making both references, each target's tree fetched from R2 upstream
-/// (`r2:wan22-ti2v-5b r2:fastwan22-ti2v-5b`), on 210 GB (the stack's 150 and
-/// both trees) with the R2 key as Runpod secret references and the stack's
-/// host-RAM floor; the runtime side is `pod up --family wan`. A cell without a
-/// reference may not be selected (`fv-lab pod up` runs those).
+/// The `wan` tier's two oracle cells (ADR-0019 §22, S6): one `fastvideo-wan22`
+/// pod (their own stack since §24) making both references, each target's tree
+/// fetched from R2 upstream (`r2:wan22-ti2v-5b r2:fastwan22-ti2v-5b`), on 210
+/// GB (the stack's 150 and both trees) with the R2 key as Runpod secret
+/// references and the stack's 96 GB host-RAM floor; the runtime side is
+/// `pod up --family wan`. A cell without a reference may not be selected
+/// (`fv-lab pod up` runs those).
 #[test]
 fn the_plan_of_the_wan_oracle_cells_fetches_both_trees_upstream_and_runs_on_wan() {
     let (lab, stacks) = lab();
@@ -535,7 +564,7 @@ fn the_plan_of_the_wan_oracle_cells_fetches_both_trees_upstream_and_runs_on_wan(
     assert_eq!(p.tier, "wan");
     assert_eq!(p.upstream.len(), 1);
     let u = &p.upstream[0];
-    assert_eq!(u.stack, "fastvideo");
+    assert_eq!(u.stack, "fastvideo-wan22");
     assert_eq!(u.targets, ["wan22-ti2v", "fastwan22-ti2v"]);
     assert_eq!(
         u.start.up_steps,
@@ -550,7 +579,7 @@ fn the_plan_of_the_wan_oracle_cells_fetches_both_trees_upstream_and_runs_on_wan(
         .sum();
     assert!(both.div_ceil(1_000_000_000) + 150 <= 210, "{both}");
     assert_eq!(u.launch.env, r2_env_refs());
-    assert_eq!(u.launch.gpu.min_ram_gb, Some(192));
+    assert_eq!(u.launch.gpu.min_ram_gb, Some(96));
     let a = runtime_args(&p, &["https://a/upstream/t".into()], &p.cells);
     assert!(a.windows(2).any(|w| w == ["--family", "wan"]), "{a:?}");
     // One target alone: its own tree, the same disk.
@@ -567,6 +596,71 @@ fn the_plan_of_the_wan_oracle_cells_fetches_both_trees_upstream_and_runs_on_wan(
     bad.tier = "wan".into();
     let e = plan_oracle(&lab, &stacks, &bad).unwrap_err();
     assert!(e.contains("reads no upstream reference"), "{e}");
+}
+
+/// The dedicated tier (ADR-0019 §24, owner 2026-12-01): the wan5b arms on
+/// `wan-oracle-r2` pick the `fastvideo-wan22` stack, and neither pod mounts a
+/// volume or names a data centre (both `region = "any"`, weights source
+/// `r2`), so the run goes wherever a PRO 6000 is in stock. The projection is
+/// the two pods at their caps ($3.00/hr each, 4 h and 2 h) plus the readiness
+/// cycles fv-deploy may replace.
+#[test]
+fn the_plan_of_the_wan5b_arms_on_wan_oracle_r2_picks_the_fastvideo_wan22_stack() {
+    let (lab, stacks) = lab();
+    let mut r = request(&[
+        "wan5b-oracle",
+        "wan5b-oracle-diff",
+        "wan5b-oracle-exact",
+        "wan5b-oracle-exact-diff",
+    ]);
+    r.tier = "wan-oracle-r2".into();
+    let p = plan_oracle(&lab, &stacks, &r).expect("plan");
+    assert_eq!(p.tier, "wan-oracle-r2");
+    assert_eq!(p.upstream.len(), 1);
+    let u = &p.upstream[0];
+    assert_eq!(u.stack, "fastvideo-wan22");
+    assert_eq!(u.targets, ["wan22-ti2v"]);
+    assert_eq!(
+        u.start.up_steps,
+        "info:box r2:wan22-ti2v-5b oracle:wan22-ti2v"
+    );
+    assert_eq!(u.launch.disk.container_gb, 210);
+    assert_eq!(u.launch.gpu.min_ram_gb, Some(96));
+    assert_eq!(u.launch.env, r2_env_refs());
+    assert_eq!(u.launch.placement.region, None);
+    assert!(u.launch.placement.data_centers.is_empty());
+    assert!(u.launch.placement.volume.is_none());
+    assert_eq!(
+        u.launch.weights,
+        fastvideo_deploy::provider::WeightsSource::R2
+    );
+    let body = pod_create_body(&u.launch);
+    assert!(body.get("mounts").is_none());
+    assert!(body.get("dataCenterIds").is_none());
+    // The runtime side: `pod up --family wan-oracle-r2`, whose own launch is
+    // the tier's (`r2`, any data centre; tests/payload_golden.rs).
+    let a = runtime_args(&p, &["https://a/upstream/t".into()], &p.cells);
+    assert!(
+        a.windows(2).any(|w| w == ["--family", "wan-oracle-r2"]),
+        "{a:?}"
+    );
+    let tier = lab.tier("wan-oracle-r2").expect("tier");
+    assert_eq!(tier.region, fastvideo_lab::plan::ANY_REGION);
+    assert_eq!(tier.min_ram_gb, Some(64));
+    assert!(
+        (p.projection_usd - 3.0 * ((2.0 + 1.0 / 3.0) + (4.0 + 1.0 / 3.0))).abs() < 1e-9,
+        "{}",
+        p.projection_usd
+    );
+    // The `wan` tier still runs the same arms (its pod on the EU volume).
+    r.tier = "wan".into();
+    let p = plan_oracle(&lab, &stacks, &r).expect("plan");
+    assert_eq!(p.upstream[0].stack, "fastvideo-wan22");
+    // The fw22 arms alone: the other target of the same stack.
+    let mut fw = request(&["fw22-oracle", "fw22-oracle-diff"]);
+    fw.tier = "wan-oracle-r2".into();
+    let p = plan_oracle(&lab, &stacks, &fw).expect("plan");
+    assert_eq!(p.upstream[0].targets, ["fastwan22-ti2v"]);
 }
 
 // ------------------------------------------------------------------ the plan

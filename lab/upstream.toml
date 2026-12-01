@@ -5,7 +5,8 @@
 # `{ref}`. Its pod is `runpod-http.sh upstream`'s (the image
 # ghcr.io/zaitrarrio/fastvideo-rs-upstream-<image>:<tag>, scripts/gpu/upstream/pod.sh
 # with UP_STEPS="info:box <the selected targets' steps> oracle:<targets>")
-# on fv-deploy's guards (price cap, $8 floor, EU volume, backstop at
+# on fv-deploy's guards (price cap, $8 floor, EU volume or, for a stack with
+# `region = "any"`, no volume at all (ADR-0019 §24), backstop at
 # wall_cap_s, ready within 600 s in at most 3 cycles), as `fv-lab pod up`'s.
 # Each [[stack.target]] is the `[reference] target` of one oracle cell
 # (lab/cells/oracle-<target>.toml) and the weight steps its reference needs
@@ -16,13 +17,13 @@
 schema = 1
 
 # FastVideo (FastH3 8-step V2, the FastH3 4-step LoRAs, the H3 Ref2VA
-# pipeline, SF-Wan 1.3B, the Wan 2.2 TI2V-5B modules through Diffusers):
-# oracle.sh's `fastvideo` pod. min_ram_gb 192: the LoRA
-# conversion keeps a host copy of the 35B DiT beside the offloaded text
+# pipeline, SF-Wan 1.3B): oracle.sh's `fastvideo` pod. The Wan 2.2 TI2V-5B
+# targets moved to the `fastvideo-wan22` stack below (2026-12-01).
+# min_ram_gb 192: the LoRA conversion keeps a host copy of the 35B DiT beside the offloaded text
 # encoder (docs/oracle.md "Upstream cells: host RAM"; the 2026-10-26 rerun).
 [[stack]]
 name = "fastvideo"
-description = "FastVideo references: FastH3 8-step V2, the FastH3 4-step VSA / dense LoRAs, H3 Ref2VA, SF-Wan 1.3B, Wan2.2 TI2V-5B and FastWan2.2 TI2V-5B modules (Diffusers)"
+description = "FastVideo references: FastH3 8-step V2, the FastH3 4-step VSA / dense LoRAs, H3 Ref2VA, SF-Wan 1.3B"
 image = "fastvideo"
 gpu = "NVIDIA RTX PRO 6000 Blackwell Server Edition"
 gpu_count = 1
@@ -74,24 +75,45 @@ r2 = ["sfwan21-1.3b"]
 container_disk_gb = 180
 
 # The Wan 2.2 TI2V-5B modules through Diffusers (upstream/oracle.sh oracle_wan22
-# and oracle_fastwan22, oracle_wan22.py; the `wan` tier's cells
-# wan-wan22-ti2v-oracle and wan-fastwan22-ti2v-oracle, ADR-0019 §22, S6): the
-# base checkpoint, and FastWan2.2 TI2V-5B FullAttn with the DiT at its DMD
-# timestep 757. Both trees are R2-only since 2026-10-13, so each target's step
+# and oracle_fastwan22, oracle_wan22.py; the cells wan-wan22-ti2v-oracle and
+# wan-fastwan22-ti2v-oracle of the `wan` tier and of fv-lab's own
+# `wan-oracle-r2` tier, ADR-0019 §22 S6, §24): the `fastvideo` image on its own
+# stack since 2026-12-01 (owner: "for the wan oracle use a dedicated tier as
+# proposed"). Both trees are R2-only since 2026-10-13, so each target's step
 # r2:<tree> fetches it onto the container disk at $UW/<tree> (pod.sh
-# weights_r2), read from there when complete, else from the volume as before
-# (oracle.sh's fallback, as oracle_sfwan's, §21.2; it reaches nothing today: the
-# EU volume holds H3 and LTX only, so the r2 step is what makes the reference).
-# 210 GB each: the stack's 150
-# and both trees (34.20 + 24.20 GB), since the `wan` tier's two oracle cells run
-# together (§22.18) and the pod gets the largest selected target's disk, not
-# the sum.
+# weights_r2) and the reference reads it from there: the pod needs nothing
+# from the EU volume, so `region = "any"` (no volume, no dataCenterIds: Runpod
+# places it where a PRO 6000 is in stock, as an `r2` tier, §16.11) and no
+# 192 GB host-RAM floor (that is the H3 35B LoRA conversion's, which these
+# references never do): min_ram_gb = 96 for the 5B Diffusers pipeline (our own
+# runtime peaks at 36 GiB host RSS). The pod's $UW is on the container disk
+# (UP_LOCAL=1, /root/upstream-weights); oracle.sh's /workspace fallback reaches
+# nothing. 210 GB each: the stack's 150 and both trees (34.20 + 24.20 GB),
+# since the two oracle cells run together (§22.18) and the pod gets the largest
+# selected target's disk, not the sum.
+[[stack]]
+name = "fastvideo-wan22"
+description = "FastVideo references on their own pod, no volume, any data centre: the Wan2.2 TI2V-5B and FastWan2.2 TI2V-5B modules (Diffusers), their trees from R2"
+image = "fastvideo"
+gpu = "NVIDIA RTX PRO 6000 Blackwell Server Edition"
+gpu_count = 1
+cloud = "SECURE"
+region = "any"
+max_usd_per_hr = 3.0
+wall_cap_s = 14400
+container_disk_gb = 150
+min_ram_gb = 96
+cell_timeout_s = 7200
+env = ["FASTVIDEO_DUMP_OPS=0,1,24,47"]
+
+# The base checkpoint.
 [[stack.target]]
 name = "wan22-ti2v"
 steps = []
 r2 = ["wan22-ti2v-5b"]
 container_disk_gb = 210
 
+# FastWan2.2 TI2V-5B FullAttn with the DiT at its DMD timestep 757.
 [[stack.target]]
 name = "fastwan22-ti2v"
 steps = []

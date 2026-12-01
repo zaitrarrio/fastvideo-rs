@@ -854,4 +854,9 @@ inputs into ours and `compare-dumps` diffs them. H100, `wan/cfce899-09271307`:
 VAE decode PSNR 65.7 dB (rel-L2 1.8e-3; exact f32 mode 1.4e-4), encode
 rel-L2 1.8e-3, DiT output rel-L2 2.7e-2 (t2v) / 1.5e-2 (i2v per-frame
 timesteps), from 3e-3 at the patch embedding and block 0 with no jump.
-Details in [ports/wan.md](ports/wan.md).
+Details in [ports/wan.md](ports/wan.md). The cells are the `wan` tier's and,
+alone, the `wan-oracle-r2` tier's (`fv-lab oracle --family wan-oracle-r2`;
+ADR-0019 §24, owner 2026-12-01): their reference pod is the `fastvideo-wan22`
+stack, which, like the tier, mounts no volume (both trees come from R2) and
+needs no 192 GB host-RAM floor (`min_ram_gb = 96`), so neither pod waits for
+an EU-RO-1 host.

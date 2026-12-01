@@ -2,6 +2,16 @@
 
 Project code: FVID
 
+### FVID · 2026-12-01 · FVID-2026-12-01-wan-oracle-tier
+- Trigger: WO-3b-iv B's oracle decision point (the Wan 2.2 module-parity oracle against `FASTVIDEO_WAN_VAE_FAST=1`, docs/perf/2026-11-25-conv-routes.md "What B leaves open") could not run: `fv-lab oracle` for the `wan` tier needs an `EU-RO-1` secure-cloud RTX PRO 6000 host with 192 GB of RAM for the `fastvideo` upstream stack (its floor is the H3 35B LoRA conversion's, which the Wan 2.2 targets never do) and 256 GB for the `wan` tier (its 14B arms'), and the strict stock query (`lowestPrice(input:{gpuCount:1, dataCenterId:"EU-RO-1", secureCloud:true, minMemoryInGb:192})`) returned `stockStatus null` for a day (2026-11-30 / 12-01)
+- Options: (1) a dedicated tier `wan-oracle-r2` (`weights = "r2"`, `region = "any"`, `min_ram_gb = 64`) with the two Wan 2.2 targets moved to a stack `fastvideo-wan22` (`region = "any"`, no volume, `min_ram_gb = 96`), as proposed; (2) wait for `EU-RO-1` stock; (3) lower the `wan` tier's and the `fastvideo` stack's floors (their other arms need them)
+- Decision: **(owner) a dedicated oracle tier for the Wan 2.2 cells** ("for the wan oracle use a dedicated tier as proposed", 2026-12-01): option 1; `Stack.region` accepts `any` for a stack none of whose targets has a `weights:<view>` step, and its pod is launched as an `r2` tier's (no volume, no region, no `dataCenterIds`, weights source `r2`, fv-deploy's `check_region` as in FVID-2026-11-30-fv-lab-r2-tier); the `wan` tier keeps both cells and the `fastvideo` stack its other six targets
+- Reason: neither pod needs the volume (both trees are R2-only since 2026-10-13) nor those RAM floors (the 5B Diffusers pipeline; our runtime peaks at 36 GiB host RSS), so what pinned the run to one data centre's scarce hosts was inherited from arms it does not run
+- Reversibility: cheap (a tier, a stack, a `Placement` branch in `upstream_launch`; nothing on any volume)
+- Executed by: PR from branch `claude/wan-oracle-r2-tier`
+- ADR: docs/adr/0019-fv-lab.md §24
+- Verification: CPU: `tests/oracle_driver.rs` (the plan for the wan5b arms picks `fastvideo-wan22`, both pod bodies without `mounts` / `dataCenterIds`, the `fastvideo-wan22` golden), `tests/own_tiers.rs`, `tests/lab_files.rs`, `tests/payload_golden.rs` (30 R2 tiers), `fv-lab-goldens.sh --check`, `fv_lab_bin` (`fv-lab check`). GPU: the first `fv-lab oracle --family wan-oracle-r2` run, recorded in docs/perf/2026-11-25-conv-routes.md "The Wan 2.2 oracle on B2"
+
 ### FVID · 2026-11-30 · FVID-2026-11-30-conv-kernel-round-wo
 - Trigger: WO-3b-iv closed on its own kill criterion: B1 (the packed filter, the bias in the output pass, the VAE's 2-D convs on the kernel: Wan decode 0.88× cuDNN) and B2 (the channels-last bf16 Wan decoder pass, PR #263: 0.45× cuDNN, 57.7 dB, byte-identical over two pods) leave the conv kernel at 85-87 % of both decodes (`docs/perf/2026-11-25-conv-routes.md` "WO-3b-iv"); the LTX decode's kernel is 1.13× cuDNN's same-tile kernel per call and the 24 × 24 latent shapes 1.14-1.17×. B1's first gate (PSNR 23 dB) was the rank-4 route reaching the transformer's patch embedding, fixed by giving the VAE its own entry
 - Options: finish WO-3b-iv's C and D (the norm fusion, ≤ 8 points; the narrow latents); a kernel round as its own work order; flip `auto` and stop at parity

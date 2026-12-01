@@ -156,10 +156,11 @@ fi\n";
     // sol-bench tiers but a1 / a3 (§23); every other tier's pod is unchanged.
     // The variants and convgate tiers (fv-lab's own, FV_LAB_OWN) fetch Wan
     // trees (and the Plug adapters) from R2 too, and convgate-r2 (weights
-    // `r2`, §16.11) fetches its one tree with no volume at all.
+    // `r2`, §16.11) fetches its trees with no volume at all, as does
+    // wan-oracle-r2 (the Wan 2.2 oracle cells, §24).
     assert_eq!(
-        r2_tiers, 29,
-        "six volume+r2 tiers (gold, oracle-r2, serve-engine, sfstream, mmaudio, wan), 20 sol-bench tiers, variants and convgate, and the r2 tier convgate-r2"
+        r2_tiers, 30,
+        "six volume+r2 tiers (gold, oracle-r2, serve-engine, sfstream, mmaudio, wan), 20 sol-bench tiers, variants and convgate, and the r2 tiers convgate-r2 and wan-oracle-r2"
     );
     // The sol-bench tiers' pods (ADR-0019 §23): the TAE fetch skipped (tae =
     // false), the self-delete at the 3900 s cap, the 3300 s cell cap; a

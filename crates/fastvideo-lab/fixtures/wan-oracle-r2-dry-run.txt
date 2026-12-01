@@ -1,0 +1,13 @@
+[wan-oracle-r2] matrix start image=unknown
+[wan-oracle-r2] dry-run weights /fvscratch/weights: no volume (weights r2); 2 R2 trees (58.40 GB) fetched before the arms that read them, at most 34.20 GB on the container disk at once
+[wan-oracle-r2] dry-run reference wan22-ti2v: /fvscratch/oracle-ref/wan22-ti2v/dump
+[wan-oracle-r2] dry-run r2 wan5b-oracle: fetch wan22-ti2v-5b@b8fff7315c768468a5333511427288870b2e9635 (34.20 GB) into /fvscratch/weights
+[wan-oracle-r2] dry-run wan5b-oracle: env FASTVIDEO_TAE_DIR=/fvscratch/tae /opt/fastvideo-rs/target/release/fv-gpucheck --mode fast --keep-going wan oracle --weights /fvscratch/weights/wan22-ti2v-5b --reference /fvscratch/oracle-ref/wan22-ti2v/dump --dump-out /fvscratch/runs/wan-oracle-r2/1234567-10241200/wan5b-oracle-dump --taehv /fvscratch/tae/taew2_2.safetensors 
+[wan-oracle-r2] dry-run wan5b-oracle-diff: /opt/fastvideo-rs/target/release/fv-gpucheck compare-dumps --baseline /fvscratch/oracle-ref/wan22-ti2v/dump --candidate /fvscratch/runs/wan-oracle-r2/1234567-10241200/wan5b-oracle-dump 
+[wan-oracle-r2] dry-run wan5b-oracle-exact: env FASTVIDEO_TAE_DIR=/fvscratch/tae /opt/fastvideo-rs/target/release/fv-gpucheck --mode exact --keep-going wan oracle --weights /fvscratch/weights/wan22-ti2v-5b --reference /fvscratch/oracle-ref/wan22-ti2v/dump --dump-out /fvscratch/runs/wan-oracle-r2/1234567-10241200/wan5b-oracle-exact-dump --skip-dit 
+[wan-oracle-r2] dry-run wan5b-oracle-exact-diff: /opt/fastvideo-rs/target/release/fv-gpucheck compare-dumps --baseline /fvscratch/oracle-ref/wan22-ti2v/dump --candidate /fvscratch/runs/wan-oracle-r2/1234567-10241200/wan5b-oracle-exact-dump 
+[wan-oracle-r2] dry-run reference fastwan22-ti2v: /fvscratch/oracle-ref/fastwan22-ti2v/dump
+[wan-oracle-r2] dry-run r2 fw22-oracle: drop wan22-ti2v-5b (34.20 GB); fetch fastwan22-ti2v-5b@3e187042a324f6f5fb68fd22110a78725253de8f (24.20 GB) into /fvscratch/weights
+[wan-oracle-r2] dry-run fw22-oracle: env FASTVIDEO_TAE_DIR=/fvscratch/tae /opt/fastvideo-rs/target/release/fv-gpucheck --mode fast --keep-going wan oracle --weights /fvscratch/weights/fastwan22-ti2v-5b --reference /fvscratch/oracle-ref/fastwan22-ti2v/dump --dump-out /fvscratch/runs/wan-oracle-r2/1234567-10241200/fw22-oracle-dump --taehv /fvscratch/tae/taew2_2.safetensors 
+[wan-oracle-r2] dry-run fw22-oracle-diff: /opt/fastvideo-rs/target/release/fv-gpucheck compare-dumps --baseline /fvscratch/oracle-ref/fastwan22-ti2v/dump --candidate /fvscratch/runs/wan-oracle-r2/1234567-10241200/fw22-oracle-dump 
+[wan-oracle-r2] matrix done

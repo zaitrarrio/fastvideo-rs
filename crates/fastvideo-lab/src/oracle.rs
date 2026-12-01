@@ -119,7 +119,11 @@ pub struct Stack {
     pub gpu_count: u32,
     #[serde(default)]
     pub cloud: CloudType,
-    /// `eu` only (the EU weights volume, CLAUDE.md).
+    /// `eu` (the EU weights volume, CLAUDE.md), or `any` for a stack whose
+    /// targets read nothing from the volume (no `weights:<view>` step; their
+    /// trees are `r2`): the pod mounts no volume and names no data centre,
+    /// so Runpod places it where the GPU is in stock (ADR-0019 §24, as an
+    /// `r2` tier, §16.11).
     pub region: String,
     pub max_usd_per_hr: f64,
     /// The backstop's deadline and the pod's own cap (s), at most 4 h.
@@ -269,12 +273,24 @@ impl Stacks {
                     "the references run on one GPU (1)",
                 ));
             }
-            if s.region != fastvideo_manifest::deploy::EU_REGION {
+            let any = s.region == crate::plan::ANY_REGION;
+            if s.region != fastvideo_manifest::deploy::EU_REGION && !any {
                 return Err(sfield(
                     file,
                     at("region"),
-                    "only `eu` (the EU weights volume, CLAUDE.md)",
+                    "`eu` (the EU weights volume, CLAUDE.md), or `any` for a stack whose targets read no volume view (ADR-0019 §24)",
                 ));
+            }
+            if any {
+                if let Some(st) = s.targets.iter().flat_map(|t| &t.steps).next() {
+                    return Err(sfield(
+                        file,
+                        at("region"),
+                        format!(
+                            "`any` mounts no volume, but the step `{st}` reads a volume view: an `any` stack's targets have `r2` trees only"
+                        ),
+                    ));
+                }
             }
             if !(s.max_usd_per_hr.is_finite() && s.max_usd_per_hr > 0.0) {
                 return Err(sfield(file, at("max_usd_per_hr"), "a positive number"));
@@ -618,11 +634,13 @@ pub fn up_steps(stack: &Stack, targets: &[String]) -> String {
 
 /// The `Launch` of an upstream pod making `targets` of `stack`: the stack's
 /// image at `image_tag`, the EU volume at `/workspace` (the references read
-/// `/workspace/weights`), the stack's GPU, RAM floor and caps under
-/// fv-deploy's guards, the largest of the stack's and the targets'
-/// container disks; with `hub_token`, `HF_TOKEN` as a Runpod secret
-/// reference; when a target has an `r2` tree, the R2 key as Runpod secret
-/// references (`weights::r2_env_refs`), never values.
+/// `/workspace/weights`) for a `eu` stack, or no volume, no region and no
+/// data centre for an `any` stack (weights source `r2`: its references read
+/// their R2 trees from the container disk, ADR-0019 §24), the stack's GPU,
+/// RAM floor and caps under fv-deploy's guards, the largest of the stack's
+/// and the targets' container disks; with `hub_token`, `HF_TOKEN` as a
+/// Runpod secret reference; when a target has an `r2` tree, the R2 key as
+/// Runpod secret references (`weights::r2_env_refs`), never values.
 pub fn upstream_launch(
     stack: &Stack,
     targets: &[String],
@@ -655,6 +673,9 @@ pub fn upstream_launch(
         .iter()
         .filter_map(|t| t.container_disk_gb)
         .fold(stack.container_disk_gb, u32::max);
+    // An `any` stack (ADR-0019 §24): no volume, no region, no data centre,
+    // weights source `r2`, which fv-deploy's `check_region` accepts.
+    let any = stack.region == crate::plan::ANY_REGION;
     Ok(Launch {
         schema: LAUNCH_SCHEMA,
         name: pod_name(UPSTREAM_FAMILY, &start.tag),
@@ -672,20 +693,33 @@ pub fn upstream_launch(
             min_cuda: None,
             min_ram_gb: stack.min_ram_gb,
         },
-        placement: Placement {
-            region: Some(stack.region.clone()),
-            data_centers: vec![EU_DATA_CENTER.into()],
-            volume: Some(VolumeMount {
-                id: EU_VOLUME_ID.into(),
-                mount_path: POD_VOLUME_MOUNT.into(),
-            }),
-            cloud: stack.cloud,
+        placement: if any {
+            Placement {
+                region: None,
+                data_centers: Vec::new(),
+                volume: None,
+                cloud: stack.cloud,
+            }
+        } else {
+            Placement {
+                region: Some(stack.region.clone()),
+                data_centers: vec![EU_DATA_CENTER.into()],
+                volume: Some(VolumeMount {
+                    id: EU_VOLUME_ID.into(),
+                    mount_path: POD_VOLUME_MOUNT.into(),
+                }),
+                cloud: stack.cloud,
+            }
         },
         disk: Disk {
             container_gb: disk,
             volume_gb: 0,
         },
-        weights: WeightsSource::Volume,
+        weights: if any {
+            WeightsSource::R2
+        } else {
+            WeightsSource::Volume
+        },
         guards: Guards::all(
             stack.max_usd_per_hr,
             guard::MIN_BALANCE_USD,

@@ -283,7 +283,7 @@ upstream_golden() { # <stack> [K=V …]
   FIXTURES+=("runpod-http-upstream-$stack.json")
 }
 STACKS="$(awk '/^\[\[stack\]\]/ { t = 1; next } t && /^name = "/ { gsub(/^name = "|"$/, ""); print; t = 0 }' "$ROOT/lab/upstream.toml")"
-[[ "$(echo $STACKS)" == "fastvideo sol-ltx25" ]] \
+[[ "$(echo $STACKS)" == "fastvideo fastvideo-wan22 sol-ltx25" ]] \
   || { echo "fv-lab-goldens: lab/upstream.toml's stacks are '$(echo $STACKS)': give each new stack its golden here" >&2; exit 2; }
 upstream_golden fastvideo UP_IMAGE_TARGET=fastvideo FV_CONTAINER_DISK_GB=150 FV_MIN_RAM_GB=192 \
   "UP_STEPS=info:box weights:h3-diffusers oracle:fasth3-4step-vsa" "FV_EXTRA_ENV=FASTVIDEO_DUMP_OPS=0,1,24,47"
@@ -295,13 +295,16 @@ upstream_golden sol-ltx25 UP_IMAGE_TARGET=sol-ltx25 FV_CONTAINER_DISK_GB=250 \
 # target's 180 GB disk, as oracle.sh's start_up passed them for sfwan13.
 upstream_golden fastvideo-sfwan13 UP_IMAGE_TARGET=fastvideo FV_CONTAINER_DISK_GB=180 FV_MIN_RAM_GB=192 \
   "UP_STEPS=info:box r2:sfwan21-1.3b oracle:sfwan13" "FV_EXTRA_ENV=FASTVIDEO_DUMP_OPS=0,1,24,47"
-# The fastvideo stack making the wan tier's two references (ADR-0019 §22, S6):
+# The fastvideo-wan22 stack making the two Wan 2.2 references (ADR-0019 §22
+# S6; its own stack since §24, owner 2026-12-01): the fastvideo image with
 # their r2:wan22-ti2v-5b and r2:fastwan22-ti2v-5b steps (the R2 key as Runpod
-# secret references) and their targets' 210 GB disk, as fv-lab oracle selects
-# both oracle cells of the wan tier (§22.18). scripts/gpu/oracle.sh never
-# drove these two targets (its fastvideo targets were fasth3-*, sfwan13 and
-# h3-ref2va-*): only fv-lab oracle starts this body.
-upstream_golden fastvideo-wan22 UP_IMAGE_TARGET=fastvideo FV_CONTAINER_DISK_GB=210 FV_MIN_RAM_GB=192 \
+# secret references), their targets' 210 GB disk, the stack's 96 GB host-RAM
+# floor, and no volume (region "any": the script's RUNPOD_NO_VOLUME=1 body, no
+# mounts, no dataCenterIds), as fv-lab oracle selects both oracle cells
+# (§22.18). scripts/gpu/oracle.sh never drove these two targets (its
+# fastvideo targets were fasth3-*, sfwan13 and h3-ref2va-*): only fv-lab
+# oracle starts this body.
+upstream_golden fastvideo-wan22 UP_IMAGE_TARGET=fastvideo FV_CONTAINER_DISK_GB=210 FV_MIN_RAM_GB=96 RUNPOD_NO_VOLUME=1 \
   "UP_STEPS=info:box r2:wan22-ti2v-5b r2:fastwan22-ti2v-5b oracle:wan22-ti2v,fastwan22-ti2v" \
   "FV_EXTRA_ENV=FASTVIDEO_DUMP_OPS=0,1,24,47"
 

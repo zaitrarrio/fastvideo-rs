@@ -7870,3 +7870,37 @@ follows §23.8's list item by item, and the h3-graphs precedent (§14.4). Its la
 Re-grep, after: `git grep -n -I -E 'sol-bench-pod\.sh|sol_bench_mirror|FV_POD_SCRIPT|FV_POD_FILES' -- . ':!artifacts'`
 leaves what is listed above as kept, the records, the "was" headers, the cells' and tiers' origin notes, and the new
 refusal and its tests.
+
+### 24. The Wan 2.2 oracle on its own tier and stack: `wan-oracle-r2`, `fastvideo-wan22` (2026-12-01)
+
+Status: accepted 2026-12-01 (owner: "for the wan oracle use a dedicated tier as proposed"); decision-id
+FVID-2026-12-01-wan-oracle-tier. CPU-tested (`tests/oracle_driver.rs`, `tests/own_tiers.rs`, `tests/lab_files.rs`,
+`tests/payload_golden.rs`, the goldens); the GPU check is the first `fv-lab oracle --family wan-oracle-r2` run
+(docs/perf/2026-11-25-conv-routes.md "The Wan 2.2 oracle on B2").
+
+*What.* A tier `wan-oracle-r2` (fv-lab's own, `FV_LAB_OWN`): the `wan` tier's two module-parity oracle cells
+(`wan-wan22-ti2v-oracle`, `wan-fastwan22-ti2v-oracle`) alone, `weights = "r2"`, `region = "any"`, `preflight = []`,
+`tae = true` (the arms read `{tae}/taew2_2.safetensors`; the pod's `fetch-tae.sh` writes it to `$SCRATCH/tae` on the
+container disk whether or not a volume is mounted), 120 GB, `min_ram_gb = 64`, $3.00/hr, a 7200 s cap and a 3600 s
+cell cap. A stack `fastvideo-wan22` in `lab/upstream.toml`: the `fastvideo` image with the two targets `wan22-ti2v` and
+`fastwan22-ti2v` moved out of the `fastvideo` stack, `region = "any"`, `min_ram_gb = 96`, 150 GB (210 with a target),
+the same caps and env. `Stack.region` may now be `any` when no target of the stack has a `weights:<view>` step (those
+read the volume; the Wan 2.2 references read their `r2` trees from the container disk, §21.2): `upstream_launch` then
+builds a `Placement` with no region, no data centre and no volume and weights source `r2`, which fv-deploy's
+`check_region` accepts as for an `r2` tier (§16.11); a `eu` stack is unchanged. The goldens:
+`runpod-http-upstream-fastvideo-wan22.json` is now `plan-upstream` with `RUNPOD_NO_VOLUME=1` and `FV_MIN_RAM_GB=96`,
+`runpod-http-wan-oracle-r2.json` and `wan-oracle-r2-dry-run.txt` are the tier's. The `wan` tier keeps both cells (its
+plan now picks the new stack too), so `tests/lab_files.rs` names `wan-oracle-r2` beside `convgate-r2` as a tier that
+shares cells. `fv-lab check` prints `upstream fastvideo: 6 target(s)` and `upstream fastvideo-wan22: 2 target(s)`.
+
+*Why.* The oracle run was pinned to `EU-RO-1` twice over: the `wan` tier mounts the EU volume and carries `min_ram_gb
+= 256` for its 14B arms, and the `fastvideo` stack carries `min_ram_gb = 192` for the H3 35B LoRA conversion, which the
+Wan 2.2 references never do. On 2026-11-30 and 12-01 the strict stock query (`lowestPrice(input:{gpuCount:1,
+dataCenterId:"EU-RO-1", secureCloud:true, minMemoryInGb:192})`) answered no stock for a day, and WO-3b-iv B's oracle
+decision point (docs/perf/2026-11-25-conv-routes.md "What B leaves open") stayed open. Neither pod needs the volume
+(both trees are R2-only, §22 S6) nor that much RAM (the 5B Diffusers pipeline; our runtime peaks at 36 GiB host RSS),
+so the owner chose a dedicated tier over waiting: the same cells, the same reference, two pods placed wherever a PRO
+6000 is in stock. Not chosen: lowering the `wan` tier's or the `fastvideo` stack's floors (their other arms need them);
+`extra_cells` on `convgate-r2` (a conv gate tier is not an oracle tier, and its cells read no reference). Reversible
+cheaply: a tier, a stack, a `Placement` branch.
+
