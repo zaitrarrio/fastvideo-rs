@@ -952,3 +952,27 @@ runs and `tma_p` is bit-identical to `tma` on every conv_routes shape
   groups with `setmaxnreg`) is the lever for the 128 / 256 classes and is
   the decision point the WO named: about $3 of kernels runs and the two
   gates, one or two sessions of kernel work.
+
+## WO-3b-v K2: the narrow-N tile (2026-12-01, PR #269)
+
+`conv_igemm_bf16_tma_n64` (variant `tma_n64`): the TMA body with BN = 64,
+the same eight consumer warps as 64 × 16 warp tiles, 16 KB + 8 KB a
+stage (72 KB dynamic); the plan takes it for N ≤ 64 under the default
+variant. K0 had the decoders' output convs at 2.2× (Wan 256 → 12, one
+128-wide N tile with 12 live columns) and 1.3× cuDNN (LTX 128 → 48).
+
+### conv_routes (`rtx6000/cff72f8-12010156`, 404 checks, every one passing)
+
+| shape | cuDNN bf16 | `tma` | `tma_n64` | n64 / tma | n64 / cuDNN |
+|---|---|---|---|---|---|
+| wan-out-12 (256 → 12, 8 × 352 × 640) | 6.60 ms | 8.21 ms | **6.10 ms** | 0.74 | **0.92** |
+| ltx-out-48 (128 → 48, 16 × 112 × 192) | 0.99 ms | 0.98 ms | **0.76 ms** | 0.77 | **0.76** |
+| small-2d-n160 (N = 160, three N tiles) | 0.060 | 0.052 | 0.036 | 0.68 | 0.59 |
+| the wide-N shapes (N ≥ 128) | | | | 1.14-1.29 | not taken |
+
+On N = 12 the narrow tile still wastes 81 % of its mma (12 of 64
+columns), so the Wan output conv lands at 0.92× cuDNN rather than the
+0.5× a 16-wide tile would give; a BN = 32 tile needs a different B
+fragment layout (the pairs rule) and is not worth its code for 2 % of the
+decode. The plan's rule (`N <= 64 → tma_n64`) is what the decodes see;
+the five-arm gate follows.
