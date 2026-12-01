@@ -455,6 +455,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # DT_NEEDED is libc-class libraries and libcuda.so.1 only.
 FROM build AS static-build
 ARG FV_SERVE_STATIC_FEATURES=cuda-static,http-client
+ARG FV_STATIC_PRUNE=1
+ARG FV_STATIC_SMS="75 80 86 89 90 90a 100 100a 103 120"
 ARG BUILD_ID=unknown
 ARG FV_GIT_SHA=unknown
 ARG FV_BUILD_TIME=
@@ -464,9 +466,24 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends --allow-downgrades cmake \
       "$(echo "$CUDA_CUBLAS_PKG" | sed 's/^libcublas-/libcublas-dev-/')" \
       "$(echo "$CUDA_CUDART_PKG" | sed 's/^cuda-cudart-/cuda-cudart-dev-/')" \
+      "$(echo "$CUDA_CUDART_PKG" | sed 's/^cuda-cudart-/cuda-nvprune-/')" \
       cuda-driver-dev-13-4 \
  && rm -rf /var/lib/apt/lists/* \
  && L=/usr/local/cuda-13.4/targets/x86_64-linux/lib \
+ # nvprune the cuBLAS / cuBLASLt archives to the SMs fv-serve serves (FV_STATIC_SMS: the kernels' FV_CUBIN_SMS plus
+ # the arch-specific 90a / 100a that cuBLASLt's Hopper / Blackwell kernels are, and the B300's 103): the SASS of every
+ # listed SM stays, the archives' PTX (compute_75 / compute_120, the forward path to a GPU nothing here serves, e.g.
+ # sm_121) and sm_121's SASS go. FV_STATIC_PRUNE=0 keeps the toolkit's archives. The sizes before and after are logged
+ # (docs/serve/images.md "Size" has the measurement).
+ && if [ "$FV_STATIC_PRUNE" = 1 ]; then \
+      gc=""; for s in $FV_STATIC_SMS; do gc="$gc -gencode arch=compute_${s%a},code=sm_$s"; done; \
+      for a in libcublasLt_static libcublas_static; do \
+        before="$(stat -c %s "$L/$a.a")" \
+        && /usr/local/cuda-13.4/bin/nvprune $gc "$L/$a.a" -o "/tmp/$a.pruned.a" \
+        && mv "/tmp/$a.pruned.a" "$L/$a.a" \
+        && echo "nvprune $a.a: $before -> $(stat -c %s "$L/$a.a") bytes (sms: $FV_STATIC_SMS)"; \
+      done; \
+    fi \
  && for a in cublas_static cublasLt_static cudart_static nvrtc_static nvptxcompiler_static nvrtc-builtins_static culibos; do \
       test -f "$L/lib$a.a" || { echo "static-build: no lib$a.a"; exit 1; }; done \
  && test -f "$L/stubs/libcuda.so" \
@@ -615,6 +632,8 @@ ARG DEBIAN_FRONTEND=noninteractive
 ARG LLAMA_CPP_TAG=b11195
 ARG LLAMA_CPP_COMMIT=d834d44e643681f7b046a22d357335f6f4ff6107
 ARG LLAMA_CUDA_ARCHS="80-real;90-real;100-real;120a-real"
+ARG FV_STATIC_PRUNE=1
+ARG FV_STATIC_SMS="75 80 86 89 90 90a 100 100a 103 120"
 COPY scripts/gpu/cuda-13.pins scripts/gpu/cuda-13-runtime.pins /etc/fastvideo/
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential git ca-certificates wget python3-pip libssl-dev \
@@ -625,7 +644,23 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends --allow-downgrades \
       "$CUDA_NVCC_PKG" "$(echo "$CUDA_CUDART_PKG" | sed 's/^cuda-cudart-/cuda-cudart-dev-/')" \
       "$CUDA_CUBLAS_PKG" "$(echo "$CUDA_CUBLAS_PKG" | sed 's/^libcublas-/libcublas-dev-/')" \
+      "$(echo "$CUDA_CUDART_PKG" | sed 's/^cuda-cudart-/cuda-nvprune-/')" \
  && rm -rf /var/lib/apt/lists/* \
+ && L=/usr/local/cuda-13.4/targets/x86_64-linux/lib \
+ # nvprune the cuBLAS / cuBLASLt archives to the SMs fv-serve serves (FV_STATIC_SMS: the kernels' FV_CUBIN_SMS plus
+ # the arch-specific 90a / 100a that cuBLASLt's Hopper / Blackwell kernels are, and the B300's 103): the SASS of every
+ # listed SM stays, the archives' PTX (compute_75 / compute_120, the forward path to a GPU nothing here serves, e.g.
+ # sm_121) and sm_121's SASS go. FV_STATIC_PRUNE=0 keeps the toolkit's archives. The sizes before and after are logged
+ # (docs/serve/images.md "Size" has the measurement).
+ && if [ "$FV_STATIC_PRUNE" = 1 ]; then \
+      gc=""; for s in $FV_STATIC_SMS; do gc="$gc -gencode arch=compute_${s%a},code=sm_$s"; done; \
+      for a in libcublasLt_static libcublas_static; do \
+        before="$(stat -c %s "$L/$a.a")" \
+        && /usr/local/cuda-13.4/bin/nvprune $gc "$L/$a.a" -o "/tmp/$a.pruned.a" \
+        && mv "/tmp/$a.pruned.a" "$L/$a.a" \
+        && echo "nvprune $a.a: $before -> $(stat -c %s "$L/$a.a") bytes (sms: $FV_STATIC_SMS)"; \
+      done; \
+    fi \
  && printf '%s\n' 'cmake==3.31.6 \' \
       '  --hash=sha256:1c8b05df0602365da91ee6a3336fe57525b137706c4ab5675498f662ae1dbcec \' \
       '  --hash=sha256:2297e9591307d9c61e557efe737bcf4d7c13a30f1f860732f684a204fee24dca' > /tmp/cmake.req \
