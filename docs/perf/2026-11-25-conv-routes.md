@@ -1034,3 +1034,67 @@ epilogue and fill it was built to hide are not what the time is. And the
   (0.85-0.90× cuDNN NCDHW on the wide shapes, i.e. at most 10-15 points).
   That is the WO's decision point; `tma_pp` and `tma_p` stay conv_routes
   variants, `tma` and `tma_n64` are served.
+
+## WO-3b-v K3b: the warpgroup kernel (2026-12-01, PR #271): correct, bit-identical, 1-8 % slower
+
+`conv_igemm_bf16_tma_wg` (variant `tma_wg`, its own module built for
+sm_90a / sm_100a / sm_120a): 384 threads, a producer warpgroup at 56
+registers (`setmaxnreg.dec`), two consumer warpgroups at 224
+(`setmaxnreg.inc`) each running a 128 × 128 tile as 2 × 2 warps of
+64 × 64 (half the ldmatrix traffic per mma of the 64 × 32 warp tile),
+ping-pong over the persistent loop; three 32 KB stages. ptxas: 168
+registers at launch, no spills on sm_90a, 24 B on sm_120a.
+
+### conv_routes (`rtx6000/4cf641b-12010419`, 476 checks, every one passing)
+
+| shape | cuDNN bf16 | `tma` | `tma_wg` | wg / tma | TFLOP/s tma → wg |
+|---|---|---|---|---|---|
+| ltx-dec-512 | 3.31 ms | 3.17 | 3.41 | 1.08 | 336 → 312 |
+| ltx-dec-256 | 0.98 | 0.96 | 0.99 | 1.03 | 278 → 270 |
+| ltx-dec-128 | 1.35 | 1.17 | 1.18 | 1.01 | 227 → 225 |
+| wan22-1024-s1 | 5.06 | 4.70 | 5.06 | 1.08 | 339 → 315 |
+| wan22-512-s2 | 5.23 | 4.79 | 5.09 | 1.06 | 333 → 313 |
+| wan22-resample2d-640 | 17.5 | 15.3 | 15.7 | 1.02 | 278 → 272 |
+| ltx-up-4096 | 5.32 | 6.19 | 6.57 | 1.06 | 248 → 234 |
+
+Bit-identical to `tma` on every shape (the same k order per tile), and
+slower on every wide one. Halving the ldmatrix traffic did not pay: with
+the two groups serialised by the ordering barrier, four warps issue mma at
+a time instead of eight, one per SM sub-partition, and a single warp's
+`mma.sync` stream does not keep the tensor core busy on CC 12.0 (the
+`w64` variant of the rounds, four warps of 64 × 64 at two CTAs per SM,
+ran at the base kernel's speed for the same reason). The 128-channel
+class, where the fill and epilogue are the largest share, is the one
+shape where `tma_wg` matches `tma`: the schedule hid that cost and the
+issue rate took it back.
+
+### What the kernel round decides
+
+Four structural changes to the served kernel, each correct and
+bit-identical, none faster on the decodes' classes:
+
+| increment | change | result on the LTX classes |
+|---|---|---|
+| K1 | persistent grid | ±1 % |
+| K2 | narrow-N tile for N ≤ 64 | the output convs 0.67× (served) |
+| K3a | ping-pong at 128 × 64 | 12-26 % slower (the tile), ±3 % (the schedule) |
+| K3b | `setmaxnreg`, 64 × 64 warp tiles, ping-pong | 1-8 % slower |
+
+The TMA kernel's 2 × 4 warps of 64 × 32 at one CTA per SM, BK = 64, three
+stages, is a local optimum for `mma.sync` on CC 12.0: the no-load probe
+bounds it at 0.85-0.90× cuDNN's NCDHW plans, it runs at 0.92-0.99× of them
+on the decodes' wide classes and at 1.05-1.13× of cuDNN's hand-scheduled
+NHWC kernel (`sm80_xmma_fprop_implicit_gemm_bf16 … nhwc tilesize128x128x64`)
+on the LTX decode. What separates the two is instruction scheduling inside
+the k-tile (xmma's SASS interleaves ldmatrix and mma across two k16 chunks
+per warp with software pipelining nvcc does not reproduce from this source),
+not the tile, the grid, the register budget or the schedule. Closing that
+takes hand-ordered PTX of the inner loop or a wider warp tile with eight
+warps issuing (a 256 × 128 CTA tile, 48 KB a stage, two stages), each a
+round of its own with uncertain return against a 5 % decode gap.
+
+WO-3b-v ends here with K2 served and the other variants kept for
+conv_routes. The decoders stand at: LTX-2.5 1080p20s 1.05× cuDNN NHWC
+(from 1.42× at step 3's start), Wan 2.2 704p 0.88× (f32 path) and 0.45×
+(the channels-last pass) against cuDNN; the `auto` flip to igemm on sm_90+
+is the owner's call.
