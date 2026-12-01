@@ -7,7 +7,7 @@
 #
 #   image        compute  link     carries (FV_WORKER_CONFIG)  GHCR tag               Runpod templates                 note
 #   cuda         gpu      dynamic  runpod-fake.toml            …:cuda[-sha-…]         fv-serve-cuda-sls / -pod
-#   cuda-static  gpu      static   runpod-fake.toml            …:cuda-static[-sha-…]  fv-serve-cuda-static-sls / -pod  static cuBLAS / cuBLASLt / cudart / NVRTC / CUPTI; no cuDNN (ADR-0024 steps 3d, 4)
+#   cuda-static  gpu      static   runpod-fake.toml            …:cuda-static[-sha-…]  fv-serve-cuda-static-sls / -pod  static cuBLAS / cuBLASLt / cudart / NVRTC; no cuDNN, no CUPTI (ADR-0024 steps 3d, 4)
 #   cpu          cpu      -        runpod-fake.toml            …:cpu[-sha-…]          fv-serve-cpu-pod                 CPU only, fake engine; gateway until 2026-10-06
 #
 # No image bakes a worker config: a launch sends one (FV_WORKER_TOML_B64, or FV_WORKER_CONFIG naming a file the

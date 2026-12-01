@@ -9,7 +9,7 @@ export interface DeployImage {
   carries: string[];
   compute: "gpu" | "cpu";
   /** How the CUDA libraries are linked (ADR-0024 step 4): `dynamic` (dlopened from base-cuda, every preset's image)
-   * or `static` (cuBLAS, cuBLASLt, cudart, NVRTC, CUPTI in the binary; cuDNN still shared). CPU images: `dynamic`. */
+   * or `static` (cuBLAS, cuBLASLt, cudart, NVRTC in the binary, no cuDNN, no CUPTI). CPU images: `dynamic`. */
   link: "dynamic" | "static";
   note: string | null;
 }
@@ -71,7 +71,7 @@ export const DEPLOY_IMAGES: DeployImage[] = [
     ],
     "compute": "gpu",
     "link": "static",
-    "note": "static cuBLAS / cuBLASLt / cudart / NVRTC / CUPTI; no cuDNN (ADR-0024 steps 3d, 4)"
+    "note": "static cuBLAS / cuBLASLt / cudart / NVRTC; no cuDNN, no CUPTI (ADR-0024 steps 3d, 4)"
   },
   {
     "id": "cpu",

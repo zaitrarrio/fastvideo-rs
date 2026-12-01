@@ -125,9 +125,10 @@ default = ["openai-videos", "minimax", "ltxapi", "fal", "reactor"]
 fake = []
 # CudaBackend over fastvideo-cudarc (the only path to CUDA), the CUDA libraries
 # dlopened at run time (the `cuda` image).
-cuda = ["cuda-engine", "fastvideo-cudarc/link-dynamic"]
-# The same engine with cuBLAS, cuBLASLt, cudart, NVRTC and CUPTI linked statically
-# (no cuDNN, ADR-0024 step 3d; step 4, the `cuda-static` image). Not with `cuda`.
+cuda = ["cuda-engine", "fastvideo-cudarc/link-dynamic", "fastvideo-cudarc/gpu-trace"]
+# The same engine with cuBLAS, cuBLASLt, cudart and NVRTC linked statically (no cuDNN,
+# ADR-0024 step 3d; no CUPTI: no `gpu-trace`, so FASTVIDEO_GPU_TRACE is refused; step 4,
+# the `cuda-static` image). Not with `cuda`.
 cuda-static = ["cuda-engine", "fastvideo-cudarc/link-static"]
 # The CUDA engine without a link mode: what the code gates on (`cuda` and
 # `cuda-static` both enable it); not a feature to build with by itself.

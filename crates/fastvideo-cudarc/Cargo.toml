@@ -22,11 +22,15 @@ rayon.workspace = true
 
 [features]
 default = []
-# `cudarc/cupti` backs FASTVIDEO_GPU_TRACE (wan::gpu_trace); libcupti loads lazily.
 # `cuda` picks no link mode: a build with it also enables exactly one of
 # `link-dynamic` / `link-static` (lib.rs refuses a `cuda` build without one;
 # cudarc's build refuses both).
-cuda = ["dep:cudarc", "cudarc/cupti"]
+cuda = ["dep:cudarc"]
+# `cudarc/cupti` backs FASTVIDEO_GPU_TRACE (rt::gpu_trace); with `link-dynamic`
+# libcupti loads lazily, with `link-static` it is libcupti_static.a, about 58 MB of
+# the binary (docs/serve/images.md "Size"). The `cuda-static` fv-serve leaves it
+# off: FASTVIDEO_GPU_TRACE=1 is then refused naming the feature.
+gpu-trace = ["cuda", "cudarc/cupti"]
 # The CUDA libraries dlopened at run time (cudarc `dynamic-loading`): the
 # `cuda` images, whose base-cuda layer carries them.
 link-dynamic = ["cudarc/dynamic-loading"]

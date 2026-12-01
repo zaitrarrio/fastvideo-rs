@@ -167,7 +167,7 @@ smoke() {
     ldconfig -p | grep -E "libcupti|libcudnn_adv|libcudnn_ext|libnvblas|libnvJitLink" && bad "CUPTI / cudnn_adv / cudnn_ext / nvblas / nvJitLink present"
     find / -xdev \( -name "*.a" -path "*cuda*" -o -name "cudnn*.h" -o -name "cublas*.h" \) 2>/dev/null | grep . && bad "static CUDA libraries or headers present"
     # The link mode the image name promises (ADR-0024 step 4): the cuda-static fv-serve carries cuBLAS / cuBLASLt /
-    # cudart / NVRTC / CUPTI and needs none of them shared, nor cuDNN (step 3d: no CUDA image carries cuDNN); the
+    # cudart / NVRTC (no CUPTI: the gpu-trace feature is off) and needs none of them shared, nor cuDNN (step 3d: no CUDA image carries cuDNN); the
     # cuda one loads them from base-cuda.
     ldconfig -p | grep -q libcudnn && bad "libcudnn in the image (ADR-0024 step 3d)"
     find / -xdev -name "libcudnn*" 2>/dev/null | grep . && bad "libcudnn files in the image (ADR-0024 step 3d)"
@@ -175,6 +175,7 @@ smoke() {
     if [ "$V" = cuda-static ]; then
       grep -q cuda-static /opt/fastvideo-rs/bin/fv-serve.features || bad "cuda-static built without the cuda-static feature"
       ldd /opt/fastvideo-rs/bin/fv-serve | grep -E "libcublas|libnvrtc|libcudart|libcupti" && bad "cuda-static fv-serve needs a shared CUDA library"
+      grep -aq cuptiActivityEnable /opt/fastvideo-rs/bin/fv-serve && bad "cuda-static fv-serve carries CUPTI (the gpu-trace feature is off in this image)"
       # ldd lists only libc-class libraries and libcuda.so.1 (the driver stub, here): the end state of step 4.
       ldd /opt/fastvideo-rs/bin/fv-serve | awk "{print \$1}" | grep -vE "^(linux-vdso.so.1|libc.so.6|libm.so.6|libdl.so.2|libpthread.so.0|librt.so.1|libutil.so.1|libgcc_s.so.1|/lib64/ld-linux-x86-64.so.2|ld-linux-x86-64.so.2|libcuda.so.1)$" \
         && bad "cuda-static fv-serve needs a library besides libc-class ones and libcuda.so.1"

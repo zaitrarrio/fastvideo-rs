@@ -15,7 +15,7 @@
 #   hf-fm          cargo install hf-fetch-model --features cli (hf-fm)     out/hf-fm, out/hf-fetch-model
 #   serve-cuda     fv-serve --features $FV_SERVE_FEATURES (serve-build)    out/fv-serve, out/fv-serve.features, out/fv-boot
 #   serve-cuda-static  fv-serve --features $FV_STATIC_FEATURES (static-build): static cuBLAS / cuBLASLt / cudart /
-#                  NVRTC / CUPTI from $CUDA_HOME's *_static.a, no cuDNN       out/fv-serve, out/fv-serve.features, out/fv-boot
+#                  NVRTC from $CUDA_HOME's *_static.a, no cuDNN       out/fv-serve, out/fv-serve.features, out/fv-boot
 #   serve-cpu      fv-serve --features $FV_CPU_FEATURES (cpu-build)     out/fv-serve, out/fv-serve.features, out/fv-boot
 #   serve-fake     serve-compat.yml's debug fv-serve --features fake,full  fv-serve
 #   gpucheck-tests gpucheck-t0.yml's `cargo test -p fastvideo-gpucheck
@@ -299,8 +299,8 @@ if want serve-cuda-static; then
   # The static link (ADR-0024 step 4) takes the toolkit's *_static.a and the driver stub from CUDA_HOME
   # (docker/gpucheck.Dockerfile static-build installs the same -dev packages); the binary must need no shared
   # cuBLAS / NVRTC / cudart / CUPTI.
-  for a in cublas_static cublasLt_static cudart_static nvrtc_static nvptxcompiler_static nvrtc-builtins_static culibos cupti_static; do
-    [[ -f "$CUDA_HOME/lib64/lib$a.a" || -f "$CUDA_HOME/targets/x86_64-linux/lib/lib$a.a" ]] || die "serve-cuda-static: no lib$a.a in $CUDA_HOME (install the -dev packages: libcublas-dev, cuda-cupti-dev, cuda-cudart-dev)"
+  for a in cublas_static cublasLt_static cudart_static nvrtc_static nvptxcompiler_static nvrtc-builtins_static culibos; do
+    [[ -f "$CUDA_HOME/lib64/lib$a.a" || -f "$CUDA_HOME/targets/x86_64-linux/lib/lib$a.a" ]] || die "serve-cuda-static: no lib$a.a in $CUDA_HOME (install the -dev packages: libcublas-dev, cuda-cudart-dev)"
   done
   # cudarc also asks for `static:+whole-archive=stdc++`, resolved from the same root list when its rlib is built: a
   # second root whose lib64 links the compiler's libstdc++.a. No cuDNN (ADR-0024 step 3d): no pre-flight, no shim.

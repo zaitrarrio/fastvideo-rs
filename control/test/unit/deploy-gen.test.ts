@@ -29,7 +29,7 @@ describe("deploy/deploy.toml", () => {
     // statically linked CUDA image beside it (owner decision 2026-11-24, ADR-0024 step 4).
     expect(dep.images).toEqual([
       { id: "cuda", carries: ["runpod-fake.toml"], compute: "gpu", link: "dynamic", note: null },
-      { id: "cuda-static", carries: ["runpod-fake.toml"], compute: "gpu", link: "static", note: "static cuBLAS / cuBLASLt / cudart / NVRTC / CUPTI; no cuDNN (ADR-0024 steps 3d, 4)" },
+      { id: "cuda-static", carries: ["runpod-fake.toml"], compute: "gpu", link: "static", note: "static cuBLAS / cuBLASLt / cudart / NVRTC; no cuDNN, no CUPTI (ADR-0024 steps 3d, 4)" },
       { id: "cpu", carries: ["runpod-fake.toml"], compute: "cpu", link: "dynamic", note: "CPU only, fake engine; `gateway` until 2026-10-06" },
     ]);
     expect(new Set([...dep.presets, ...dep.family_presets].map((p) => p.image))).toEqual(new Set(["cuda"]));

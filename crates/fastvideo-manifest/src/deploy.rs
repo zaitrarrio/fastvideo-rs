@@ -126,7 +126,7 @@ pub enum Link {
     /// image's `base-cuda` layer (`cuda`, the image every preset runs).
     #[default]
     Dynamic,
-    /// cudarc `static-linking`: cuBLAS, cuBLASLt, cudart, NVRTC and CUPTI in
+    /// cudarc `static-linking`: cuBLAS, cuBLASLt, cudart and NVRTC in
     /// the binary; no cuDNN (ADR-0024 step 3d), so the binary needs only
     /// libc-class libraries and the driver's `libcuda.so.1` (`cuda-static`).
     Static,

@@ -22,7 +22,7 @@ deploy scripts pull anonymously).
 | image | fv-serve | carries under `/etc/fv` (`FV_WORKER_CONFIG`) | GHCR tags | Runpod templates |
 |---|---|---|---|---|
 | cuda | CUDA (every preset) | `runpod-fake.toml` | `:cuda-sha-<sha>`, `:cuda` / `:cuda-latest`, `:cuda-stable` | `fv-serve-cuda-sls`, `fv-serve-cuda-pod` |
-| cuda-static (static cuBLAS / cuBLASLt / cudart / NVRTC / CUPTI; no cuDNN (ADR-0024 steps 3d, 4)) | CUDA, static NVIDIA libraries (no cuDNN); by image tag | `runpod-fake.toml` | `:cuda-static-sha-<sha>`, `:cuda-static` / `:cuda-static-latest`, `:cuda-static-stable` | `fv-serve-cuda-static-sls`, `fv-serve-cuda-static-pod` |
+| cuda-static (static cuBLAS / cuBLASLt / cudart / NVRTC; no cuDNN, no CUPTI (ADR-0024 steps 3d, 4)) | CUDA, static NVIDIA libraries (no cuDNN); by image tag | `runpod-fake.toml` | `:cuda-static-sha-<sha>`, `:cuda-static` / `:cuda-static-latest`, `:cuda-static-stable` | `fv-serve-cuda-static-sls`, `fv-serve-cuda-static-pod` |
 | cpu (CPU only, fake engine; `gateway` until 2026-10-06) | CPU only (fake engine) | `runpod-fake.toml` | `:cpu-sha-<sha>`, `:cpu` / `:cpu-latest`, `:cpu-stable` | `fv-serve-cpu-pod` |
 
 <!-- END GENERATED -->

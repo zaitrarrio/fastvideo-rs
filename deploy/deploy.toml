@@ -31,16 +31,16 @@ wan = "wan"
 id = "cuda"
 carries = ["runpod-fake.toml"]
 
-# The statically linked CUDA fv-serve (cudarc `static-linking`: cuBLAS, cuBLASLt, cudart, NVRTC, CUPTI in the
-# binary; no cuDNN since ADR-0024 step 3d; it stays on base-cuda until the llama-server sidecar's shared CUDA libraries
-# are settled, see the plan's WO 3d status). Shipped beside
+# The statically linked CUDA fv-serve (cudarc `static-linking`: cuBLAS, cuBLASLt, cudart, NVRTC in the
+# binary; no cuDNN since ADR-0024 step 3d, no CUPTI (FASTVIDEO_GPU_TRACE is refused); on base-os since the
+# llama-server sidecar was built statically, 2026-12-01). Shipped beside
 # `cuda` on the owner's decision of 2026-11-24; no preset names it by default (a launch picks it by image tag), and
 # it serves no rented capacity before NVIDIA's written confirmation (ADR-0024 D4).
 [[images]]
 id = "cuda-static"
 carries = ["runpod-fake.toml"]
 link = "static"
-note = "static cuBLAS / cuBLASLt / cudart / NVRTC / CUPTI; no cuDNN (ADR-0024 steps 3d, 4)"
+note = "static cuBLAS / cuBLASLt / cudart / NVRTC; no cuDNN, no CUPTI (ADR-0024 steps 3d, 4)"
 
 [[images]]
 id = "cpu"

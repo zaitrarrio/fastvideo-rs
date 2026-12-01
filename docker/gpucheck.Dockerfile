@@ -449,8 +449,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 # static-build: the statically linked CUDA fv-serve (ADR-0024 step 4; owner decision 2026-11-24: shipped beside the
 # dynamically linked one). cudarc `static-linking` through fastvideo-serve's `cuda-static` feature: cuBLAS, cuBLASLt,
-# cudart, NVRTC (+ nvptxcompiler, builtins) and CUPTI from the toolkit's `*_static.a` (the -dev packages of the
-# pinned versions; the licence allows redistributing them unmodified), no cuDNN (ADR-0024 step 3d: no served path
+# cudart and NVRTC (+ nvptxcompiler, builtins) from the toolkit's `*_static.a` (the -dev packages of the
+# pinned versions, no CUPTI: fastvideo-cudarc's `gpu-trace` feature is off here; the licence allows redistributing them unmodified), no cuDNN (ADR-0024 step 3d: no served path
 # calls it), libcuda from the driver stub at link time and the host's at run time. The stage checks the binary's
 # DT_NEEDED is libc-class libraries and libcuda.so.1 only.
 FROM build AS static-build
@@ -463,12 +463,11 @@ RUN apt-get update \
  && . /etc/fastvideo/cuda-13.pins && . /etc/fastvideo/cuda-13-runtime.pins \
  && apt-get install -y --no-install-recommends --allow-downgrades cmake \
       "$(echo "$CUDA_CUBLAS_PKG" | sed 's/^libcublas-/libcublas-dev-/')" \
-      "$(echo "$CUDA_CUPTI_PKG" | sed 's/^cuda-cupti-/cuda-cupti-dev-/')" \
       "$(echo "$CUDA_CUDART_PKG" | sed 's/^cuda-cudart-/cuda-cudart-dev-/')" \
       cuda-driver-dev-13-4 \
  && rm -rf /var/lib/apt/lists/* \
  && L=/usr/local/cuda-13.4/targets/x86_64-linux/lib \
- && for a in cublas_static cublasLt_static cudart_static nvrtc_static nvptxcompiler_static nvrtc-builtins_static culibos cupti_static; do \
+ && for a in cublas_static cublasLt_static cudart_static nvrtc_static nvptxcompiler_static nvrtc-builtins_static culibos; do \
       test -f "$L/lib$a.a" || { echo "static-build: no lib$a.a"; exit 1; }; done \
  && test -f "$L/stubs/libcuda.so" \
  && mkdir -p /opt/fv-static-link/lib64 \
@@ -724,7 +723,7 @@ COPY configs/serve/runpod-fake.toml /etc/fv/
 ENV NVIDIA_VISIBLE_DEVICES=all
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,video
 ENV FV_VARIANT=cuda-static
-LABEL org.opencontainers.image.description="fv-serve cuda-static: static cuBLAS / cuBLASLt / cudart / NVRTC / CUPTI, no cuDNN, the worker config sent at boot (FV_WORKER_TOML_B64 / FV_WORKER_CONFIG)"
+LABEL org.opencontainers.image.description="fv-serve cuda-static: static cuBLAS / cuBLASLt / cudart / NVRTC, no cuDNN, no CUPTI, the worker config sent at boot (FV_WORKER_TOML_B64 / FV_WORKER_CONFIG)"
 EXPOSE 8000
 ENTRYPOINT ["/opt/fastvideo-rs/bin/fv-boot"]
 
