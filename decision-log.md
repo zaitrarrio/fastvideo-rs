@@ -2,6 +2,16 @@
 
 Project code: FVID
 
+### FVID · 2026-11-30 · FVID-2026-11-30-conv-kernel-round-wo
+- Trigger: WO-3b-iv closed on its own kill criterion: B1 (the packed filter, the bias in the output pass, the VAE's 2-D convs on the kernel: Wan decode 0.88× cuDNN) and B2 (the channels-last bf16 Wan decoder pass, PR #263: 0.45× cuDNN, 57.7 dB, byte-identical over two pods) leave the conv kernel at 85-87 % of both decodes (`docs/perf/2026-11-25-conv-routes.md` "WO-3b-iv"); the LTX decode's kernel is 1.13× cuDNN's same-tile kernel per call and the 24 × 24 latent shapes 1.14-1.17×. B1's first gate (PSNR 23 dB) was the rank-4 route reaching the transformer's patch embedding, fixed by giving the VAE its own entry
+- Options: finish WO-3b-iv's C and D (the norm fusion, ≤ 8 points; the narrow latents); a kernel round as its own work order; flip `auto` and stop at parity
+- Decision: **(owner) merge PR #261 and write the kernel round work order** ("mergemerge pr261 and then write the kernel round work order", 2026-11-30): PR #261 merged to main (3a1289b); WO-3b-v in `docs/plan/2026-11-25-adr24-step3-wo.md`: K0 the decode's conv call mix by geometry (kill criterion: no class carries the gap), K1 the tile raster and a persistent grid, K2 the wave-aware split (D moved here), K3 the mainloop (setmaxnreg, 64 × 64 consumer warps) as a decision point after K0-K2. Objective: the kernel ≤ 1.00× cuDNN's same-tile kernel on the LTX decode (decode ≤ 0.95×), the 24 × 24 shapes ≤ 1.00×, Wan fast ≤ 0.40×. Execution awaits the owner's go-ahead; the Wan oracle run (B2's residency decision point) and the `auto` flip stay the owner's calls
+- Reason: the probes put the remaining time in the mainloop's instruction stream and the grid, not the memory pipe (`probe_noload` within 3-8 points of the real kernel, `probe_noepi` within 1-3); the layers around the kernel are spent
+- Reversibility: high (plan parameters and variants beside the served kernel; the gates decide)
+- Executed by: pending
+- ADR: docs/adr/0024-driver-only-runtime.md (step 3, D6)
+- Verification: pending (K0's table first)
+
 ### FVID · 2026-11-30 · FVID-2026-11-30-fv-lab-r2-tier
 - Trigger: during ADR-0024 WO-3b-iv A (2026-11-30) `EU-RO-1`, the only data centre with the EU weights volume `bz0ofkfx45`, had no RTX PRO 6000 for hours while `EUR-IS-1` and `CA-MTL-3` had stock; the `convgate` tier's Wan cell (`convgate-wan22-704p`) reads one R2-only tree and needs nothing from the volume, so the run was done on a one-off hand-built pod in `EUR-IS-1`, outside fv-lab's records
 - Options: (1) a third tier weights mode, `r2`: no volume, every tree fetched from the R2 weights store by the runner's existing per-arm fetch, the pod placed in any data centre with stock; (2) wait for `EU-RO-1` capacity; (3) a second volume in another data centre (Runpod no longer creates volumes in `EUR-IS-1`; the volume plan is CLAUDE.md's, the owner's)
