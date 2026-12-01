@@ -63,6 +63,7 @@ fn plan(tag: &str) -> OraclePlan {
             runtime_cap_s: None,
             upstream_cap_s: None,
             stock_wait_s: STOCK_WAIT_S,
+            capacity_wait_s: 0,
             refs_wait_s: None,
             hold: false,
         },

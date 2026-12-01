@@ -663,6 +663,36 @@ fn the_plan_of_the_wan5b_arms_on_wan_oracle_r2_picks_the_fastvideo_wan22_stack()
     assert_eq!(p.upstream[0].targets, ["fastwan22-ti2v"]);
 }
 
+/// `--capacity-wait-s` (one host at a time in stock, 2026-12-01): the
+/// runtime side gets `pod up --capacity-wait-s N` only when N is positive,
+/// and N plus the readiness timeout must fit the stock wait.
+#[test]
+fn the_capacity_wait_reaches_the_runtime_side_within_the_stock_wait() {
+    let (lab, stacks) = lab();
+    let mut r = request(&["wan5b-oracle", "wan5b-oracle-diff"]);
+    r.tier = "wan-oracle-r2".into();
+    let p = plan_oracle(&lab, &stacks, &r).expect("plan");
+    let a = runtime_args(&p, &["https://a/upstream/t".into()], &p.cells);
+    assert!(!a.iter().any(|x| x == "--capacity-wait-s"), "{a:?}");
+    r.capacity_wait_s = 1800;
+    let e = plan_oracle(&lab, &stacks, &r).unwrap_err();
+    assert!(
+        e.contains("--capacity-wait-s 1800") && e.contains("at most 1500 s"),
+        "{e}"
+    );
+    r.stock_wait_s = 2700;
+    let p = plan_oracle(&lab, &stacks, &r).expect("plan");
+    assert_eq!(p.capacity_wait_s, 1800);
+    let a = runtime_args(&p, &["https://a/upstream/t".into()], &p.cells);
+    let i = a
+        .iter()
+        .position(|x| x == "--capacity-wait-s")
+        .expect("the flag");
+    assert_eq!(a[i + 1], "1800");
+    assert_eq!(&a[a.len() - 2..], ["--yes", "--wait"]);
+    assert!(a.windows(2).any(|w| w == ["--wall-cap-s", "7200"]), "{a:?}");
+}
+
 // ------------------------------------------------------------------ the plan
 
 fn request(cells: &[&str]) -> OracleRequest {
@@ -681,6 +711,7 @@ fn request(cells: &[&str]) -> OracleRequest {
         runtime_cap_s: None,
         upstream_cap_s: None,
         stock_wait_s: STOCK_WAIT_S,
+        capacity_wait_s: 0,
         refs_wait_s: None,
         hold: false,
     }

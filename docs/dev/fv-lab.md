@@ -674,10 +674,18 @@ RUNPOD_API_KEY=… ./fv-lab pod up --sha <7> --family wan \
 # the two oracle cells: one fastvideo-wan22 upstream pod making both references (ADR-0019 §22.18, §24)
 RUNPOD_API_KEY=… ./fv-lab oracle --family wan --sha <7> \
   --cells wan5b-oracle,wan5b-oracle-diff,wan5b-oracle-exact,wan5b-oracle-exact-diff,fw22-oracle,fw22-oracle-diff --yes
-# the same cells on the dedicated tier: no volume on either pod, any data centre with stock (§24)
+# the same cells on the dedicated tier: no volume on either pod, any data centre with stock (§24);
+# --capacity-wait-s: the runtime pod's create retried every 75 s for up to 1800 s when no host has
+# capacity (the upstream pod holds the only one when stock is a single host), inside --stock-wait-s
 RUNPOD_API_KEY=… ./fv-lab oracle --family wan-oracle-r2 --sha <7> \
-  --cells wan5b-oracle,wan5b-oracle-diff,wan5b-oracle-exact,wan5b-oracle-exact-diff --yes
+  --cells wan5b-oracle,wan5b-oracle-diff,wan5b-oracle-exact,wan5b-oracle-exact-diff \
+  --stock-wait-s 2700 --capacity-wait-s 1800 --yes
 ```
+
+`fv-lab pod up --capacity-wait-s N` (default 0: one try, as before) is the same retry for any tier: fv-deploy's
+`UpOptions::capacity_wait_s`, a `NoCapacity` create retried every `CAPACITY_RETRY_GAP` (75 s) within N seconds of the
+first, the balance checked before each try and no readiness cycle spent on a refusal. `fv-lab oracle` passes it to the
+runtime side only; `--capacity-wait-s` plus the 600 s readiness timeout must fit `--stock-wait-s`.
 
 ## Retired with no tier (D1g)
 

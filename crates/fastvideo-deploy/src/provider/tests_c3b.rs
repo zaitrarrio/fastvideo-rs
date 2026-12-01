@@ -134,6 +134,7 @@ fn up_opts() -> UpOptions {
         run_key: Some(RUN_KEY.into()),
         smoke: Some(SmokeOptions::default()),
         keep: false,
+        capacity_wait_s: 0,
     }
 }
 

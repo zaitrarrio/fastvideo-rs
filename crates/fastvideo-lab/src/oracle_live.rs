@@ -192,6 +192,7 @@ impl OracleOps for LiveOps<'_> {
                     run_key: None,
                     smoke: None,
                     keep: true,
+                    capacity_wait_s: 0,
                 },
             )
             .map_err(|e| e.to_string())?;

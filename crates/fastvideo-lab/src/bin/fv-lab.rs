@@ -449,6 +449,11 @@ struct UpArgs {
     /// and never above the tier's.
     #[arg(long)]
     wall_cap_s: Option<u64>,
+    /// Retry a create refused for want of capacity (no host for the GPU at
+    /// the quote) every 75 s for up to this long (s; fv-deploy
+    /// `UpOptions::capacity_wait_s`). 0: one try, as before.
+    #[arg(long, default_value_t = 0)]
+    capacity_wait_s: u64,
     /// With --wait: how the run is fetched.
     #[command(flatten)]
     tree: TreeArgs,
@@ -490,6 +495,13 @@ struct OracleArgs {
     /// are released and the run fails (s).
     #[arg(long, default_value_t = fastvideo_lab::oracle::STOCK_WAIT_S)]
     stock_wait_s: u64,
+    /// The runtime side's `pod up --capacity-wait-s`: retry its create every
+    /// 75 s for up to this long when no host has capacity (s), within the
+    /// stock wait (it must leave the readiness timeout: capacity wait + 600
+    /// <= --stock-wait-s). 0: one try. The upstream pods stay up meanwhile
+    /// (the driver's keepalive).
+    #[arg(long, default_value_t = 0)]
+    capacity_wait_s: u64,
     /// How long the references may take, counted from the first upstream
     /// create (s; default: what the upstream cap leaves after the stock wait
     /// and the fetch).
@@ -1154,6 +1166,7 @@ fn cmd_up(u: &UpArgs) -> Result<bool, String> {
                 run_key: None,
                 smoke: None,
                 keep: true,
+                capacity_wait_s: u.capacity_wait_s,
             },
         )
         .map_err(|e| e.to_string())?;
@@ -1584,6 +1597,7 @@ fn cmd_oracle(a: &OracleArgs) -> Result<ExitCode, String> {
         runtime_cap_s: a.wall_cap_s,
         upstream_cap_s: a.upstream_wall_cap_s,
         stock_wait_s: a.stock_wait_s,
+        capacity_wait_s: a.capacity_wait_s,
         refs_wait_s: a.refs_wait_s,
         hold: a.hold_upstream.is_some(),
     };

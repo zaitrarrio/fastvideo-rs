@@ -34,6 +34,8 @@ struct FakeProvider<'c> {
     flips: Cell<u32>,
     /// The job never finishes.
     stuck_job: Cell<bool>,
+    /// The first N creates are refused for want of capacity.
+    no_capacity_first: Cell<usize>,
 }
 
 impl<'c> FakeProvider<'c> {
@@ -51,6 +53,7 @@ impl<'c> FakeProvider<'c> {
             flap: Cell::new(false),
             flips: Cell::new(0),
             stuck_job: Cell::new(false),
+            no_capacity_first: Cell::new(0),
         }
     }
 
@@ -132,6 +135,12 @@ impl Provider for FakeProvider<'_> {
     }
     fn create(&self, l: &Launch) -> Result<Instance, ProviderError> {
         self.calls.borrow_mut().push("create".into());
+        if self.no_capacity_first.get() > 0 {
+            self.no_capacity_first.set(self.no_capacity_first.get() - 1);
+            return Err(ProviderError::NoCapacity(
+                "There are no longer any instances available".into(),
+            ));
+        }
         let id = InstanceId::new(format!("i{}", self.created.borrow().len() + 1));
         let now = self.clock.now();
         self.created.borrow_mut().push((id.clone(), now));
@@ -259,7 +268,64 @@ fn smoke_up() -> UpOptions {
         run_key: None,
         smoke: Some(SmokeOptions::default()),
         keep: false,
+        capacity_wait_s: 0,
     }
+}
+
+/// `UpOptions::capacity_wait_s`: a create refused for want of capacity is
+/// retried every CAPACITY_RETRY_GAP within the wait (the balance checked
+/// each time, no readiness cycle spent); at 0 one try fails as before; a
+/// wait too short for another gap fails with the time waited.
+#[test]
+fn a_create_without_capacity_is_retried_within_the_capacity_wait() {
+    // Default: one try.
+    let clock = FakeClock::at(100.0);
+    let p = FakeProvider::new(&clock);
+    p.no_capacity_first.set(1);
+    let (r, armed) = run(&p, &clock, &eu_pod_launch(), &smoke_up());
+    assert!(matches!(r, Err(DeployError::NoCapacity(_))), "{r:?}");
+    assert!(armed.is_empty());
+    assert_eq!(
+        p.calls.borrow().iter().filter(|c| *c == "create").count(),
+        1
+    );
+    // Two refusals, then a host: three creates, two gaps, ready.
+    let clock = FakeClock::at(100.0);
+    let p = FakeProvider::new(&clock);
+    p.no_capacity_first.set(2);
+    let mut o = smoke_up();
+    o.capacity_wait_s = 300;
+    let (r, armed) = run(&p, &clock, &eu_pod_launch(), &o);
+    let r = r.expect("up");
+    assert!(r.ok && r.deleted);
+    assert_eq!(r.cycles.len(), 1, "no readiness cycle spent on a refusal");
+    let calls = p.calls.borrow().clone();
+    assert_eq!(calls.iter().filter(|c| *c == "create").count(), 3);
+    assert_eq!(calls.iter().filter(|c| *c == "account").count(), 3);
+    let gap = CAPACITY_RETRY_GAP.as_secs_f64();
+    assert_eq!(
+        armed[0].2,
+        100.0 + 2.0 * gap + 1800.0,
+        "created after two gaps"
+    );
+    assert_eq!(p.live(), 0);
+    // A wait that cannot hold another gap: refused, saying how long it waited.
+    let clock = FakeClock::at(100.0);
+    let p = FakeProvider::new(&clock);
+    p.no_capacity_first.set(5);
+    let mut o = smoke_up();
+    o.capacity_wait_s = 100;
+    let (r, _) = run(&p, &clock, &eu_pod_launch(), &o);
+    match r {
+        Err(DeployError::NoCapacity(m)) => {
+            assert!(m.contains("after 75 s of the 100 s capacity wait"), "{m}")
+        }
+        r => panic!("{r:?}"),
+    }
+    assert_eq!(
+        p.calls.borrow().iter().filter(|c| *c == "create").count(),
+        2
+    );
 }
 
 #[test]

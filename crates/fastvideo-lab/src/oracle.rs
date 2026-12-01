@@ -756,6 +756,8 @@ pub struct OracleRequest {
     pub upstream_cap_s: Option<u64>,
     /// How long the runtime pod may take to be ready (s).
     pub stock_wait_s: u64,
+    /// The runtime side's `pod up --capacity-wait-s` (0: none).
+    pub capacity_wait_s: u64,
     /// How long the references may take, counted from the first upstream
     /// create (s); `None`: what the upstream cap leaves
     /// ([`REF_FETCH_RESERVE_S`], the stock wait).
@@ -791,6 +793,10 @@ pub struct OraclePlan {
     pub runtime_cap_s: u64,
     pub upstream: Vec<UpstreamPlan>,
     pub stock_wait_s: u64,
+    /// Passed to the runtime side as `--capacity-wait-s` when positive: its
+    /// create is retried every 75 s for up to this long when no host has
+    /// capacity, inside the stock wait (fv-deploy `UpOptions`).
+    pub capacity_wait_s: u64,
     pub refs_wait_s: u64,
     /// [`OracleRequest::hold`], and how long after the upstream pods came up
     /// a hold may keep them (s): their cap less the fetch's reserve.
@@ -908,6 +914,15 @@ pub fn plan_oracle(lab: &Lab, stacks: &Stacks, r: &OracleRequest) -> Result<Orac
             r.stock_wait_s
         ));
     }
+    if r.capacity_wait_s > 0 && r.capacity_wait_s + guard::READY_TIMEOUT_S > r.stock_wait_s {
+        return Err(format!(
+            "--capacity-wait-s {}: the capacity wait and the readiness timeout ({} s) must fit the stock wait (--stock-wait-s {}): at most {} s, or raise --stock-wait-s",
+            r.capacity_wait_s,
+            guard::READY_TIMEOUT_S,
+            r.stock_wait_s,
+            r.stock_wait_s.saturating_sub(guard::READY_TIMEOUT_S)
+        ));
+    }
     // One pod per stack that makes a selected target, in the stacks' order.
     let mut upstream = Vec::new();
     // Each pod at its price cap over its wall cap, and the readiness cycles
@@ -987,6 +1002,7 @@ pub fn plan_oracle(lab: &Lab, stacks: &Stacks, r: &OracleRequest) -> Result<Orac
         runtime_cap_s,
         upstream,
         stock_wait_s: r.stock_wait_s,
+        capacity_wait_s: r.capacity_wait_s,
         refs_wait_s,
         hold: r.hold,
         hold_limit_s: min_cap.saturating_sub(crate::pod::FETCH_RESERVE_S),
@@ -1021,6 +1037,9 @@ pub fn runtime_args(plan: &OraclePlan, urls: &[String], cells: &[String]) -> Vec
     ];
     a.extend(plan.extra_env.iter().cloned());
     a.extend(["--wall-cap-s".into(), plan.runtime_cap_s.to_string()]);
+    if plan.capacity_wait_s > 0 {
+        a.extend(["--capacity-wait-s".into(), plan.capacity_wait_s.to_string()]);
+    }
     a.extend(plan.runtime_fetch.iter().cloned());
     a.extend(["--yes".into(), "--wait".into()]);
     a

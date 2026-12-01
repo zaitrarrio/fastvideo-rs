@@ -7904,3 +7904,13 @@ so the owner chose a dedicated tier over waiting: the same cells, the same refer
 `extra_cells` on `convgate-r2` (a conv gate tier is not an oracle tier, and its cells read no reference). Reversible
 cheaply: a tier, a stack, a `Placement` branch.
 
+*Addendum (2026-12-01, coordinator): the capacity retry.* The first two runs showed stock of one PRO 6000 host at a
+time: the upstream pod takes it, and three minutes later the runtime pod's create is refused (`no capacity`) and the
+driver releases everything. fv-deploy's `UpOptions` gains `capacity_wait_s` (default 0, today's behaviour): a
+`NoCapacity` create is retried every `CAPACITY_RETRY_GAP` (75 s) for up to that long from the first create, the
+balance checked before each try, no readiness cycle spent on a refusal. `fv-lab pod up --capacity-wait-s N` exposes
+it, and `fv-lab oracle --capacity-wait-s N` passes it to the runtime side alone (`runtime_args`, only when positive,
+so every golden stays), requiring `N + 600 <= --stock-wait-s`; the upstream pods stay up on the driver's keepalive
+meanwhile. Tests: `lifecycle/tests.rs` (one try at 0; two refusals then a host; a wait too short for another gap),
+`tests/oracle_driver.rs` (the flag reaches the runtime side; the stock-wait rule).
+

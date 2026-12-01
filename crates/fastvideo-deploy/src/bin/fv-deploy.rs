@@ -822,6 +822,7 @@ fn cmd_up(u: &UpArgs) -> Result<bool, String> {
             Some(smoke_options(&u.smoke)?)
         },
         keep: u.keep,
+        capacity_wait_s: 0,
     };
     let report = d.up(&l, &opts).map_err(|e| e.to_string())?;
     if let Some(inst) = &report.instance {
