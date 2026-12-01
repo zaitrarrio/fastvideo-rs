@@ -1081,9 +1081,10 @@ mod device {
         crate::rt::envflag::string_flag("FASTVIDEO_LTX_VAE_CONV_ALGO", "heuristic") == "tune"
     }
 
-    /// `FASTVIDEO_CONV3D=igemm` (the same knob as the NCDHW path's
-    /// `conv::conv3d_backend`): the fast decoder's convs on the in-tree kernel.
+    /// The in-tree kernel is the served conv route (`FASTVIDEO_CONV3D=igemm`,
+    /// or `auto` on sm_90+; `conv::igemm_served`): the fast decoder's convs
+    /// take it instead of cuDNN's NHWC plans.
     fn igemm_enabled() -> bool {
-        crate::rt::conv::conv3d_backend() == "igemm"
+        crate::rt::conv::igemm_served_here()
     }
 }

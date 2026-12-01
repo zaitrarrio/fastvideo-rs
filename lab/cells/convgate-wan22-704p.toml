@@ -46,6 +46,14 @@ env = ["FASTVIDEO_WAN_VAE=full", "FASTVIDEO_CONV3D=igemm", "FASTVIDEO_WAN_VAE_FA
 argv = ["--mode", "fast", "wan", "gen", "{@fw22}", "--height", "704", "--width", "1280", "--num-frames", "121", "--prompt",
   "{prompt}", "--clip-dir", "{runs}/{arm}/frames"]
 
+[[arm]]
+name = "convgate-wan22-704p-auto"
+gate = "fastwan22-ti2v-5b"
+trees = ["fastwan22-ti2v-5b"]
+env = ["FASTVIDEO_WAN_VAE=full", "FASTVIDEO_CONV3D=auto"]
+argv = ["--mode", "fast", "wan", "gen", "{@fw22}", "--height", "704", "--width", "1280", "--num-frames", "121", "--prompt",
+  "{prompt}", "--clip-dir", "{runs}/{arm}/frames"]
+
 [[compare]]
 baseline = "convgate-wan22-704p-cudnn"
 candidate = "convgate-wan22-704p-igemm"
@@ -53,3 +61,7 @@ candidate = "convgate-wan22-704p-igemm"
 [[compare]]
 baseline = "convgate-wan22-704p-cudnn"
 candidate = "convgate-wan22-704p-fast"
+
+[[compare]]
+baseline = "convgate-wan22-704p-cudnn"
+candidate = "convgate-wan22-704p-auto"
