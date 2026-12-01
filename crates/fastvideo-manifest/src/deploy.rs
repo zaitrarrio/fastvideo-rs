@@ -127,7 +127,8 @@ pub enum Link {
     #[default]
     Dynamic,
     /// cudarc `static-linking`: cuBLAS, cuBLASLt, cudart, NVRTC and CUPTI in
-    /// the binary; cuDNN stays shared (`cuda-static`).
+    /// the binary; no cuDNN (ADR-0024 step 3d), so the binary needs only
+    /// libc-class libraries and the driver's `libcuda.so.1` (`cuda-static`).
     Static,
 }
 

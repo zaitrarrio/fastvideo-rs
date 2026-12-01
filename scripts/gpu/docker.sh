@@ -74,7 +74,7 @@ FV_DOCKER_EXTRA=()
 
 # shellcheck disable=SC2016  # expanded inside the container
 # Subshell: `exit` must end only the build step, not the chained commands after it.
-BUILD_CMD='(cargo build --release -p fastvideo-gpucheck --features cuda 2>&1 | grep -E "^(error|warning: unused)|Compiling fastvideo|Finished" ; exit "${PIPESTATUS[0]}")'
+BUILD_CMD='(cargo build --release -p fastvideo-gpucheck --features cuda,cudnn-ref 2>&1 | grep -E "^(error|warning: unused)|Compiling fastvideo|Finished" ; exit "${PIPESTATUS[0]}")'
 
 cmd_test() {
   log "unit tests in $BUILDER_IMAGE"

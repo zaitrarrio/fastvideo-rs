@@ -71,7 +71,7 @@ export const DEPLOY_IMAGES: DeployImage[] = [
     ],
     "compute": "gpu",
     "link": "static",
-    "note": "static cuBLAS / cuBLASLt / cudart / NVRTC / CUPTI; cuDNN shared (ADR-0024 step 4)"
+    "note": "static cuBLAS / cuBLASLt / cudart / NVRTC / CUPTI; no cuDNN (ADR-0024 steps 3d, 4)"
   },
   {
     "id": "cpu",

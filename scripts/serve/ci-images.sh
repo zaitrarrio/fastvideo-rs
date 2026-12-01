@@ -167,11 +167,17 @@ smoke() {
     ldconfig -p | grep -E "libcupti|libcudnn_adv|libcudnn_ext|libnvblas|libnvJitLink" && bad "CUPTI / cudnn_adv / cudnn_ext / nvblas / nvJitLink present"
     find / -xdev \( -name "*.a" -path "*cuda*" -o -name "cudnn*.h" -o -name "cublas*.h" \) 2>/dev/null | grep . && bad "static CUDA libraries or headers present"
     # The link mode the image name promises (ADR-0024 step 4): the cuda-static fv-serve carries cuBLAS / cuBLASLt /
-    # cudart / NVRTC / CUPTI and needs none of them shared (cuDNN still is); the cuda one loads them from base-cuda.
+    # cudart / NVRTC / CUPTI and needs none of them shared, nor cuDNN (step 3d: no CUDA image carries cuDNN); the
+    # cuda one loads them from base-cuda.
+    ldconfig -p | grep -q libcudnn && bad "libcudnn in the image (ADR-0024 step 3d)"
+    find / -xdev -name "libcudnn*" 2>/dev/null | grep . && bad "libcudnn files in the image (ADR-0024 step 3d)"
+    grep -aq libcudnn /opt/fastvideo-rs/bin/fv-serve && bad "fv-serve names libcudnn (a cudnn-ref build?)"
     if [ "$V" = cuda-static ]; then
       grep -q cuda-static /opt/fastvideo-rs/bin/fv-serve.features || bad "cuda-static built without the cuda-static feature"
       ldd /opt/fastvideo-rs/bin/fv-serve | grep -E "libcublas|libnvrtc|libcudart|libcupti" && bad "cuda-static fv-serve needs a shared CUDA library"
-      ldd /opt/fastvideo-rs/bin/fv-serve | grep -q "libcudnn.so.9" || bad "cuda-static fv-serve does not load the shared cuDNN"
+      # ldd lists only libc-class libraries and libcuda.so.1 (the driver stub, here): the end state of step 4.
+      ldd /opt/fastvideo-rs/bin/fv-serve | awk "{print \$1}" | grep -vE "^(linux-vdso.so.1|libc.so.6|libm.so.6|libdl.so.2|libpthread.so.0|librt.so.1|libutil.so.1|libgcc_s.so.1|/lib64/ld-linux-x86-64.so.2|ld-linux-x86-64.so.2|libcuda.so.1)$" \
+        && bad "cuda-static fv-serve needs a library besides libc-class ones and libcuda.so.1"
       test -f /opt/fastvideo-rs/lib/driver-stub/libcuda.so.1 || bad "no driver stub for the GPU-less run"
       ldconfig -p | grep -q "libcuda.so.1" && bad "a libcuda.so.1 is on the loader path (the stub must not shadow the host driver)"
     elif [ "$V" = cuda ]; then
@@ -183,10 +189,7 @@ smoke() {
       test -e /usr/local/cuda-13.4 && bad "/usr/local/cuda-13.4 in the cpu image"
     else
       test "$NVIDIA_DRIVER_CAPABILITIES" = compute,utility,video
-      for l in libnvrtc.so.13 libnvrtc.so libcublas.so.13 libcublasLt.so.13 libcublas.so libcudnn.so.9 libcudnn.so libcudart.so.13 libcudart.so \
-               libcudnn_graph.so.9 libcudnn_ops.so.9 libcudnn_cnn.so.9 libcudnn_heuristic.so.9 \
-               libcudnn_engines_precompiled.so.9 libcudnn_engines_runtime_compiled.so.9 \
-               libcudnn_engines_tensor_ir.so.9; do
+      for l in libnvrtc.so.13 libnvrtc.so libcublas.so.13 libcublasLt.so.13 libcublas.so libcudart.so.13 libcudart.so; do
         ldconfig -p | grep -qE "^[[:space:]]+$l " || bad "missing $l"
       done
       ls /usr/local/cuda-13.4/lib64 | grep -q "libnvrtc-builtins" || bad "missing nvrtc-builtins"

@@ -33,8 +33,9 @@ case "$group" in
   # stub under CUDA_HOME (docker/gpucheck.Dockerfile static-build installs them), and the compiler's libstdc++.a
   # under a second root (cudarc asks for `static:+whole-archive=stdc++`; release-artifacts-pod.sh static_link_root).
   serve-cuda-static)
-    # The dependency image is the build base (nvcc, NVRTC): add the static archives, the driver stub and the cuDNN
-    # runtime, as docker/gpucheck.Dockerfile's static-build stage does (the pinned versions of cuda-13.pins).
+    # The dependency image is the build base (nvcc, NVRTC): add the static archives and the driver stub, as
+    # docker/gpucheck.Dockerfile's static-build stage does (the pinned versions of cuda-13.pins). No cuDNN
+    # (ADR-0024 step 3d).
     if [[ -f /etc/fastvideo/cuda-13.pins ]]; then
       # shellcheck disable=SC1091
       . /etc/fastvideo/cuda-13.pins
@@ -45,14 +46,12 @@ case "$group" in
         "$(echo "$CUDA_CUBLAS_PKG" | sed 's/^libcublas-/libcublas-dev-/')" \
         "$(echo "$CUDA_CUPTI_PKG" | sed 's/^cuda-cupti-/cuda-cupti-dev-/')" \
         "$(echo "$CUDA_CUDART_PKG" | sed 's/^cuda-cudart-/cuda-cudart-dev-/')" \
-        "$CUDA_CUDNN_PKG" cuda-driver-dev-13-4
+        cuda-driver-dev-13-4
       rm -rf /var/lib/apt/lists/*
       ldconfig
-      test -f /usr/lib/x86_64-linux-gnu/libcudnn.so.9 || { echo "tools-deps.sh: $CUDA_CUDNN_PKG installed no /usr/lib/x86_64-linux-gnu/libcudnn.so.9" >&2; exit 2; }
       test -f "$CUDA_HOME/lib64/libcublasLt_static.a" || { echo "tools-deps.sh: no libcublasLt_static.a under $CUDA_HOME/lib64" >&2; exit 2; }
     fi
     mkdir -p /opt/fv-static-link/lib64 && ln -sfn "$(c++ -print-file-name=libstdc++.a)" /opt/fv-static-link/lib64/libstdc++.a
-    printf '!<arch>\n' > /opt/fv-static-link/lib64/libcudnn.a   # the empty cuDNN shim (cuDNN stays shared)
     rel env CUDA_TOOLKIT_ROOT_DIR=/opt/fv-static-link \
       cargo chef cook --recipe-path "$recipe" --release -p fastvideo-serve --features cuda-static,http-client
     rel cook --release -p fastvideo-deploy --features boot ;;
@@ -74,13 +73,13 @@ opt-level = 3
 EOF
     CARGO_PROFILE_DEV_DEBUG=0 rel cook -p fastvideo-serve --features fake,full --bin fv-serve ;;
   # The gpucheck set also carries fv-lab (release-artifacts-pod.sh build_gpucheck).
-  gpucheck) rel cook --release -p fastvideo-gpucheck --features cuda
+  gpucheck) rel cook --release -p fastvideo-gpucheck --features cuda,cudnn-ref
     rel cook --release -p fastvideo-lab --features cli ;;
   gpucheck-tests) rel cook --tests -p fastvideo-gpucheck -p fastvideo-cudarc ;;
   gpucheck-vast)
     PATH="$(tr ':' '\n' <<<"$PATH" | grep -v "^$CUDA_HOME/bin$" | paste -sd:)" \
       CARGO_TARGET_DIR="$CARGO_TARGET_DIR/vast" rel env NVCC=/usr/local/cuda-13.0/bin/nvcc \
-      cargo chef cook --recipe-path "$recipe" --release -p fastvideo-gpucheck --features cuda ;;
+      cargo chef cook --recipe-path "$recipe" --release -p fastvideo-gpucheck --features cuda,cudnn-ref ;;
   hf-fm)
     # release-artifacts-pod.sh installs into the release cache; then it only re-checks.
     env -u CARGO_TARGET_DIR cargo install hf-fetch-model --features cli --root "$FV_BUILD_VOLUME_DIR/release-cache/hf-fm-root" ;;

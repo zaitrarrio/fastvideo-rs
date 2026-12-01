@@ -266,7 +266,7 @@
           "const": "dynamic"
         },
         {
-          "description": "cudarc `static-linking`: cuBLAS, cuBLASLt, cudart, NVRTC and CUPTI in\nthe binary; cuDNN stays shared (`cuda-static`).",
+          "description": "cudarc `static-linking`: cuBLAS, cuBLASLt, cudart, NVRTC and CUPTI in\nthe binary; no cuDNN (ADR-0024 step 3d), so the binary needs only\nlibc-class libraries and the driver's `libcuda.so.1` (`cuda-static`).",
           "type": "string",
           "const": "static"
         }

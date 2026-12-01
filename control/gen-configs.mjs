@@ -776,7 +776,7 @@ export function imagesMd(set = loadFamilies(), dep = loadDeploy(set)) {
   const rows = ["| image | fv-serve | carries under `/etc/fv` (`FV_WORKER_CONFIG`) | GHCR tags | Runpod templates |", "|---|---|---|---|---|"];
   for (const i of dep.images) {
     const name = i.note ? `${i.id} (${i.note})` : i.id;
-    const bin = i.compute === "cpu" ? "CPU only (fake engine)" : i.link === "static" ? "CUDA, static NVIDIA libraries (cuDNN shared); by image tag" : "CUDA (every preset)";
+    const bin = i.compute === "cpu" ? "CPU only (fake engine)" : i.link === "static" ? "CUDA, static NVIDIA libraries (no cuDNN); by image tag" : "CUDA (every preset)";
     const tags = `\`:${i.id}-sha-<sha>\`, \`:${i.id}\` / \`:${i.id}-latest\`, \`:${i.id}-stable\``;
     const tpl = i.compute === "cpu" ? `\`fv-serve-${i.id}-pod\`` : `\`fv-serve-${i.id}-sls\`, \`fv-serve-${i.id}-pod\``;
     rows.push(`| ${name} | ${bin} | ${i.carries.map((c) => `\`${c}\``).join(", ")} | ${tags} | ${tpl} |`);
