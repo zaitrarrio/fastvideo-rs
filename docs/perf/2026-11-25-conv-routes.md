@@ -819,3 +819,72 @@ at every store), each at the same distance from cuDNN.
   copies; the conv kernel is 85 % of the decode in both decoders now. The
   kernel's own round (WO-3b-ii's leftovers, the 1.13× against cuDNN's
   same-tile kernel on LTX) is the lever for both.
+
+## WO-3b-v K0: the decode's conv time by geometry (2026-12-01, PR #265)
+
+The decode trace tags every conv call with its geometry and plan and
+matches the conv main kernels to the tags in launch order
+(`gpu_trace::conv_by_geometry`); on every arm the counts matched one to
+one (LTX 13 257 calls, Wan 723 / 771 / 636). Record
+`artifacts/runpod/convgate-r2/8b22e12-1201000959-8aa5/` (both decoders
+on the `convgate-r2` tier, the LTX tree from R2; RTX PRO 6000).
+
+### LTX-2.5 1080p20s fast decode: cuDNN NHWC 11.07 s of conv against ours 11.85 s (1.07× per kernel; decode 13.33 vs 14.16 s)
+
+By channel width (both decoders use the same tile, 128 × 128 × 64, three
+stages):
+
+| class | share of our conv time | cuDNN | ours | ratio | TFLOP/s (ours vs cuDNN) |
+|---|---|---|---|---|---|
+| 512 → 512 (14 × 56 × 96 and the 40 × 96 / 56 × 64 tiles) | 37 % | 4.20 s | 4.40 s | **1.05×** | 370-390 vs 387-412 |
+| 256 → 256 | 26 % | 2.93 s | 3.13 s | **1.07×** | 323-367 vs 346-400 |
+| 128 → 128 (14 × 112 × 192) | 18 % | 1.92 s | 2.17 s | **1.13×** | 339-340 vs 382-383 |
+| 512 → 4096, 256 → 512, 1024 → 1024 | 5 % | | | 1.06× | |
+| 128 → 48 (the output conv, N = 48) | 0.6 % | 0.058 s | 0.077 s | 1.33× | |
+| 1024 → 4096 | 0.6 % | | | 0.93× | |
+
+Every class is a wide full-resolution shape (M = 75 k to 300 k rows, one
+frame chunk of 13-14 frames); the 24 × 24 latent stages that
+`conv_routes` measures at 1.14-1.17× (`ltx-1024`, `ltx-up-4096`) are
+under 1 % of the decode. **The gap grows as K shrinks**: 1.05× at
+K = 27 × 512, 1.07× at 27 × 256, 1.13× at 27 × 128 (54 k-tiles of 64 per
+CTA), 1.33× at N = 48 (one 128-wide N tile, 38 % of it used). That is the
+signature of a fixed cost per CTA (the prologue: barrier init and tensor
+map prefetch, the three-stage fill, the drain and the epilogue) that cuDNN's
+kernel amortises and ours pays once per 128 × 128 tile: at K = 3 456 the
+mainloop is 54 k-tiles and the fixed part is worth about 12 points. K1's
+persistent grid (one prologue per SM, the next tile's loads under this
+tile's epilogue) is the increment that targets exactly this; K2's
+narrow-latent rule is moot for the LTX decode and is replaced by a
+narrow-N tile for the output convs (below).
+
+### FastWan2.2 704p decode: ours 4.99 s of conv against cuDNN's NCDHW bf16 plans 5.42 s (0.92×)
+
+| class | share | cuDNN | ours | ratio | TFLOP/s (ours vs cuDNN) |
+|---|---|---|---|---|---|
+| 256 → 256 (7 × 352 × 640) | 24 % | 1.15 s | 1.18 s | 1.03× | 409 vs 421 |
+| 512 → 512 (8 × 176 × 320) | 23 % | 1.12 s | 1.15 s | 1.03× | 419 vs 432 |
+| 1024 → 1024 (4 × 88 × 160) | 17 % | 0.83 s | 0.85 s | 1.02× | 423 vs 433 |
+| 512 → 256, 1024 → 512 | 19 % | 0.91 s | 0.93 s | 1.02× | |
+| the 2-D resample convs (k1x3x3, b = 4-8) | 13 % | cuDNN TF32: 1.32 s | 0.66 s | **0.50×** | 404-420 vs 200-210 |
+| 256 → 12 (the output conv, N = 12) | 2.4 % | 0.056 s | 0.119 s | **2.2×** | 38 vs 84 |
+
+On the 3-D classes cuDNN's NCDHW plans run 2-3 % faster than our kernel
+(432 against 419 TFLOP/s on the 512 class, the same tile), and the Wan
+decode's 0.92× comes from the 2-D convs, which cuDNN ran in TF32 before
+B1. The output conv (N = 12) runs at 38 TFLOP/s: one 128-wide N tile with
+12 live columns. The fast arm (B2) has the same classes at 383-409 TFLOP/s
+(8-frame chunks, b = 1) and its conv time is 5.25 s of the 6.33 s decode.
+
+### What K0 decides
+- The kill criterion does not apply: two classes above 1.05× carry 44 %
+  of the LTX conv time (256 → 256 at 1.07×, 128 → 128 at 1.13×).
+- K1 (persistent grid, raster) first: the fixed per-tile cost is the
+  measured gap, largest where K is short. Target: the 128 and 256
+  classes to ≤ 1.02×, which is the LTX decode at ≤ 1.00× per kernel.
+- K2 becomes the narrow-N tile (N ≤ 64: the LTX 128 → 48 and Wan 256 → 12
+  output convs, 2-3 % of each decode at 1.3-2.2×) and the narrow-latent
+  split rule only where `conv_routes` still shows it (the 24 × 24 shapes
+  are not in the decode).
+- K3 (the mainloop) stays the decision point: the 512 class's 1.05× at
+  387 against 405 TFLOP/s is what the persistent grid cannot reach.
