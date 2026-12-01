@@ -1,0 +1,42 @@
+uv 0.13.6 (x86_64-unknown-linux-gnu)
+06:56:06 plan: 1 tree(s), 34.20 GB, URLs valid 7800s -> /root/.r2-state/plan-wan22-ti2v-5b.json
+06:56:06 [r2-fetch] 1 tree(s) to fetch, 34.20 GB in 272 GETs of up to 2 x 64 MiB, concurrency 64, 128 CPUs; 0 present
+06:56:11 [r2-fetch] r2 2.8/34.2 GB, 568 MB/s, eta 55s, trees 0/1 (now 568 MB/s)
+06:56:16 [r2-fetch] r2 4.2/34.2 GB, 420 MB/s, eta 71s, trees 0/1 (now 273 MB/s)
+06:56:21 [r2-fetch] r2 5.4/34.2 GB, 361 MB/s, eta 80s, trees 0/1 (now 242 MB/s)
+06:56:26 [r2-fetch] r2 6.5/34.2 GB, 327 MB/s, eta 85s, trees 0/1 (now 226 MB/s)
+06:56:31 [r2-fetch] r2 7.6/34.2 GB, 305 MB/s, eta 87s, trees 0/1 (now 215 MB/s)
+06:56:36 [r2-fetch] r2 8.8/34.2 GB, 294 MB/s, eta 86s, trees 0/1 (now 240 MB/s)
+06:56:41 [r2-fetch] r2 10.0/34.2 GB, 286 MB/s, eta 84s, trees 0/1 (now 242 MB/s)
+06:56:46 [r2-fetch] r2 11.2/34.2 GB, 279 MB/s, eta 82s, trees 0/1 (now 230 MB/s)
+06:56:51 [r2-fetch] r2 12.1/34.2 GB, 269 MB/s, eta 82s, trees 0/1 (now 186 MB/s)
+06:56:56 [r2-fetch] r2 13.2/34.2 GB, 263 MB/s, eta 80s, trees 0/1 (now 211 MB/s)
+06:56:56 [r2-fetch] wan22-ti2v-5b/vae/diffusion_pytorch_model.safetensors part 38: slow: 0.8 MB/s after 21s (recent parts 4 MB/s): fetched again on a new connection
+06:57:01 [r2-fetch] r2 14.3/34.2 GB, 260 MB/s, eta 76s, trees 0/1 (now 232 MB/s)
+06:57:06 [r2-fetch] r2 15.5/34.2 GB, 259 MB/s, eta 72s, trees 0/1 (now 239 MB/s)
+06:57:11 [r2-fetch] r2 16.6/34.2 GB, 256 MB/s, eta 69s, trees 0/1 (now 223 MB/s)
+06:57:11 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00002-of-00003.safetensors part 43: slow: 1.0 MB/s after 22s (recent parts 4 MB/s): fetched again on a new connection
+06:57:16 [r2-fetch] r2 17.5/34.2 GB, 251 MB/s, eta 66s, trees 0/1 (now 182 MB/s)
+06:57:21 [r2-fetch] r2 18.8/34.2 GB, 250 MB/s, eta 62s, trees 0/1 (now 242 MB/s)
+06:57:21 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00002-of-00003.safetensors part 25: slow: 0.8 MB/s after 21s (recent parts 4 MB/s): fetched again on a new connection
+06:57:24 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00002-of-00005.safetensors part 23: slow: 1.0 MB/s after 25s (recent parts 4 MB/s): fetched again on a new connection
+06:57:25 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00002-of-00005.safetensors part 40: slow: 1.0 MB/s after 22s (recent parts 4 MB/s): fetched again on a new connection
+06:57:26 [r2-fetch] r2 19.9/34.2 GB, 248 MB/s, eta 58s, trees 0/1 (now 225 MB/s)
+06:57:31 [r2-fetch] r2 21.1/34.2 GB, 248 MB/s, eta 53s, trees 0/1 (now 244 MB/s)
+06:57:36 [r2-fetch] r2 22.3/34.2 GB, 248 MB/s, eta 48s, trees 0/1 (now 240 MB/s)
+06:57:41 [r2-fetch] r2 23.5/34.2 GB, 248 MB/s, eta 43s, trees 0/1 (now 245 MB/s)
+06:57:46 [r2-fetch] r2 24.7/34.2 GB, 247 MB/s, eta 39s, trees 0/1 (now 227 MB/s)
+06:57:51 [r2-fetch] r2 25.8/34.2 GB, 246 MB/s, eta 34s, trees 0/1 (now 231 MB/s)
+06:57:56 [r2-fetch] r2 27.0/34.2 GB, 246 MB/s, eta 29s, trees 0/1 (now 240 MB/s)
+06:58:01 [r2-fetch] r2 28.3/34.2 GB, 246 MB/s, eta 24s, trees 0/1 (now 247 MB/s)
+06:58:06 [r2-fetch] r2 29.4/34.2 GB, 245 MB/s, eta 19s, trees 0/1 (now 240 MB/s)
+06:58:11 [r2-fetch] r2 30.7/34.2 GB, 245 MB/s, eta 14s, trees 0/1 (now 244 MB/s)
+06:58:16 [r2-fetch] r2 31.9/34.2 GB, 245 MB/s, eta 10s, trees 0/1 (now 239 MB/s)
+06:58:21 [r2-fetch] r2 33.1/34.2 GB, 245 MB/s, eta 4s, trees 0/1 (now 249 MB/s)
+06:58:26 [r2-fetch] r2 34.0/34.2 GB, 243 MB/s, eta 1s, trees 0/1 (now 179 MB/s)
+06:58:28 [r2-fetch] tree wan22-ti2v-5b: ready at b8fff7315c768468a5333511427288870b2e9635 (34.20 GB, 20 files, 141s since start)
+06:58:28 [r2-fetch] weights ready: 1 tree(s), 34.20 GB fetched in 141.2s (242 MB/s); retries 0, bad parts 0, resumed parts 0, slow restarts 5
+r2:wan22-ti2v-5b: b8fff7315c768468a5333511427288870b2e9635 at /root/upstream-weights/wan22-ti2v-5b
+[06:58:32] ▶ cell oracle-wan22-ti2v
+[06:58:57] ok oracle-wan22-ti2v 25s peak 39105MiB ram 10352 MiB of 239372 MiB
+599M	/root/runs/upstream/fde3516-1201065342-6e6a/oracle-wan22-ti2v/dump

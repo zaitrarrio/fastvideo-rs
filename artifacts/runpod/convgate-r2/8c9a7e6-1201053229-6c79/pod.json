@@ -1,0 +1,15 @@
+{
+  "id": "cyxsemyc87xrjx",
+  "name": "fv-lab-convgate-r2-8c9a7e6-1201053229-6c79",
+  "family": "convgate-r2",
+  "tag": "8c9a7e6-1201053229-6c79",
+  "sha": "8c9a7e6",
+  "image": "ghcr.io/zaitrarrio/fastvideo-rs-runtime@sha256:39b3f53b4ff51de133a7ce57fedfd93a2e096f0a1474f3ac90488baeada56ccd",
+  "url": "https://cyxsemyc87xrjx-8000.proxy.runpod.net",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "usd_per_hr": 2.69,
+  "created_at": 1796103153.5491407,
+  "cap_s": 5400,
+  "memory_gb": 161.0,
+  "vcpus": 18.0
+}

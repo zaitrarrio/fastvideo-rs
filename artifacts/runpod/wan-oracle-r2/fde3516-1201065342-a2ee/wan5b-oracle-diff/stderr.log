@@ -1,0 +1,77 @@
+compare-dumps i2v_block_0                  rel_l2 3.616e-3  cosine 0.999994  max_abs 2.500e-1  n 1311744
+compare-dumps i2v_block_1                  rel_l2 6.655e-3  cosine 0.999978  max_abs 2.500e-1  n 1311744
+compare-dumps i2v_block_2                  rel_l2 8.192e-3  cosine 0.999967  max_abs 2.500e-1  n 1311744
+compare-dumps i2v_block_3                  rel_l2 1.052e-2  cosine 0.999948  max_abs 3.750e-1  n 1311744
+compare-dumps i2v_block_4                  rel_l2 1.132e-2  cosine 0.999937  max_abs 3.750e-1  n 1311744
+compare-dumps i2v_block_5                  rel_l2 1.041e-2  cosine 0.999946  max_abs 3.750e-1  n 1311744
+compare-dumps i2v_block_6                  rel_l2 1.321e-2  cosine 0.999913  max_abs 3.750e-1  n 1311744
+compare-dumps i2v_block_7                  rel_l2 1.524e-2  cosine 0.999884  max_abs 4.453e-1  n 1311744
+compare-dumps i2v_block_8                  rel_l2 1.678e-2  cosine 0.999859  max_abs 5.000e-1  n 1311744
+compare-dumps i2v_block_9                  rel_l2 1.478e-2  cosine 0.999891  max_abs 5.000e-1  n 1311744
+compare-dumps i2v_block_10                 rel_l2 1.499e-2  cosine 0.999888  max_abs 5.000e-1  n 1311744
+compare-dumps i2v_block_11                 rel_l2 1.697e-2  cosine 0.999857  max_abs 1.750e0  n 1311744
+compare-dumps i2v_block_12                 rel_l2 1.950e-2  cosine 0.999810  max_abs 3.500e0  n 1311744
+compare-dumps i2v_block_13                 rel_l2 1.902e-2  cosine 0.999819  max_abs 2.000e0  n 1311744
+compare-dumps i2v_block_14                 rel_l2 2.185e-2  cosine 0.999762  max_abs 3.500e0  n 1311744
+compare-dumps i2v_block_15                 rel_l2 2.310e-2  cosine 0.999742  max_abs 5.125e0  n 1311744
+compare-dumps i2v_block_16                 rel_l2 2.534e-2  cosine 0.999679  max_abs 3.125e0  n 1311744
+compare-dumps i2v_block_17                 rel_l2 2.586e-2  cosine 0.999667  max_abs 5.562e0  n 1311744
+compare-dumps i2v_block_18                 rel_l2 2.411e-2  cosine 0.999709  max_abs 7.125e0  n 1311744
+compare-dumps i2v_block_19                 rel_l2 1.703e-2  cosine 0.999857  max_abs 3.250e0  n 1311744
+compare-dumps i2v_block_20                 rel_l2 2.022e-2  cosine 0.999797  max_abs 1.250e0  n 1311744
+compare-dumps i2v_block_21                 rel_l2 2.097e-2  cosine 0.999795  max_abs 1.250e0  n 1311744
+compare-dumps i2v_block_22                 rel_l2 2.102e-2  cosine 0.999788  max_abs 1.625e0  n 1311744
+compare-dumps i2v_block_23                 rel_l2 2.803e-2  cosine 0.999607  max_abs 4.875e0  n 1311744
+compare-dumps i2v_block_24                 rel_l2 2.341e-2  cosine 0.999727  max_abs 3.062e0  n 1311744
+compare-dumps i2v_block_25                 rel_l2 2.368e-2  cosine 0.999721  max_abs 3.875e0  n 1311744
+compare-dumps i2v_block_26                 rel_l2 2.242e-2  cosine 0.999749  max_abs 1.750e0  n 1311744
+compare-dumps i2v_block_27                 rel_l2 2.447e-2  cosine 0.999703  max_abs 9.062e-1  n 1311744
+compare-dumps i2v_block_28                 rel_l2 2.253e-2  cosine 0.999747  max_abs 1.891e0  n 1311744
+compare-dumps i2v_block_29                 rel_l2 1.333e-2  cosine 0.999912  max_abs 1.500e0  n 1311744
+compare-dumps i2v_dit_encoder: missing in candidate
+compare-dumps i2v_dit_latents: missing in candidate
+compare-dumps i2v_dit_out                  rel_l2 1.471e-2  cosine 0.999896  max_abs 5.664e-1  n 5237760
+compare-dumps i2v_dit_timestep_frames: missing in candidate
+compare-dumps i2v_patch_embed              rel_l2 3.745e-3  cosine 0.999993  max_abs 3.125e-2  n 1311744
+compare-dumps i2v_timestep_proj            rel_l2 2.740e-3  cosine 0.999997  max_abs 7.812e-3  n 571392
+compare-dumps t2v_block_0                  rel_l2 3.601e-3  cosine 0.999994  max_abs 2.500e-1  n 1311744
+compare-dumps t2v_block_1                  rel_l2 7.919e-3  cosine 0.999969  max_abs 3.750e-1  n 1311744
+compare-dumps t2v_block_2                  rel_l2 1.029e-2  cosine 0.999948  max_abs 3.750e-1  n 1311744
+compare-dumps t2v_block_3                  rel_l2 1.324e-2  cosine 0.999927  max_abs 5.000e-1  n 1311744
+compare-dumps t2v_block_4                  rel_l2 1.420e-2  cosine 0.999906  max_abs 5.000e-1  n 1311744
+compare-dumps t2v_block_5                  rel_l2 1.334e-2  cosine 0.999912  max_abs 5.000e-1  n 1311744
+compare-dumps t2v_block_6                  rel_l2 1.698e-2  cosine 0.999856  max_abs 3.750e-1  n 1311744
+compare-dumps t2v_block_7                  rel_l2 2.110e-2  cosine 0.999782  max_abs 1.250e0  n 1311744
+compare-dumps t2v_block_8                  rel_l2 2.406e-2  cosine 0.999715  max_abs 1.750e0  n 1311744
+compare-dumps t2v_block_9                  rel_l2 2.127e-2  cosine 0.999785  max_abs 1.250e0  n 1311744
+compare-dumps t2v_block_10                 rel_l2 2.158e-2  cosine 0.999769  max_abs 1.000e0  n 1311744
+compare-dumps t2v_block_11                 rel_l2 2.490e-2  cosine 0.999696  max_abs 3.000e0  n 1311744
+compare-dumps t2v_block_12                 rel_l2 2.952e-2  cosine 0.999569  max_abs 5.250e0  n 1311744
+compare-dumps t2v_block_13                 rel_l2 2.940e-2  cosine 0.999577  max_abs 2.000e0  n 1311744
+compare-dumps t2v_block_14                 rel_l2 3.456e-2  cosine 0.999422  max_abs 4.000e0  n 1311744
+compare-dumps t2v_block_15                 rel_l2 4.553e-2  cosine 0.998965  max_abs 2.200e1  n 1311744
+compare-dumps t2v_block_16                 rel_l2 3.977e-2  cosine 0.999210  max_abs 8.000e0  n 1311744
+compare-dumps t2v_block_17                 rel_l2 4.078e-2  cosine 0.999168  max_abs 7.000e0  n 1311744
+compare-dumps t2v_block_18                 rel_l2 3.687e-2  cosine 0.999321  max_abs 6.000e0  n 1311744
+compare-dumps t2v_block_19                 rel_l2 3.186e-2  cosine 0.999492  max_abs 8.125e0  n 1311744
+compare-dumps t2v_block_20                 rel_l2 4.698e-2  cosine 0.998937  max_abs 2.400e1  n 1311744
+compare-dumps t2v_block_21                 rel_l2 3.582e-2  cosine 0.999437  max_abs 2.000e1  n 1311744
+compare-dumps t2v_block_22                 rel_l2 3.596e-2  cosine 0.999388  max_abs 2.000e1  n 1311744
+compare-dumps t2v_block_23                 rel_l2 4.916e-2  cosine 0.998855  max_abs 1.800e1  n 1311744
+compare-dumps t2v_block_24                 rel_l2 4.003e-2  cosine 0.999200  max_abs 3.500e0  n 1311744
+compare-dumps t2v_block_25                 rel_l2 4.128e-2  cosine 0.999150  max_abs 5.000e0  n 1311744
+compare-dumps t2v_block_26                 rel_l2 3.913e-2  cosine 0.999234  max_abs 8.125e-1  n 1311744
+compare-dumps t2v_block_27                 rel_l2 4.015e-2  cosine 0.999194  max_abs 9.062e-1  n 1311744
+compare-dumps t2v_block_28                 rel_l2 3.662e-2  cosine 0.999329  max_abs 2.469e0  n 1311744
+compare-dumps t2v_block_29                 rel_l2 2.061e-2  cosine 0.999788  max_abs 1.750e0  n 1311744
+compare-dumps t2v_dit_encoder: missing in candidate
+compare-dumps t2v_dit_latents: missing in candidate
+compare-dumps t2v_dit_out                  rel_l2 2.651e-2  cosine 0.999651  max_abs 6.250e-1  n 5237760
+compare-dumps t2v_dit_timestep: missing in candidate
+compare-dumps t2v_patch_embed              rel_l2 3.745e-3  cosine 0.999993  max_abs 3.125e-2  n 1311744
+compare-dumps t2v_timestep_proj            rel_l2 2.760e-3  cosine 0.999997  max_abs 7.812e-3  n 18432
+compare-dumps vae_dec_in: missing in candidate
+compare-dumps vae_dec_out                  rel_l2 2.181e-3  cosine 0.999998  max_abs 2.635e-2  n 24330240
+compare-dumps vae_enc_in: missing in candidate
+compare-dumps vae_enc_out                  rel_l2 5.464e-3  cosine 0.999985  max_abs 5.280e-2  n 506880
+[PASS] stage compare-dumps → gpucheck-out/compare-dumps.json (0.9s)
