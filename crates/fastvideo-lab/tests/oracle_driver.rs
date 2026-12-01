@@ -384,7 +384,7 @@ fn the_stacks_file_refuses_what_it_cannot_run() {
         // `any` (ADR-0019 §24) only for a stack whose targets read no volume
         // view: the fastvideo stack's weights:* steps refuse it.
         ("region = \"eu\"", "region = \"any\""),
-        ("region = \"any\"", "region = \"EU-RO-1\""),
+        ("\nregion = \"any\"\n", "\nregion = \"EU-RO-1\"\n"),
         (
             "name = \"wan22-ti2v\"\nsteps = []",
             "name = \"wan22-ti2v\"\nsteps = [\"weights:h3-diffusers\"]",

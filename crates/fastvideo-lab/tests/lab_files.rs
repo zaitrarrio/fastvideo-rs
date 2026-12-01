@@ -434,6 +434,12 @@ fn every_tae_file_is_one_fetch_tae_sh_fetches() {
             ("sfstream", "sfstream-10min"),
             ("mmaudio", "wan13-audio"),
             ("mmaudio", "sfwan13-audio"),
+            // The wan-oracle-r2 tier (ADR-0019 §24): the wan tier's three
+            // oracle arms that read {tae}/taew2_2.safetensors, on a pod with
+            // no volume (fetch-tae.sh writes it to the container disk).
+            ("wan-oracle-r2", "wan5b-oracle"),
+            ("wan-oracle-r2", "wan5b-oracle-exact"),
+            ("wan-oracle-r2", "fw22-oracle"),
             // The variants tier's History Forcing cell: two `wan stream`
             // arms on taew2_1, like sfstream's (docs/ports/variants-parity.md).
             ("variants", "hf-30s"),
