@@ -1021,6 +1021,22 @@ const fn tma_variant(name: &'static str, probe: bool, persistent: bool) -> Igemm
     }
 }
 
+/// The ping-pong kernel (WO-3b-v K3a): two consumer groups on 128 x 64
+/// tiles over the persistent loop, four 24 KB stages, the two ordering
+/// barriers (128 B of barriers).
+const fn tma_pp_variant() -> IgemmVariant {
+    IgemmVariant {
+        name: "tma_pp",
+        bm: 128,
+        bn: 64,
+        threads: 288,
+        dyn_smem: 4 * 24 * 1024 + 1024 + 128,
+        probe: false,
+        tma: true,
+        persistent: true,
+    }
+}
+
 /// The TMA kernel's narrow-N tile (WO-3b-v K2): 128 x 64, the same eight
 /// warps as 64 x 16, 16 KB + 8 KB a stage; the plan takes it for N <= 64.
 const fn tma_n64_variant() -> IgemmVariant {
@@ -1050,6 +1066,7 @@ pub const IGEMM_VARIANTS: &[IgemmVariant] = &[
     tma_variant("tma", false, false),
     tma_variant("tma_p", false, true),
     tma_n64_variant(),
+    tma_pp_variant(),
     variant("probe_dense", 128, 128, 256, 0, true),
     variant("probe_noload", 128, 128, 256, 0, true),
     variant("ws_probe_noepi", 128, 128, 160, 0, true),
@@ -1246,6 +1263,7 @@ fn igemm_launch<'a>(
         "tma" => &dev.kernels.conv_igemm_bf16_tma,
         "tma_p" => &dev.kernels.conv_igemm_bf16_tma_p,
         "tma_n64" => &dev.kernels.conv_igemm_bf16_tma_n64,
+        "tma_pp" => &dev.kernels.conv_igemm_bf16_tma_pp,
         "tma_probe_noepi" => &dev.kernels.conv_igemm_bf16_tma_probe_noepi,
         "probe_dense" => &dev.kernels.conv_igemm_bf16_probe_dense,
         "probe_noload" => &dev.kernels.conv_igemm_bf16_probe_noload,

@@ -990,3 +990,47 @@ the same bytes as K0's on every arm (the narrow tile sums the same k-tiles
 in the same order), and each decode's conv time drops by the 1 % the
 class was worth. Decode wall times are within run-to-run noise (the cuDNN
 arms moved as much). K2 done; `tma_n64` is served for N ≤ 64.
+
+## WO-3b-v K3a: ping-pong at 128 × 64 (2026-12-01, PR #270): the schedule hides nothing
+
+`conv_igemm_bf16_tma_pp` (variant `tma_pp`): K1's persistent loop over
+128 × 64 tiles, the eight consumer warps as two groups of four (2 × 2 of
+64 × 32) taking the CTA's tiles alternately, an ordering mbarrier per
+group, four 24 KB stages, 288 threads, today's register count.
+
+### conv_routes (`rtx6000/711b91b-12010308`, 440 checks, every one passing)
+
+| shape | cuDNN bf16 | `tma` | `tma_n64` (one group, same tile) | `tma_pp` | pp / n64 | pp / tma |
+|---|---|---|---|---|---|---|
+| ltx-dec-512 | 3.25 ms | 3.12 | 3.87 | 3.93 | 1.02 | 1.26 |
+| ltx-dec-256 | 0.95 | 0.94 | 1.08 | 1.08 | 1.00 | 1.15 |
+| ltx-dec-128 | 1.32 | 1.15 | 1.32 | 1.29 | 0.98 | 1.12 |
+| wan22-1024-s1 | 4.98 | 4.67 | 5.77 | 5.87 | 1.02 | 1.26 |
+| wan22-256-s3-halfw | 3.44 | 2.83 | 3.37 | 3.46 | 1.03 | 1.22 |
+| ltx-256 | 2.91 | 2.61 | 3.10 | 3.17 | 1.02 | 1.22 |
+| ltx-out-48 (N = 48) | 1.02 | 0.99 | 0.75 | 0.74 | 0.98 | 0.75 |
+
+`tma_pp` is bit-identical to `tma` on every shape but the two where the
+split rule differs for the 64-wide tile (bench-384x3x30x52: 9 against 16
+splits; ltx-1024: 1 against 2), which is a different k partition, not an
+error (both pass the host and cuDNN bounds). Against the single-group
+kernel of the same tile the ping-pong schedule is within −2 … +3 %: the
+epilogue and fill it was built to hide are not what the time is. And the
+128 × 64 tile itself costs 12-26 % against 128 × 128 on every wide shape
+(A read per 64 outputs instead of 128), which is K2's result again.
+
+### What K3a decides
+- K1 and K3a together close the per-tile hypothesis: neither the producer's
+  side (prologue, prefetch) nor the consumers' side (fill, epilogue) of the
+  fixed cost per tile moves the LTX classes. The gap to cuDNN's NHWC
+  kernel (1.05× / 1.07× / 1.13× at 512 / 256 / 128 channels) is in the
+  mainloop's steady state: the ldmatrix + mma issue stream of the 2 × 4
+  warps of 64 × 32 at one CTA per SM, where `probe_noload` already put it.
+- The only structural change left that targets it is K3b: 64 × 64 warp
+  tiles (half the ldmatrix traffic per mma) at a 232-register budget,
+  which needs `setmaxnreg` (sm_90a / sm_100a / sm_120a cubins, a build
+  change) and 384 threads, with or without ping-pong. One or two sessions
+  of kernel work and about $4; the gain is bounded by `probe_noload`
+  (0.85-0.90× cuDNN NCDHW on the wide shapes, i.e. at most 10-15 points).
+  That is the WO's decision point; `tma_pp` and `tma_p` stay conv_routes
+  variants, `tma` and `tma_n64` are served.
