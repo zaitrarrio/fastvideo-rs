@@ -1,0 +1,1 @@
+{"state": "done", "bytes_done": 150862713556, "bytes_total": 150862713556, "elapsed_s": 179.2, "mb_per_s": 841.9, "trees": {"FastH3-4-step-Preview-v1-LoRA": "ready", "h3-base": "ready"}, "error": null, "stream": false, "ready": false, "retries": 0, "corrupt_parts": 1, "refreshes": 0, "resumed_parts": 0, "slow_restarts": 493, "boosts": 0}

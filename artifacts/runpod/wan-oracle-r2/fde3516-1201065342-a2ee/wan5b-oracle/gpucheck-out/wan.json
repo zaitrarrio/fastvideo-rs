@@ -1,0 +1,191 @@
+{
+  "checks": [
+    {
+      "limits": {},
+      "name": "vae_encode",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999852262265766,
+        "max_abs": 0.05279541015625,
+        "non_finite": 0,
+        "ref_norm": 400.81394148930883,
+        "rel_l2": 0.005464183016609882,
+        "seconds": 0.508518781,
+        "shape": [
+          1,
+          48,
+          3,
+          44,
+          80
+        ]
+      }
+    },
+    {
+      "limits": {},
+      "name": "vae_decode",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999976238160758,
+        "max_abs": 0.0263453871011734,
+        "non_finite": 0,
+        "psnr_db": 63.96732801949591,
+        "ref_norm": 2865.3577374458296,
+        "rel_l2": 0.0021805092843269046,
+        "seconds": 0.55366768,
+        "shape": [
+          1,
+          3,
+          9,
+          704,
+          1280
+        ]
+      }
+    },
+    {
+      "limits": {},
+      "name": "taehv_vs_vae_decode",
+      "ok": true,
+      "values": {
+        "cosine": 0.998330141208575,
+        "max_abs": 0.4880392402410507,
+        "non_finite": 0,
+        "psnr_db": 35.477715308892016,
+        "ref_norm": 2865.3577374458296,
+        "rel_l2": 0.05794801658076196,
+        "seconds": 0.26565001
+      }
+    },
+    {
+      "limits": {},
+      "name": "t2v_dit_out",
+      "ok": true,
+      "values": {
+        "cosine": 0.9996507111527978,
+        "max_abs": 0.625,
+        "non_finite": 0,
+        "ref_norm": 2561.2445016349957,
+        "rel_l2": 0.02651219642068459,
+        "seconds": 10.999972244
+      }
+    },
+    {
+      "limits": {},
+      "name": "i2v_dit_out",
+      "ok": true,
+      "values": {
+        "cosine": 0.9998955354139856,
+        "max_abs": 0.56640625,
+        "non_finite": 0,
+        "ref_norm": 2605.2354327067565,
+        "rel_l2": 0.014710667282084058,
+        "seconds": 10.674641297
+      }
+    },
+    {
+      "limits": {
+        "max_rel_l2": 0.01
+      },
+      "name": "vae_encode_rel_l2",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999852262265766,
+        "max_abs": 0.05279541015625,
+        "non_finite": 0,
+        "ref_norm": 400.81394148930883,
+        "rel_l2": 0.005464183016609882,
+        "seconds": 0.508518781,
+        "shape": [
+          1,
+          48,
+          3,
+          44,
+          80
+        ]
+      }
+    },
+    {
+      "limits": {
+        "min_psnr_db": 40.0
+      },
+      "name": "vae_decode_psnr",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999976238160758,
+        "max_abs": 0.0263453871011734,
+        "non_finite": 0,
+        "psnr_db": 63.96732801949591,
+        "ref_norm": 2865.3577374458296,
+        "rel_l2": 0.0021805092843269046,
+        "seconds": 0.55366768,
+        "shape": [
+          1,
+          3,
+          9,
+          704,
+          1280
+        ]
+      }
+    },
+    {
+      "limits": {
+        "max_rel_l2": 0.05
+      },
+      "name": "t2v_dit_out_rel_l2",
+      "ok": true,
+      "values": {
+        "cosine": 0.9996507111527978,
+        "max_abs": 0.625,
+        "non_finite": 0,
+        "ref_norm": 2561.2445016349957,
+        "rel_l2": 0.02651219642068459,
+        "seconds": 10.999972244
+      }
+    },
+    {
+      "limits": {
+        "max_rel_l2": 0.05
+      },
+      "name": "i2v_dit_out_rel_l2",
+      "ok": true,
+      "values": {
+        "cosine": 0.9998955354139856,
+        "max_abs": 0.56640625,
+        "non_finite": 0,
+        "ref_norm": 2605.2354327067565,
+        "rel_l2": 0.014710667282084058,
+        "seconds": 10.674641297
+      }
+    }
+  ],
+  "context": {
+    "cuda_feature": true,
+    "device": {
+      "compute_capability": [
+        12,
+        0
+      ],
+      "free_mib": 96543,
+      "name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "spec": "cuda",
+      "total_mib": 97251
+    },
+    "mode": "fast",
+    "vae_config": {
+      "base": 160,
+      "decoder_base": 256,
+      "patch": 2,
+      "residual": true,
+      "z_dim": 48
+    }
+  },
+  "elapsed_s": 66.518431087,
+  "env": {
+    "FASTVIDEO_DUMP_DIR": "/fvscratch/runs/wan-oracle-r2/fde3516-1201065342-a2ee/wan5b-oracle-dump",
+    "FASTVIDEO_TAE_DIR": "/fvscratch/tae",
+    "FASTVIDEO_WAN_VAE_FAST": "1"
+  },
+  "error": null,
+  "git_sha": null,
+  "stage": "wan",
+  "status": "pass"
+}

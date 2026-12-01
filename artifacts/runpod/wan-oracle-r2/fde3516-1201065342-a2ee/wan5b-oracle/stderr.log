@@ -1,0 +1,14 @@
+[fastvideo] cuda device=0 sm_120 kernels=Cubin(120) gemm=Bf16 resident=true sdpa=dense sdpa_chunk=1024 oxide=[bf16_128x128x128,bf16_128x256x128,bf16_256x128x128,bf16_128x128x256,f32_128x128x128] oxide_embedded=10
+[fastvideo] sdpa: device dense B=1 H=1 Sq=3520 Sk=3520 D=640 query_chunk=3520
+[INFO] wan/vae_encode {"cosine":0.9999852262265766,"max_abs":0.05279541015625,"non_finite":0,"ref_norm":400.81394148930883,"rel_l2":0.005464183016609882,"seconds":0.508518781,"shape":[1,48,3,44,80]}
+[fastvideo] wan vae: channels-last bf16 decoder pass (FASTVIDEO_WAN_VAE_FAST=1)
+[INFO] wan/vae_decode {"cosine":0.9999976238160758,"max_abs":0.0263453871011734,"non_finite":0,"psnr_db":63.96732801949591,"ref_norm":2865.3577374458296,"rel_l2":0.0021805092843269046,"seconds":0.55366768,"shape":[1,3,9,704,1280]}
+[INFO] wan/taehv_vs_vae_decode {"cosine":0.998330141208575,"max_abs":0.4880392402410507,"non_finite":0,"psnr_db":35.477715308892016,"ref_norm":2865.3577374458296,"rel_l2":0.05794801658076196,"seconds":0.26565001}
+[fastvideo] sdpa: fused mma B=1 H=24 Sq=27280 Sk=27280 D=128
+[INFO] wan/t2v_dit_out {"cosine":0.9996507111527978,"max_abs":0.625,"non_finite":0,"ref_norm":2561.2445016349957,"rel_l2":0.02651219642068459,"seconds":10.999972244}
+[INFO] wan/i2v_dit_out {"cosine":0.9998955354139856,"max_abs":0.56640625,"non_finite":0,"ref_norm":2605.2354327067565,"rel_l2":0.014710667282084058,"seconds":10.674641297}
+[PASS] wan/vae_encode_rel_l2 {"cosine":0.9999852262265766,"max_abs":0.05279541015625,"non_finite":0,"ref_norm":400.81394148930883,"rel_l2":0.005464183016609882,"seconds":0.508518781,"shape":[1,48,3,44,80]} (limits {"max_rel_l2":0.01})
+[PASS] wan/vae_decode_psnr {"cosine":0.9999976238160758,"max_abs":0.0263453871011734,"non_finite":0,"psnr_db":63.96732801949591,"ref_norm":2865.3577374458296,"rel_l2":0.0021805092843269046,"seconds":0.55366768,"shape":[1,3,9,704,1280]} (limits {"min_psnr_db":40.0})
+[PASS] wan/t2v_dit_out_rel_l2 {"cosine":0.9996507111527978,"max_abs":0.625,"non_finite":0,"ref_norm":2561.2445016349957,"rel_l2":0.02651219642068459,"seconds":10.999972244} (limits {"max_rel_l2":0.05})
+[PASS] wan/i2v_dit_out_rel_l2 {"cosine":0.9998955354139856,"max_abs":0.56640625,"non_finite":0,"ref_norm":2605.2354327067565,"rel_l2":0.014710667282084058,"seconds":10.674641297} (limits {"max_rel_l2":0.05})
+[PASS] stage wan → gpucheck-out/wan.json (66.5s)

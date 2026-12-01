@@ -1,0 +1,1 @@
+{"state": "done", "bytes_done": 125115324851, "bytes_total": 125115324851, "elapsed_s": 89.7, "mb_per_s": 1395.0, "trees": {"ltx25": "ready"}, "error": null, "stream": false, "ready": false, "retries": 0, "corrupt_parts": 3, "refreshes": 0, "resumed_parts": 0, "slow_restarts": 78, "boosts": 0}
