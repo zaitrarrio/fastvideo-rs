@@ -721,8 +721,8 @@ COPY --from=boot-build /out/fv-boot /opt/fastvideo-rs/bin/
 COPY configs/serve/runpod-fake.toml /etc/fv/
 # base-cuda sets these; base-os does not: the NVIDIA container runtime injects the driver (libcuda, libnvidia-encode)
 # only when they are set.
-ENV NVIDIA_VISIBLE_DEVICES=all \
-    NVIDIA_DRIVER_CAPABILITIES=compute,utility,video
+ENV NVIDIA_VISIBLE_DEVICES=all
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,video
 ENV FV_VARIANT=cuda-static
 LABEL org.opencontainers.image.description="fv-serve cuda-static: static cuBLAS / cuBLASLt / cudart / NVRTC / CUPTI, no cuDNN, the worker config sent at boot (FV_WORKER_TOML_B64 / FV_WORKER_CONFIG)"
 EXPOSE 8000

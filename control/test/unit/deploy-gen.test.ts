@@ -124,7 +124,10 @@ describe("the hand-written serve stages are held to the data (gen-configs.mjs on
     expect(Object.keys(st).sort()).toEqual(["cpu", "cuda", "cuda-static"]);
     for (const id of ["cuda", "cuda-static", "cpu"]) {
       expect(st[id].files, id).toEqual(["runpod-fake.toml"]);
-      expect(st[id].env, id).toEqual({ FV_VARIANT: id });
+      // cuda-static is on base-os (ADR-0024 step 4), which does not set the NVIDIA container runtime's variables
+      // the way base-cuda does, so that stage sets them itself.
+      const nvidia = id === "cuda-static" ? { NVIDIA_VISIBLE_DEVICES: "all", NVIDIA_DRIVER_CAPABILITIES: "compute,utility,video" } : {};
+      expect(st[id].env, id).toEqual({ ...nvidia, FV_VARIANT: id });
     }
   });
   it("a baked config, a config the data does not list, or a per-variant stage fails --check", () => {
