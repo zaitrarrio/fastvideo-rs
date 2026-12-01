@@ -18,7 +18,7 @@ It did not hold at 1080p. LTX 1080p output differed between pod boots (33.6 to
 | **H3 `auto` text encoder after its release** | `h3/pipeline.rs`, `h3/text.rs` | `auto` starts resident at weight-only FP8 when the memory plan fits it, and releases the encoder before a denoise that needs the memory (1080p). Later prompts then streamed at bf16, a different function: a prompt's conditioning depended on what the process had run before, and the cache key did not tell the two apart | Without a resident encoder, stream at the numbers the resolved choice stands for (`StreamedFp8Encoder`, the resident FP8 numbers bit for bit); FP8 cache entries are keyed apart |
 | **Float atomics in reductions** | `abs_diff_sum` (TeaCache distance), `ltx_abs_diff_sums` (FBCache distance), `attn_fp8_colsum_*` (FP8 attention's K smoothing) | Per-block partials added with `atomicAdd` in whatever order blocks finished. The cache distances decide skips at a threshold, so a last-bit change can flip a step | Per-block partials, then a second pass in block order (on the host for the two distances, `attn_fp8_colsum_reduce` on the device) |
 | **Float atomics in SageAttention2's K smoothing** | `attn_sage_colsum_bf16` (`wan/attn_sage.cu`; on by default for `ltx-pro` on sm_120) | The per-head column sums of K (subtracted before the INT8 quantization) were added with `atomicAdd` per block, so a last-bit change in the mean could move an INT8 code and the output | Per-block partials, then `attn_sage_colsum_reduce` adds them in block order, as for FP8 attention. `attn_sage_vmax` keeps `atomicMax` on the float bits, which is order-independent |
-| **cuDNN nondeterministic engines** | `wan/cudnn_sdpa.rs` plan build; `wan/conv.rs` transposed conv | The heuristic may rank an engine that declares `CUDNN_NUMERICAL_NOTE_NONDETERMINISTIC` first; backward-data `ALGO_0` (transposed conv: the audio VAE and vocoder upsamplers) accumulates with atomics | SDPA configs with that note are skipped (heuristic order otherwise kept); `ALGO_0` becomes `ALGO_1` |
+| **cuDNN nondeterministic engines** (the `cudnn-ref` reference only since ADR-0024 step 3d; no served path calls cuDNN) | `wan/cudnn_sdpa.rs` plan build; `wan/conv.rs` transposed conv | The heuristic may rank an engine that declares `CUDNN_NUMERICAL_NOTE_NONDETERMINISTIC` first; backward-data `ALGO_0` (transposed conv: the audio VAE and vocoder upsamplers) accumulates with atomics | SDPA configs with that note are skipped (heuristic order otherwise kept); `ALGO_0` becomes `ALGO_1` |
 
 Checked and found deterministic, no change:
 
@@ -108,14 +108,20 @@ rule stays a pure function of the shape.
 
 | Setting | Effect |
 |---|---|
-| `FASTVIDEO_FLASH_KERNEL=v1\|v2\|v3\|v3s\|cudnn\|dc` | fixes the dense kernel outright |
+| `FASTVIDEO_FLASH_KERNEL=v1\|v2\|v3\|v3s\|dc` (`cudnn` in a `cudnn-ref` build only) | fixes the dense kernel outright |
 | `FASTVIDEO_ATTN_SAGE=0\|2`, `FASTVIDEO_ATTN_SAGE_MIN_SEQ` | Sage off everywhere / on everywhere (sm_89+); its sequence threshold (default 6 144) |
-| `FASTVIDEO_SDPA_AUTO=timed` | the old per-process timing on sm_12x (not reproducible across processes) |
-| `FASTVIDEO_CONV3D=cudnn\|unfold\|cudnn-bf16\|igemm`, `FASTVIDEO_CONV3D_TIMED=1` | 3-D conv backend (`igemm`: the in-tree implicit GEMM, ADR-0024 step 3, also the LTX fast decoder's convs); per-shape timing (not reproducible) |
-| `FASTVIDEO_LTX_VAE_CONV_ALGO=tune` | LTX VAE conv algorithms by timing (not reproducible) |
-| `FASTVIDEO_CUDNN_SDPA_NONDETERMINISTIC=1` | allows cuDNN SDPA engines that declare themselves nondeterministic |
-| `FASTVIDEO_CONV_BWD_DATA_NONDETERMINISTIC=1` | keeps cuDNN's `ALGO_0` for transposed convs |
-| `FASTVIDEO_CUDNN_SDPA_CFG`, `FASTVIDEO_CUDNN_SDPA_GRAPH` | cuDNN SDPA engine config / graph (unchanged) |
+| `FASTVIDEO_SDPA_AUTO=timed` | the old per-process timing on sm_12x (not reproducible across processes; fwd2 alone without `cudnn-ref`, nothing to time against) |
+| `FASTVIDEO_CONV3D=igemm` (`cudnn\|unfold\|cudnn-bf16` in a `cudnn-ref` build only), `FASTVIDEO_CONV3D_TIMED=1` (`cudnn-ref` only) | 3-D conv backend (`auto`: the in-tree implicit GEMM on sm_90+ where C_in is a multiple of 8, else the direct f32 kernel; `igemm`: the kernel on sm_80+, also the LTX fast decoder's convs); per-shape timing (not reproducible) |
+| `FASTVIDEO_LTX_VAE_CONV_ALGO=tune` | LTX VAE conv algorithms by timing (not reproducible; `cudnn-ref` only) |
+| `FASTVIDEO_CUDNN_SDPA_NONDETERMINISTIC=1`, `FASTVIDEO_CUDNN_SDPA_CFG`, `FASTVIDEO_CUDNN_SDPA_GRAPH` | cuDNN SDPA engine selection (`cudnn-ref` only; unchanged there) |
+
+A build without `cudnn-ref` (every served binary, ADR-0024 step 3d) refuses
+`FASTVIDEO_FLASH_KERNEL=cudnn`, `FASTVIDEO_H3_VAE_SDPA=cudnn` and the cuDNN
+values of `FASTVIDEO_CONV3D` when the device context is created, with an error
+naming the `cudnn-ref` feature. `FASTVIDEO_CONV_BWD_DATA_NONDETERMINISTIC`
+is gone: the only transposed conv left on cuDNN is the reference build's, and
+it always takes the deterministic algorithm (the served transposed convs are
+`conv_direct`'s gather form, one output per thread, no atomics).
 
 ## Tests
 

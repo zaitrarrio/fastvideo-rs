@@ -22,7 +22,7 @@ deploy scripts pull anonymously).
 | image | fv-serve | carries under `/etc/fv` (`FV_WORKER_CONFIG`) | GHCR tags | Runpod templates |
 |---|---|---|---|---|
 | cuda | CUDA (every preset) | `runpod-fake.toml` | `:cuda-sha-<sha>`, `:cuda` / `:cuda-latest`, `:cuda-stable` | `fv-serve-cuda-sls`, `fv-serve-cuda-pod` |
-| cuda-static (static cuBLAS / cuBLASLt / cudart / NVRTC / CUPTI; cuDNN shared (ADR-0024 step 4)) | CUDA, static NVIDIA libraries (cuDNN shared); by image tag | `runpod-fake.toml` | `:cuda-static-sha-<sha>`, `:cuda-static` / `:cuda-static-latest`, `:cuda-static-stable` | `fv-serve-cuda-static-sls`, `fv-serve-cuda-static-pod` |
+| cuda-static (static cuBLAS / cuBLASLt / cudart / NVRTC / CUPTI; no cuDNN (ADR-0024 steps 3d, 4)) | CUDA, static NVIDIA libraries (no cuDNN); by image tag | `runpod-fake.toml` | `:cuda-static-sha-<sha>`, `:cuda-static` / `:cuda-static-latest`, `:cuda-static-stable` | `fv-serve-cuda-static-sls`, `fv-serve-cuda-static-pod` |
 | cpu (CPU only, fake engine; `gateway` until 2026-10-06) | CPU only (fake engine) | `runpod-fake.toml` | `:cpu-sha-<sha>`, `:cpu` / `:cpu-latest`, `:cpu-stable` | `fv-serve-cpu-pod` |
 
 <!-- END GENERATED -->
@@ -53,17 +53,16 @@ ubuntu:22.04 (pinned by digest)                     every image
 base-os:   ca-certificates + libssl3 + libx264/libvpx/libdav1d  every image
            ffmpeg + ffprobe (minimal FFmpeg 4.4; TLS + libsrt for RTMPS/SRT outputs)
 base-cuda: cuBLASLt                                  every CUDA image
-           cuDNN precompiled engines                 (4 layers, pulled in parallel,
-           cuDNN core (graph, ops, cnn, heuristic,    unchanged until a CUDA pin
-             runtime-compiled + tensor-IR engines)    or the ffmpeg build changes)
-           cuBLAS + NVRTC (+ builtins) + cudart
-           ld.so config
+           cuBLAS + NVRTC (+ builtins) + cudart      (2 layers, pulled in parallel,
+           ld.so config                               unchanged until a CUDA pin
+                                                      or the ffmpeg build changes;
+                                                      no cuDNN since ADR-0024 step 3d)
  ├─ serve-cuda: fv-serve --features cuda,http-client, python3 + curl + scripts/gpu/r2-fetch.py (weights_source r2), runpod-fake.toml, FV_VARIANT=cuda
  │    + llama-server (llama.cpp, CUDA; fastvideo-rs-runtime:llama-server-<hash>, 82 MB) + fv-upsampler: the local
  │      prompt upsampler sidecar, docs/serve/upsampler-local.md
  ├─ serve-cuda-static: the same, with fv-serve --features cuda-static,http-client (static cuBLAS / cuBLASLt / cudart /
- │      NVRTC / CUPTI; cuDNN still from base-cuda), FV_VARIANT=cuda-static
- ├─ runtime: sshd/rsync/curl, CUPTI, hf-fm, scripts/gpu, oxide, fv-gpucheck
+ │      NVRTC / CUPTI; still on base-cuda for llama-server's shared CUDA libraries, see below), FV_VARIANT=cuda-static
+ ├─ runtime: sshd/rsync/curl, CUPTI, cuDNN (the `cudnn-ref` fv-gpucheck's reference, 2 layers), hf-fm, scripts/gpu, oxide, fv-gpucheck
  │   └─ serve (debug): + configs, deploy/vast/worker.py, fv-serve
 base-os ─ serve-cpu: fv-serve --features http-client (no CUDA library)
 ```
@@ -142,17 +141,22 @@ its Runpod templates are `fv-serve-cuda-static-sls` / `-pod`.
 then carries cuBLAS, cuBLASLt, cudart, NVRTC (with nvptxcompiler and the
 builtins) and CUPTI from the toolkit's `*_static.a`, plus `libculibos` and
 the compiler's `libstdc++.a`, and links `libcuda` from the driver stub (the
-host's driver at run time). **cuDNN stays a shared library**: its licence
-allows redistributing only the runtime `.so` (ADR-0024 §context), so
-`fastvideo-cudarc`'s build.rs satisfies cudarc's `libcudnn.a` directive with
-an empty archive and links `libcudnn.so.9` as before. cuDNN's engines in
-turn load the shared cuBLASLt and NVRTC, so the image stays on `base-cuda`
-(the full CUDA layer) until ADR-0024 step 3 removes cuDNN; the gain today
-is a binary whose own CUDA calls do not depend on the image's library
-versions, and the measurement ADR-0024 step 4 asked for. The `cuda-static`
-smoke check (`ci-images.sh smoke`) asserts the binary needs no shared
-cuBLAS / NVRTC / cudart / CUPTI and does load `libcudnn.so.9`; the `cuda`
-smoke asserts the opposite feature.
+host's driver at run time). **There is no cuDNN** (ADR-0024 step 3d,
+2026-12-01): every device convolution is an in-tree kernel (the implicit
+GEMM, `conv_direct`, the patch-embed GEMM), `fastvideo-cudarc` compiles the
+cuDNN SDPA and convolution routes only under its `cudnn-ref` feature
+(fv-gpucheck's reference, the only image that carries cuDNN is `runtime`),
+and `build.rs` no longer links `libcudnn` or fakes `libcudnn.a`: the
+binary's `DT_NEEDED` is libc-class libraries and `libcuda.so.1`
+(`release-artifacts-pod.sh` asserts it and records it as the manifest's
+`needed`; the `static-build` stage and the smoke check assert it too). The
+image stays on `base-cuda` for now: cuDNN's need for the shared cuBLASLt and
+NVRTC is gone, but the llama-server sidecar (the prompt upsampler) is linked
+against the shared libcudart / libcublas / libcublasLt, so moving the image
+to `base-os` (the step 4 end state: no CUDA library layer, a smoke check that
+asserts none of `libcudnn` / `libcublas*` / `libnvrtc*` is in the image) waits
+on the owner's call on that sidecar (build it static, or leave it out of this
+image); `docs/plan/2026-11-25-adr24-step3-wo.md`, WO 3d status.
 
 **It needs the driver at load.** The static binary names `libcuda.so.1` in
 its `DT_NEEDED` (cudarc's static mode links the driver stub; the dynamic
@@ -166,8 +170,8 @@ real driver is the one loaded.
 **Build.** Dockerfile stage `static-build` (on the shared `build` stage:
 the pinned `libcublas-dev`, `cuda-cupti-dev`, `cuda-cudart-dev` and
 `cuda-driver-dev` packages added, `CUDA_TOOLKIT_ROOT_DIR` pointing cudarc at
-a `lib64/libstdc++.a` link; the stage fails if `ldd` still names a shared
-CUDA library), image stage `serve-cuda-static`; tools-release set
+a `lib64/libstdc++.a` link; the stage fails if the binary's `DT_NEEDED`
+holds anything but libc-class libraries and `libcuda.so.1`), image stage `serve-cuda-static`; tools-release set
 `serve-cuda-static` (`release-artifacts-pod.sh`, `tools-deps.sh`,
 `prebuilt.sh` context `static-build`); CI builds it with the others
 (`serve-image.yml` default `cuda cuda-static cpu`, registry cache
@@ -177,6 +181,18 @@ CUDA library), image stage `serve-cuda-static`; tools-release set
 image serves rented capacity before NVIDIA's written confirmation for the
 GPU-rental product. Until then it is built, smoke-checked and published for
 measurement and the owner's own runs.
+
+**Size after step 3d: pending the image build.** The numbers below predate
+the removal. `cuda` loses `libcudnn*` (the two cuDNN layers of `base-cuda`:
+418 MB compressed by the layer sizes of "Layers of the CUDA stack": 204.9 + 213.1; the work order expected about 500),
+and so does `cuda-static`; what `cuda-static` shrinks to once it leaves
+`base-cuda` (expected about 600 MB: the 547 MB binary layer, ffmpeg and the
+codec libraries) is not measurable until the sidecar question above is
+settled. The table in this file is generated from `deploy/deploy.toml`
+(`node control/gen-configs.mjs`); the sizes are read from the registry
+manifests of CI's `image` job (`docker manifest inspect`, the `serve-image`
+run's step summary), so they need that build: record them here from its
+first run on this change.
 
 **Size (local measurement, 2026-11-24, toolkit 13.4.92 / cuBLAS 13.8.0.4 /
 cuDNN 9.28, release profile).** The dynamically linked fv-serve is 89 MB
