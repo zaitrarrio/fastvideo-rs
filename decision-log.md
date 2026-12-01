@@ -2,6 +2,16 @@
 
 Project code: FVID
 
+### FVID · 2026-12-01 · FVID-2026-12-01-conv-auto-igemm
+- Trigger: ADR-0024 step 3's gates all passed on the in-tree implicit GEMM (LTX-2.5 1080p20s 1.05× cuDNN, Wan 2.2 704p 0.88× on the f32 path and 0.45× with the channels-last pass; `docs/perf/2026-11-25-conv-routes.md`), and WO-3b-v closed with the served kernel a local optimum for `mma.sync` on CC 12.0 (K1-K3b: four structural changes, none faster)
+- Options: keep `FASTVIDEO_CONV3D=auto` on cuDNN and opt in per run; flip `auto` to the implicit GEMM on sm_90+; flip everywhere
+- Decision: **(owner) flip the switch to auto and remove the dependency on cuDNN** (2026-12-01): `auto` is the implicit GEMM on sm_90+ wherever its geometry allows (C_in a multiple of 8), through one predicate (`conv::igemm_served`) that every knob site asks (`conv3d`, the Tensor 2-D route, the Wan and LTX fast decoders); below sm_90 and for the 3- / 12-channel input convs `auto` stays cuDNN until WO 3c's direct kernel; `cudnn`, `cudnn-bf16`, `unfold`, `igemm` keep forcing their route. The convgate cells gain an `auto` arm compared against cuDNN. WO 3c (the small kernels and the GEMM-shaped convs) and 3d (remove the library) follow as the cuDNN removal
+- Reason: parity or better on both served decoders at unchanged quality (PSNR 55.9 / 57.7 dB, LPIPS 1.4e-4), byte-identical across runs; the default should be the kernel the project controls
+- Reversibility: high (`FASTVIDEO_CONV3D=cudnn-bf16` is the old default's route; one predicate)
+- Executed by: this session (PR #272; WO 3c by a worker, PR to follow)
+- ADR: docs/adr/0024-driver-only-runtime.md (step 3, D6)
+- Verification: the convgate-r2 gate's `auto` arms byte-identical to the `igemm` arms on both decoders (record to follow)
+
 ### FVID · 2026-11-30 · FVID-2026-11-30-conv-kernel-round-wo
 - Trigger: WO-3b-iv closed on its own kill criterion: B1 (the packed filter, the bias in the output pass, the VAE's 2-D convs on the kernel: Wan decode 0.88× cuDNN) and B2 (the channels-last bf16 Wan decoder pass, PR #263: 0.45× cuDNN, 57.7 dB, byte-identical over two pods) leave the conv kernel at 85-87 % of both decodes (`docs/perf/2026-11-25-conv-routes.md` "WO-3b-iv"); the LTX decode's kernel is 1.13× cuDNN's same-tile kernel per call and the 24 × 24 latent shapes 1.14-1.17×. B1's first gate (PSNR 23 dB) was the rank-4 route reaching the transformer's patch embedding, fixed by giving the VAE its own entry
 - Options: finish WO-3b-iv's C and D (the norm fusion, ≤ 8 points; the narrow latents); a kernel round as its own work order; flip `auto` and stop at parity
