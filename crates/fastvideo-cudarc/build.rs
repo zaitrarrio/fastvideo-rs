@@ -235,27 +235,18 @@ fn write_aot(table: &Path, nvcc_entries: &str, oxide: &str, dc_entries: &str) {
 }
 
 /// `link-static`: cudarc's `static-linking` build asks the linker for
-/// `libcudnn.a` (`static:+whole-archive=cudnn`), which NVIDIA's licence does
-/// not let us ship (ADR-0024), and for `static:+whole-archive=stdc++`. rustc
-/// resolves both when it builds cudarc's rlib, from cudarc's own search
-/// list, so the build (docker/gpucheck.Dockerfile `static-build`,
-/// scripts/dev/release-artifacts-pod.sh) points `CUDA_TOOLKIT_ROOT_DIR` at a
-/// root whose `lib64` holds an empty `libcudnn.a` (the ar magic alone is a
-/// valid archive: GNU ld, lld and mold accept it) and a link to the C++
-/// compiler's `libstdc++.a`. This crate then links the shared cuDNN by its
-/// exact file name (`-l:libcudnn.so.9`; a plain `-lcudnn` would find the
-/// empty shim first), so every cuDNN symbol resolves from the library the
-/// image carries: a `cuda-static` fv-serve links cuBLAS, cuBLASLt, cudart,
-/// NVRTC and CUPTI statically and loads libcudnn.so.9 as before (its own
-/// cuBLASLt / NVRTC needs stay with the shared libraries until ADR-0024
-/// step 3 removes cuDNN). The build host needs libcudnn.so.9 on the linker's
-/// path (the cuDNN runtime package).
-fn cudnn_shared() {
-    println!("cargo:rustc-link-lib=dylib:+verbatim=libcudnn.so.9");
+/// `static:+whole-archive=stdc++`, and rustc resolves it when it builds
+/// cudarc's rlib from cudarc's own search list, so the build
+/// (docker/gpucheck.Dockerfile `static-build`, scripts/dev/release-artifacts-pod.sh)
+/// points `CUDA_TOOLKIT_ROOT_DIR` at a root whose `lib64` links the C++
+/// compiler's `libstdc++.a`. There is no cuDNN to resolve any more
+/// (ADR-0024 step 3d): the binary's only shared dependencies are libc-class
+/// libraries and the driver's `libcuda.so.1`.
+fn static_toolkit_root_note() {
     match env::var("CUDA_TOOLKIT_ROOT_DIR") {
-        Ok(root) if Path::new(&root).join("lib64/libcudnn.a").is_file() => {}
+        Ok(root) if Path::new(&root).join("lib64/libstdc++.a").exists() => {}
         _ => println!(
-            "cargo:warning=fastvideo-cudarc link-static: CUDA_TOOLKIT_ROOT_DIR does not name a root with lib64/libcudnn.a (the empty shim) and lib64/libstdc++.a; cudarc's rlib will not link (docs/serve/images.md, the cuda-static image)"
+            "cargo:warning=fastvideo-cudarc link-static: CUDA_TOOLKIT_ROOT_DIR does not name a root with lib64/libstdc++.a; cudarc's rlib will not link (docs/serve/images.md, the cuda-static image)"
         ),
     }
 }
@@ -277,7 +268,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_LINK_STATIC");
     println!("cargo:rerun-if-env-changed=CUDA_TOOLKIT_ROOT_DIR");
     if env::var_os("CARGO_FEATURE_LINK_STATIC").is_some() {
-        cudnn_shared();
+        static_toolkit_root_note();
     }
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_OXIDE");
     println!("cargo:rerun-if-env-changed=FV_OXIDE_CUBIN_DIR");

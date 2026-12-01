@@ -236,7 +236,7 @@ static NVCC: [KernelImpl; 17] = [
         "unfold",
         "unfold",
         0,
-        "temporal unfold + GEMM",
+        "temporal unfold + GEMM (cudnn-ref builds only)",
     ),
     k(
         KernelOp::Conv3d,
@@ -261,15 +261,21 @@ static CUDNN: [KernelImpl; 3] = [
         "cudnn",
         "cudnn",
         80,
-        "cuDNN fused SDPA, bf16 out (v2 when no engine)",
+        "cuDNN fused SDPA, bf16 out (v2 when no engine; cudnn-ref builds only)",
     ),
-    k(KernelOp::Conv3d, "cudnn", "cudnn", 0, "cuDNN conv3d"),
+    k(
+        KernelOp::Conv3d,
+        "cudnn",
+        "cudnn",
+        0,
+        "cuDNN conv3d (cudnn-ref builds only)",
+    ),
     k(
         KernelOp::Conv3d,
         "cudnn-bf16",
         "cudnn-bf16",
         80,
-        "cuDNN conv3d on bf16 (fast mode only)",
+        "cuDNN conv3d on bf16 (fast mode only; cudnn-ref builds only)",
     ),
 ];
 

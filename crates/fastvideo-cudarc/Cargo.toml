@@ -31,10 +31,18 @@ cuda = ["dep:cudarc", "cudarc/cupti"]
 # `cuda` images, whose base-cuda layer carries them.
 link-dynamic = ["cudarc/dynamic-loading"]
 # cuBLAS, cuBLASLt, cudart, NVRTC (+ nvptxcompiler, builtins) and CUPTI linked
-# statically from the toolkit's `*_static.a` (cudarc `static-linking`); cuDNN
-# stays a shared library (its licence allows only the runtime `.so`, ADR-0024),
-# through build.rs's shim. The `cuda-static` fv-serve and image.
+# statically from the toolkit's `*_static.a` (cudarc `static-linking`); no cuDNN
+# (ADR-0024 step 3d), so the binary needs the driver's `libcuda.so.1` only. The
+# `cuda-static` fv-serve and image.
 link-static = ["cudarc/static-linking"]
+# cuDNN as a reference, for fv-gpucheck's compare rows and `fv-gpucheck`'s
+# attention / conv measurements (ADR-0024 step 3d): `rt::cudnn_sdpa`,
+# `FlashKernel::Cudnn`, `rt::conv`'s `cudnn_*` routes, `DeviceContext.cudnn`
+# and the `FASTVIDEO_FLASH_KERNEL=cudnn` / `FASTVIDEO_CONV3D=cudnn*` knobs exist
+# only with it. No served binary enables it (cuDNN's licence allows the runtime
+# `.so` only, and the served path needs none). `link-dynamic` only: cudarc's
+# `cudnn` module needs the library at run time, not link time.
+cudnn-ref = ["cuda", "cudarc/cudnn"]
 # `rt::nvfp4_gemm`: the kernel-level NVFP4 GEMM backends (cuBLASLt block-scaled
 # FP4, the scale swizzle and the device quantizer) that no served model path
 # calls; fv-gpucheck's `nvfp4_gemm` / `nvfp4_linear` groups measure them. Off by

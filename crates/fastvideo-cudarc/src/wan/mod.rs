@@ -36,6 +36,7 @@ pub use crate::rt::bf16_gemm;
 #[cfg(feature = "cuda")]
 pub use crate::rt::conv;
 #[cfg(feature = "cuda")]
+#[cfg(feature = "cudnn-ref")]
 pub use crate::rt::cudnn_sdpa;
 pub use crate::rt::device;
 pub use crate::rt::dump;

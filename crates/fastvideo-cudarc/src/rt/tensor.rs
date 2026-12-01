@@ -2005,9 +2005,9 @@ impl CudaTensor {
 
     /// [`Self::conv2d`] for a VAE's 2-D convolution: under
     /// `FASTVIDEO_CONV3D=igemm` it takes the implicit GEMM as the `kd = 1`
-    /// case (WO-3b-iv B1), while [`Self::conv2d`] stays on cuDNN, so the
-    /// knob never reaches the denoiser's patch embedding (the kernel's bf16
-    /// inputs change the denoising trajectory, not the decode's error).
+    /// case (WO-3b-iv B1). In a `cudnn-ref` build [`Self::conv2d`] stays on
+    /// cuDNN f32; in a served build both follow the knob (ADR-0024 step 3d),
+    /// and the denoiser's patch embedding is a GEMM before either (WO-3c).
     pub fn conv2d_vae(
         &self,
         weight: &CudaTensor,
@@ -2169,8 +2169,9 @@ impl CudaTensor {
         }
     }
 
-    /// `vae_2d`: a rank-4 conv may take the implicit GEMM under the knob
-    /// ([`Self::conv2d_vae`]); rank-5 convs always follow the knob.
+    /// `vae_2d`: only a `cudnn-ref` build looks at it (a rank-4 conv may take
+    /// the implicit GEMM under the knob only as [`Self::conv2d_vae`]); in a
+    /// served build every rank-4 conv follows the knob like the rank-5 ones.
     fn conv_nd(
         &self,
         weight: &CudaTensor,
@@ -2179,6 +2180,8 @@ impl CudaTensor {
         stride: &[usize],
         vae_2d: bool,
     ) -> Result<CudaTensor> {
+        #[cfg(not(feature = "cuda"))]
+        let _ = vae_2d;
         let spatial = self.rank().saturating_sub(2);
         if !(2..=3).contains(&spatial)
             || weight.rank() != self.rank()
