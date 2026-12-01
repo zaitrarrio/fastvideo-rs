@@ -9,7 +9,7 @@
   partly done 2026-11-24 as an additional image (`cuda-static`,
   FVID-2026-11-24-ship-static-fv-serve, D5 below), its **binary** at the end
   state since step 3d (DT_NEEDED: libc-class libraries and `libcuda.so.1`), its
-  image on `base-os` since 2026-12-01 (the llama-server sidecar built statically, owner decision "build the llama-server statically"; verification pending the CI image build); D4 open
+  image on `base-os` since 2026-12-01 (the llama-server sidecar built statically, owner decision "build the llama-server statically"; verified in CI run 46688768312, 2026-12-01); D4 open
 - Date: 2026-11-07
 - Decision-id: FVID-2026-11-07-driver-only-runtime
 - Source: owner request, 2026-11-07 ("how could I make it even more
@@ -128,7 +128,7 @@ and each gated on byte identity of outputs where the plan's §1 rule applies:
    stage `llama-server-static`, cudart / cuBLAS / cuBLASLt from the static
    archives, DT_NEEDED libc-class only; the executable stays dynamic against
    glibc because a fully static one cannot load the host's libcuda).
-   Verification pending the CI image build. Every preset keeps running `cuda`;
+   Verified in CI (serve-image run 46688768312: the llama-server's `DT_NEEDED` is libssl / libcrypto / libm / libc / ld-linux; smoke ok; 1108.3 MB compressed). Every preset keeps running `cuda`;
    `cuda-static` is chosen by image tag. `docs/serve/images.md` §"The
    statically linked image".
 

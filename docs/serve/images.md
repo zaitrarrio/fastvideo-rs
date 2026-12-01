@@ -161,8 +161,26 @@ its `DT_NEEDED` is asserted at build time to be libc-class libraries only
 (the executable stays dynamic against glibc: a fully static one could not
 load the host's `libcuda.so.1`). The smoke check asserts no `libcudnn*` /
 `libcublas*` / `libnvrtc*` / `libcudart*` file anywhere in the image and that
-`llama-server` resolves every library. **Pending the image build**: this
-stage and the base-os image are verified by CI's `image` job, not locally.
+`llama-server` resolves every library. **Verified in CI** (serve-image run 46688768312 (workflow_dispatch, `claude/adr24-step3d`, head `3fac2e0`, images=cuda-static, success)): the static
+llama-server (b11195, d834d44e..., archs `80-real;90-real;100-real;120a-real`;
+668 MB stripped, the cuBLASLt archive is most of it) has this `DT_NEEDED`
+and nothing else: `libssl.so.3`, `libcrypto.so.3` (the static OpenSSL
+archives were not preferred; base-os ships libssl3, so the whitelist allows
+them), `libm.so.6`, `libc.so.6`, `ld-linux-x86-64.so.2`: no libcudart,
+libcublas, libcublasLt, libcuda, libstdc++ or libgomp. The `serve-cuda-static`
+smoke passed (`fv-serve 0.1.1 ... variant: cuda-static`, `fv-boot 0.1.1`,
+encoders `libx264` / `h264_nvenc` / `libvpx` / `aac`, `llama.cpp b11195
+d834d44e643681f7b046a22d357335f6f4ff6107 (static CUDA runtime, cuBLAS,
+cuBLASLt)`, `cuda archs 80-real;90-real;100-real;120a-real`, `smoke ok:
+cuda-static`, the refusal without a config). Image
+`ghcr.io/zaitrarrio/fastvideo-rs-serve:cuda-static-sha-3fac2e0`: **1108.3 MB
+compressed** (1810671968 bytes uncompressed), digest
+`sha256:773a81413ad0321c32d8293bfd80d7b6a756c369b11c5ffdcf4e6d8da73ef9df`.
+In that run the shared `llama-server` stage's own base-images build failed
+on its `wget` of the NVIDIA keyring (exit 4, a network error), so `ensure`
+took its documented fallback (a warning, no shared contexts) and built the
+static llama-server inline (about 50 minutes); the
+`llama-server-static-<hash>` tag was therefore not published by that run.
 
 **It needs the driver at load.** The static binary names `libcuda.so.1` in
 its `DT_NEEDED` (cudarc's static mode links the driver stub; the dynamic
@@ -188,13 +206,14 @@ image serves rented capacity before NVIDIA's written confirmation for the
 GPU-rental product. Until then it is built, smoke-checked and published for
 measurement and the owner's own runs.
 
-**Size after step 3d: pending the image build.** The numbers below predate
+**Size after step 3d.** `cuda-static` on `base-os` with the static llama-server is
+1108.3 MB compressed (serve-image run 46688768312 (workflow_dispatch, `claude/adr24-step3d`, head `3fac2e0`, images=cuda-static, success)); the `cuda` image was not rebuilt in that run, so its new size is still pending. The numbers below predate
 the removal. `cuda` loses `libcudnn*` (the two cuDNN layers of `base-cuda`:
 418 MB compressed by the layer sizes of "Layers of the CUDA stack": 204.9 + 213.1; the work order expected about 500),
 and so does `cuda-static`; what `cuda-static` shrinks to now that it is on
 `base-os` (expected about 600 MB: the 547 MB binary layer, ffmpeg and the
-codec libraries, plus the static llama-server, whose size is not yet
-measured) is pending the image build. The table in this file is generated from `deploy/deploy.toml`
+codec libraries, plus the static llama-server, 668 MB uncompressed) came out at 1108.3 MB, above the
+expectation: the sidecar's static cuBLASLt and its four CUDA archs are the difference. The table in this file is generated from `deploy/deploy.toml`
 (`node control/gen-configs.mjs`); the sizes are read from the registry
 manifests of CI's `image` job (`docker manifest inspect`, the `serve-image`
 run's step summary), so they need that build: record them here from its
