@@ -24,7 +24,7 @@
 //!    spatial mean. The score is the sum over the five layers.
 //!
 //! Two backends: plain Rust on the CPU (the reference; tests) and the device
-//! (the convolutions on cuDNN, the cheap elementwise rest on the host), which
+//! (the convolutions on the GPU, the cheap elementwise rest on the host), which
 //! the matrix uses.
 
 use std::path::{Path, PathBuf};
@@ -412,7 +412,7 @@ impl Lpips {
     pub fn backend(&self) -> &'static str {
         #[cfg(feature = "cuda")]
         if self.dev.is_some() {
-            return "cuda (cuDNN conv)";
+            return "cuda (direct conv)";
         }
         "cpu"
     }

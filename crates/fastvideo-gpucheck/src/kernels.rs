@@ -8,12 +8,14 @@
 //! blocks, chunked attention, rank-6 permutes and B=2.
 
 use cudarc::driver::CudaSlice;
+#[cfg(feature = "cudnn-ref")]
+use fastvideo_cudarc::rt::conv;
 use fastvideo_cudarc::rt::device::GemmMath;
 use fastvideo_cudarc::rt::fused::Rope;
 use fastvideo_cudarc::rt::nn::Linear;
 use fastvideo_cudarc::rt::ops::{self, host, BcastOp};
 use fastvideo_cudarc::rt::sdpa;
-use fastvideo_cudarc::rt::{attn, conv, device, kernels as k, vsa};
+use fastvideo_cudarc::rt::{attn, device, kernels as k, vsa};
 use fastvideo_cudarc::CudaTensor;
 use serde_json::json;
 
@@ -2545,8 +2547,15 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
     // H3 video VAE ops at real shapes (opt-in: `--groups h3vae_bench`).
     group(&mut c, "h3vae_bench", h3vae::bench)?;
 
+    // The conv rows' name prefix: with `cudnn-ref` the Tensor convs they run are
+    // cuDNN's (the reference); in a served build they are the in-tree kernels.
+    const CONV_REF: &str = if cfg!(feature = "cudnn-ref") {
+        "cudnn_"
+    } else {
+        ""
+    };
     group(&mut c, "conv", |c| {
-        // cuDNN conv2d (patch embed, VAE resample): pad/stride variants + bias.
+        // conv2d (patch embed, VAE resample): pad/stride variants + bias.
         let (n, ci, h, w, co) = (2usize, 3usize, 17usize, 20usize, 6usize);
         let x = c.rand(n * ci * h * w, 1.0);
         let wt = c.rand(co * ci * 9, 0.2);
@@ -2568,7 +2577,7 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                 (1, stride, stride),
             );
             c.cmp(
-                &format!("cudnn_conv2d_p{pad}_s{stride}"),
+                &format!("{CONV_REF}conv2d_p{pad}_s{stride}"),
                 &host_of(&got)?,
                 &want,
                 gemm.max(op),
@@ -2612,21 +2621,25 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
             let tag = format!("{n}x{ic}x{it}x{ih}x{iw}_s{}", stride[1]);
             let got = xt.conv3d(&wt, Some(&t(bias.clone(), &[oc])?), [0, 1, 1], stride)?;
             c.cmp(
-                &format!("cudnn_conv3d_{tag}"),
+                &format!("{CONV_REF}conv3d_{tag}"),
                 &host_of(&got)?,
                 &want,
                 gemm.max(op),
             )?;
-            let (x_dev, w_dev) = (xt.device_slice().unwrap(), wt.device_slice().unwrap());
-            let (y, y_shape) =
-                conv::conv3d_unfold(x_dev, &xt.shape, w_dev, &wt.shape, [1, 1], stride)?;
-            let got = CudaTensor::from_device_slice(y, y_shape)?.add_bias(&t(bias, &[oc])?, 1)?;
-            c.cmp(
-                &format!("unfold_conv3d_{tag}"),
-                &host_of(&got)?,
-                &want,
-                gemm.max(op),
-            )?;
+            #[cfg(feature = "cudnn-ref")]
+            {
+                let (x_dev, w_dev) = (xt.device_slice().unwrap(), wt.device_slice().unwrap());
+                let (y, y_shape) =
+                    conv::conv3d_unfold(x_dev, &xt.shape, w_dev, &wt.shape, [1, 1], stride)?;
+                let got =
+                    CudaTensor::from_device_slice(y, y_shape)?.add_bias(&t(bias, &[oc])?, 1)?;
+                c.cmp(
+                    &format!("unfold_conv3d_{tag}"),
+                    &host_of(&got)?,
+                    &want,
+                    gemm.max(op),
+                )?;
+            }
         }
         // 1×1×1 conv3d → GEMM path.
         let (n, ic, tt, hh, ww, oc) = (1usize, 6usize, 3usize, 5usize, 7usize, 4usize);
@@ -2979,6 +2992,7 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
         Ok(())
     })?;
 
+    #[cfg(feature = "cudnn-ref")]
     group(&mut c, "conv3d_bench", |c| {
         // VAE decoder shapes at 480p-class resolution: time both strategies.
         for (ch, t_in, hh, ww) in [
@@ -3016,6 +3030,14 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
         }
         Ok(())
     })?;
+    #[cfg(not(feature = "cudnn-ref"))]
+    group(&mut c, "conv3d_bench", |c| {
+        c.report.note(
+            "conv3d_bench_skipped",
+            json!({"needs": "the cudnn-ref build (cargo feature `cudnn-ref`): the group times the in-tree conv routes against cuDNN"}),
+        );
+        Ok(())
+    })?;
 
     // ADR-0024 step 3, WO-3a (docs/plan/2026-11-25-adr24-step3-wo.md): the two
     // cuDNN-free conv routes (R1 unfold + cuBLASLt, R2 implicit GEMM) against
@@ -3024,6 +3046,7 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
     // inputs). Small shapes also meet the f64 host reference; every shape is
     // held to cuDNN bf16 by a device-side relative L1 (same operand rounding,
     // different summation order). Opt-in: `--groups conv_routes`.
+    #[cfg(feature = "cudnn-ref")]
     group(&mut c, "conv_routes", |c| {
         struct Shape {
             tag: &'static str,
@@ -3603,6 +3626,14 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                 serde_json::Value::Object(values),
             );
         }
+        Ok(())
+    })?;
+    #[cfg(not(feature = "cudnn-ref"))]
+    group(&mut c, "conv_routes", |c| {
+        c.report.note(
+            "conv_routes_skipped",
+            json!({"needs": "the cudnn-ref build (cargo feature `cudnn-ref`): the group times the in-tree conv routes against cuDNN"}),
+        );
         Ok(())
     })?;
 
