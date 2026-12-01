@@ -807,7 +807,8 @@ at every store), each at the same distance from cuDNN.
 ### What B leaves open
 
 - **The oracle decision point** (the WO's B2 gate against the Wan 2.2
-  oracle, 65.7 dB / rel-L2 1.8e-3 with `--exact`): not run. The
+  oracle, 65.7 dB / rel-L2 1.8e-3 with `--exact`): run 2026-12-01, see
+  "The Wan 2.2 oracle" under WO-3c below: **63.97 dB** with the pass. The
   `wan-wan22-ti2v-oracle` cell needs the Diffusers reference dump served
   from an upstream pod (`FV_ORACLE_URL`) and the `wan` tier runs on the EU
   volume, which had no capacity all day; about an hour of two pods. The
@@ -1193,5 +1194,23 @@ branch, image `571a476`, 2026-12-01) ran the arms under
 stage's encoder conv (C_in = 12 after patchify) refused the forced route
 (`C_in = 12 is not a multiple of 8`): under `auto` since the flip it falls
 to cuDNN (and to `conv_direct` under WO-3c). The rerun on the merged
-branch (`fde3516`, `auto` + `FASTVIDEO_WAN_VAE_FAST=1`) is recorded below
-when it lands.
+branch (`fde3516`: main's `auto` flip, `FASTVIDEO_WAN_VAE_FAST=1` alone;
+`wan-oracle-r2/fde3516-1201065342-a2ee`, upstream pod
+`upstream/fde3516-1201065342-6e6a`), the channels-last bf16 decoder pass
+confirmed in the log, against the Diffusers reference:
+
+| check | ours vs the reference | gate |
+|---|---|---|
+| `vae_decode` (the B2 pass: `auto` convs = igemm, bf16 residency) | **63.97 dB**, rel-L2 2.18e-3, cosine 0.9999976, 0.55 s | ≥ 40 dB |
+| `vae_encode` (cuDNN f32 for the 12-channel conv_in under `auto`) | rel-L2 5.46e-3 | ≤ 1e-2 |
+| `t2v_dit_out` / `i2v_dit_out` | rel-L2 2.65e-2 / 1.47e-2 | ≤ 5e-2 |
+| `taehv_vs_vae_decode` | 35.5 dB (TAE, informational) | |
+
+Against the cuDNN f32 `--exact` figure B carried (65.7 dB / rel-L2
+1.8e-3), the fast pass costs 1.7 dB at the oracle, 24 dB above the gate,
+with the decode at 0.45× cuDNN's time (B2). The tensor-diff arm
+(`wan5b-oracle-diff`, `compare-dumps`) passed with no common tensors to
+compare (the oracle arm's dump held none of the reference's names), so
+the module numbers above are the record. The residency decision
+(`FASTVIDEO_WAN_VAE_FAST` on by default) is the owner's; the numbers say
+the pass is within the oracle's gate by a wide margin.
