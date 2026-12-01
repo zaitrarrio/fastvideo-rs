@@ -2,6 +2,16 @@
 
 Project code: FVID
 
+### FVID · 2026-12-01 · FVID-2026-12-01-conv-direct
+- Trigger: WO-3c (ADR-0024 step 3) landed every remaining cuDNN conv call site in-tree (PR #273: `conv_direct.cu`, the k = s patch GEMM, the 1-D / grouped / transposed Tensor routes, ESRGAN, LPIPS; kernels tier 126 / 126), and its own decision point fired: the work order routed the dense 1-D audio convs to the bf16 implicit GEMM but gated audio at SNR ≥ 60 dB "f32 both sides"; the gate (`convgate-r2/69126fa-1201063231-7eba`, the new `convgate-audio` cell) put the bf16 route at 31 dB (LTX-2.5 vocoder) and 53 dB (H3 audio VAE) against the f32 kernel, for 0.1 s a clip (`docs/perf/2026-11-25-conv-routes.md` "WO-3c")
+- Options: serve the bf16 implicit GEMM on the dense 1-D convs (faster, under the gate); serve the direct f32 kernel (the cuDNN f32 route's precision class, 0.1 s a clip slower); lower the gate
+- Decision: **the direct f32 kernel is served** (`FASTVIDEO_CONV1D=auto` = `direct`; `igemm` opt-in), taken by this session on the gate's numbers under the owner's standing instruction (2026-12-01, "flip the switch to auto and remove our dependency on cuDNN"); the gate stays at 60 dB and the cell stays in both convgate tiers so the owner can revisit with a bf16-accepting gate. 1-D / grouped / transposed / f32 convs on `conv_direct`, k = s convs on the GEMM; cuDNN called from no 1-D, grouped, transposed, ESRGAN or LPIPS path (the 3- / 12-channel 3-D input convs and the non-VAE rank-4 convs under `auto` are WO-3d's)
+- Reason: the gate is the work order's own acceptance criterion and the cost of meeting it is about 1 % of a decode; a 31 dB waveform difference on the vocoder is audible territory and the owner has not been asked to accept it
+- Reversibility: high (one keyword default; `FASTVIDEO_CONV1D=igemm` is the other route, exercised by the cell's arm)
+- Executed by: this session (PR #273, with the worker's three commits)
+- ADR: docs/adr/0024-driver-only-runtime.md (step 3)
+- Verification: done 2026-12-01: kernels tier `rtx6000/69126fa-12010631` (126 / 126), the audio cell's frames byte-identical across the arms (LTX 98 / 98, H3 248 / 248), SNRs as above
+
 ### FVID · 2026-12-01 · FVID-2026-12-01-conv-auto-igemm
 - Trigger: ADR-0024 step 3's gates all passed on the in-tree implicit GEMM (LTX-2.5 1080p20s 1.05× cuDNN, Wan 2.2 704p 0.88× on the f32 path and 0.45× with the channels-last pass; `docs/perf/2026-11-25-conv-routes.md`), and WO-3b-v closed with the served kernel a local optimum for `mma.sync` on CC 12.0 (K1-K3b: four structural changes, none faster)
 - Options: keep `FASTVIDEO_CONV3D=auto` on cuDNN and opt in per run; flip `auto` to the implicit GEMM on sm_90+; flip everywhere

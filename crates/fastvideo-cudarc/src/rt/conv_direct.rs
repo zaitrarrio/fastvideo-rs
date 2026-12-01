@@ -320,9 +320,12 @@ pub fn conv_patch_gemm(
 /// `FASTVIDEO_CONV1D`: where a dense (`groups = 1`) 1-D conv with
 /// `C_in >= 256` runs: `igemm` (the implicit GEMM with `D = H = 1`: bf16
 /// operands, f32 accumulate, tensor cores), `direct` (f32 FMA), or `auto`
-/// (the default: `igemm` under reduced-precision math, `direct` under
-/// `FASTVIDEO_TF32=0`'s f32 math, as the 3-D `auto` keeps f32 there).
-/// Narrower, grouped, dilated-by-stride or pointwise 1-D convs never read it.
+/// (the default: `direct`). The audio gate of ADR-0024 WO-3c put the bf16
+/// route at 31 dB (LTX-2.5 vocoder) and 53 dB (H3 audio VAE) SNR against
+/// the f32 one, under the 60 dB the gate asks, for about 0.1 s a clip
+/// (`docs/perf/2026-11-25-conv-routes.md` "WO-3c"), so `igemm` is opt-in
+/// until an audio gate accepts bf16 operands. Narrower, grouped,
+/// dilated-by-stride or pointwise 1-D convs never read it.
 fn conv1d_choice() -> &'static str {
     static CHOICE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     CHOICE
@@ -336,11 +339,7 @@ pub fn conv1d_igemm_route(c: usize, groups: usize) -> bool {
     if groups != 1 || c < 256 || c % 8 != 0 {
         return false;
     }
-    match conv1d_choice() {
-        "igemm" => true,
-        "direct" => false,
-        _ => global_device().is_some_and(|dev| !super::conv::fma_math(&dev)),
-    }
+    conv1d_choice() == "igemm"
 }
 
 /// The 1-D convolution's device route (`CudaTensor::conv1d`): a pointwise

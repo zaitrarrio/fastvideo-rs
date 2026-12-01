@@ -218,7 +218,7 @@ mod rows {
         row("FASTVIDEO_CACHE", Env, Text, "a directory (empty = unset)", Computed("`$XDG_CACHE_HOME/fastvideo`, else `~/.cache/fastvideo`"), Ltx2, "cache", Load,
             "Root of the LTX text-conditioning cache (`<root>/ltx2-text`)."),
         row("FASTVIDEO_CONV1D", Layered, Keyword, "`auto`, `igemm`, `direct` (trimmed, lower-cased)", Value("auto"), Runtime, "kernel_choice", Process,
-            "Where a dense 1-D convolution with at least 256 input channels (the vocoders' residual stacks) runs: `igemm` (the implicit GEMM with `D = H = 1`: bf16 operands, f32 accumulate), `direct` (the f32 FMA kernel), or `auto` (`igemm` under reduced-precision math, `direct` under `FASTVIDEO_TF32=0`). Narrower, grouped and pointwise 1-D convs do not read it (ADR-0024 WO-3c)."),
+            "Where a dense 1-D convolution with at least 256 input channels (the vocoders' residual stacks) runs: `igemm` (the implicit GEMM with `D = H = 1`: bf16 operands, f32 accumulate), `direct` (the f32 FMA kernel), or `auto` (`direct`: the bf16 route landed under WO-3c's 60 dB audio gate, 31 dB on the LTX-2.5 vocoder, so it is opt-in). Narrower, grouped and pointwise 1-D convs do not read it (ADR-0024 WO-3c)."),
         row("FASTVIDEO_CONV2D_IGEMM", Layered, Flag, "", Value("1"), Runtime, "kernel_choice", Process,
             "Under `FASTVIDEO_CONV3D=igemm`, route a VAE's 2-D convolutions through the implicit GEMM too (`0` keeps them on cuDNN)."),
         row("FASTVIDEO_CONV3D", Layered, Keyword, "", Value("auto"), Runtime, "kernel_choice", Process,
