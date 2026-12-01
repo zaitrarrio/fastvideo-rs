@@ -630,7 +630,7 @@ __device__ __forceinline__ bool ig_mbar_wait(unsigned int mbar, unsigned int pha
     return false;
 }
 
-template <int STAGES, int MODE, bool PERSIST>
+template <int STAGES, int MODE, bool PERSIST, int BN_>
 __device__ __forceinline__ void ig_tma_body(
     const FvTensorMap* tmx, const FvTensorMap* tmw, float* __restrict__ y,
     unsigned short* __restrict__ y16, int out16,
@@ -638,10 +638,15 @@ __device__ __forceinline__ void ig_tma_body(
     int KD, int KH, int KW, int SD, int SH, int SW, int PD, int PH, int PW,
     int splits, int bwl2, int bhl2, unsigned char* smem_raw
 ) {
-    constexpr int BM = 128, BN = 128, BK = 64, WM = 64, WN = 32;
+    // BN_ = 128: eight warps of 64 x 32 (2 x 4), 16 KB + 16 KB a stage. BN_ = 64
+    // (WO-3b-v K2, the narrow-N tile for N <= 64: the decoders' output convs):
+    // the same eight warps as 64 x 16, 16 KB + 8 KB a stage, half the mma
+    // wasted on an N = 12 conv instead of 91 %.
+    constexpr int BM = 128, BN = BN_, BK = 64, WM = 64, WN = BN_ / 4;
     constexpr int WARPS_N = BN / WN, CONSUMER_WARPS = (BM / WM) * WARPS_N;   // 8
     constexpr int MT = WM / 16, NTL = WN / 8, KC = BK / 16;
-    constexpr int TILE_A = BM * BK * 2, TILE_B = BN * BK * 2, STAGE_B = TILE_A + TILE_B;   // 16 KB + 16 KB
+    constexpr int TILE_A = BM * BK * 2, TILE_B = BN * BK * 2, STAGE_B = TILE_A + TILE_B;
+    static_assert(BN_ == 128 || BN_ == 64, "BN 128 or 64");
     static_assert(NTL % 2 == 0, "B fragments load in pairs");
 
     // The ring needs 1024-byte alignment for the 128B swizzle pattern.
@@ -878,13 +883,13 @@ extern "C" __global__ void __launch_bounds__(160, 2) conv_igemm_bf16_ws_probe_no
 extern "C" __global__ void __launch_bounds__(288, 1) conv_igemm_bf16_tma(IG_TMA_ARGS) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
     extern __shared__ __align__(1024) unsigned char ig_tma_smem[];
-    ig_tma_body<3, 0, false>(IG_TMA_PASS, ig_tma_smem);
+    ig_tma_body<3, 0, false, 128>(IG_TMA_PASS, ig_tma_smem);
 #endif
 }
 extern "C" __global__ void __launch_bounds__(288, 1) conv_igemm_bf16_tma_probe_noepi(IG_TMA_ARGS) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
     extern __shared__ __align__(1024) unsigned char ig_tma_smem[];
-    ig_tma_body<3, 3, false>(IG_TMA_PASS, ig_tma_smem);
+    ig_tma_body<3, 3, false, 128>(IG_TMA_PASS, ig_tma_smem);
 #endif
 }
 // WO-3b-v K1: the persistent grid (one CTA per SM walks the tiles; the
@@ -892,7 +897,14 @@ extern "C" __global__ void __launch_bounds__(288, 1) conv_igemm_bf16_tma_probe_n
 extern "C" __global__ void __launch_bounds__(288, 1) conv_igemm_bf16_tma_p(IG_TMA_ARGS) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
     extern __shared__ __align__(1024) unsigned char ig_tma_smem[];
-    ig_tma_body<3, 0, true>(IG_TMA_PASS, ig_tma_smem);
+    ig_tma_body<3, 0, true, 128>(IG_TMA_PASS, ig_tma_smem);
+#endif
+}
+// WO-3b-v K2: the narrow-N tile (128 x 64, 72 KB dynamic) for N <= 64.
+extern "C" __global__ void __launch_bounds__(288, 1) conv_igemm_bf16_tma_n64(IG_TMA_ARGS) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+    extern __shared__ __align__(1024) unsigned char ig_tma_smem[];
+    ig_tma_body<3, 0, false, 64>(IG_TMA_PASS, ig_tma_smem);
 #endif
 }
 

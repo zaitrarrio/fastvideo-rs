@@ -17,7 +17,7 @@ mod tests {
     /// `wan/kernels/vae_fast.cu` (WO-3b-iv B2). Changing a kernel changes
     /// this on purpose; update it in the same commit.
     const KERNELS_CU_SHA256: &str =
-        "3813b4e0a96af931f43b3160bc3af8348f6748f9a25b3cf5ff0c1a0cd1f96a3d";
+        "3e538b99d50d2244a5652ef44bc29c645ed7dcbbebd932f1a5dd83063f9e3a61";
 
     fn sha256_hex(bytes: &[u8]) -> String {
         Sha256::digest(bytes)

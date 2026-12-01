@@ -1021,6 +1021,21 @@ const fn tma_variant(name: &'static str, probe: bool, persistent: bool) -> Igemm
     }
 }
 
+/// The TMA kernel's narrow-N tile (WO-3b-v K2): 128 x 64, the same eight
+/// warps as 64 x 16, 16 KB + 8 KB a stage; the plan takes it for N <= 64.
+const fn tma_n64_variant() -> IgemmVariant {
+    IgemmVariant {
+        name: "tma_n64",
+        bm: 128,
+        bn: 64,
+        threads: 288,
+        dyn_smem: 3 * 24 * 1024 + 1024 + 64,
+        probe: false,
+        tma: true,
+        persistent: false,
+    }
+}
+
 /// The TMA kernel's dynamic shared memory: three 32 KB stages, 1 KB of
 /// alignment slack, the mbarriers (within CC 12.0's 99 KB per block).
 pub const IGEMM_TMA_SMEM: u32 = 3 * 32 * 1024 + 1024 + 64;
@@ -1034,6 +1049,7 @@ pub const IGEMM_VARIANTS: &[IgemmVariant] = &[
     variant("ws2", 128, 128, 192, 0, false),
     tma_variant("tma", false, false),
     tma_variant("tma_p", false, true),
+    tma_n64_variant(),
     variant("probe_dense", 128, 128, 256, 0, true),
     variant("probe_noload", 128, 128, 256, 0, true),
     variant("ws_probe_noepi", 128, 128, 160, 0, true),
@@ -1087,7 +1103,14 @@ impl IgemmPlan {
     /// served shape), else the base kernel; split-K up to four waves.
     pub fn for_geom(g: &ConvGeom, sms: usize, sm_major: i32) -> Self {
         let v = if igemm_tma_eligible(g, sm_major) {
-            IgemmVariant::by_name(igemm_variant_choice()).unwrap_or(IGEMM_VARIANTS[0])
+            let choice = igemm_variant_choice();
+            // K2: the served TMA kernel takes the narrow-N tile for N <= 64
+            // (the decoders' output convs); an explicit variant choice stands.
+            if choice == "tma" && g.n <= 64 {
+                tma_n64_variant()
+            } else {
+                IgemmVariant::by_name(choice).unwrap_or(IGEMM_VARIANTS[0])
+            }
         } else {
             IGEMM_VARIANTS[0]
         };
@@ -1222,6 +1245,7 @@ fn igemm_launch<'a>(
         "ws_probe_noepi" => &dev.kernels.conv_igemm_bf16_ws_probe_noepi,
         "tma" => &dev.kernels.conv_igemm_bf16_tma,
         "tma_p" => &dev.kernels.conv_igemm_bf16_tma_p,
+        "tma_n64" => &dev.kernels.conv_igemm_bf16_tma_n64,
         "tma_probe_noepi" => &dev.kernels.conv_igemm_bf16_tma_probe_noepi,
         "probe_dense" => &dev.kernels.conv_igemm_bf16_probe_dense,
         "probe_noload" => &dev.kernels.conv_igemm_bf16_probe_noload,
@@ -1258,6 +1282,7 @@ fn igemm_tma_maps(
     x: cudarc::driver::sys::CUdeviceptr,
     w: cudarc::driver::sys::CUdeviceptr,
     g: &ConvGeom,
+    bn: u32,
 ) -> Result<(super::ops::FvTensorMap, super::ops::FvTensorMap)> {
     use cudarc::driver::sys::{
         self, CUtensorMapDataType, CUtensorMapFloatOOBfill, CUtensorMapInterleave,
@@ -1312,7 +1337,7 @@ fn igemm_tma_maps(
     let k = g.k() as u64;
     let wdims = [k, g.n as u64];
     let wstrides = [k * 2];
-    let wbox = [64u32, 128];
+    let wbox = [64u32, bn];
     let wes = [1u32, 1];
     let tmw = encode(w, 2, &wdims, &wstrides, &wbox, &wes)?;
     Ok((tmx, tmw))
@@ -1331,7 +1356,7 @@ fn igemm_tma_launch(
     y16: &mut cudarc::driver::CudaViewMut<'_, half::bf16>,
     out16: i32,
 ) -> Result<()> {
-    let (tmx, tmw) = igemm_tma_maps(dev, x, w, g)?;
+    let (tmx, tmw) = igemm_tma_maps(dev, x, w, g, plan.variant.bn as u32)?;
     let (func, cfg) = igemm_launch(dev, plan, g, g.n)?;
     let i = |v: usize| v as i32;
     let (b, d, h, wd, c, od, oh, ow, nn) = (

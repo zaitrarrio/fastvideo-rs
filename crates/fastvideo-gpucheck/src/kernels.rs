@@ -2983,6 +2983,28 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                 p: [0, 1, 1],
                 host_ref: false,
             },
+            // The decoders' output convs (WO-3b-v K2, the narrow-N tile):
+            // Wan 2.2 256 -> 12 at 704p, LTX-2.5 128 -> 48 at the 1080p stage.
+            Shape {
+                tag: "wan-out-12",
+                ci: 256,
+                co: 12,
+                dims: [1, 8, 352, 640],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "ltx-out-48",
+                ci: 128,
+                co: 48,
+                dims: [1, 16, 112, 192],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
             // LTX-2.5 fast decoder tiles (zero pad, replicate time padding done by the caller).
             Shape {
                 tag: "ltx-1024",
