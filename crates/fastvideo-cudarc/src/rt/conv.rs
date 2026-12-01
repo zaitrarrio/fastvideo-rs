@@ -618,6 +618,26 @@ pub fn conv3d_backend() -> String {
     })
 }
 
+/// Whether the implicit GEMM is the served conv route on this device:
+/// `FASTVIDEO_CONV3D=igemm`, or `auto` on sm_90+ (owner decision 2026-12-01,
+/// after ADR-0024 step 3's gates: LTX-2.5 1080p20s 1.05× cuDNN, Wan 2.2 704p
+/// 0.88× / 0.45×, `docs/perf/2026-11-25-conv-routes.md`). Below sm_90 `auto`
+/// stays cuDNN (the base kernel is 1.2-1.3× there) until WO 3c / 3d. Every
+/// site that keys on the knob (`conv3d`, the Tensor 2-D route, the Wan and
+/// LTX fast decoders) asks this, so `auto` means one thing.
+pub fn igemm_served(sm_major: i32) -> bool {
+    match conv3d_backend().as_str() {
+        "igemm" => true,
+        "auto" => sm_major >= 9,
+        _ => false,
+    }
+}
+
+/// [`igemm_served`] for the global device (false without one).
+pub fn igemm_served_here() -> bool {
+    global_device().is_some_and(|dev| igemm_served(dev.sm_major))
+}
+
 /// `FASTVIDEO_CONV3D_TIMED=1`: `auto` times the backends per shape (the
 /// pre-parity behaviour; its output depends on which backend won).
 fn conv3d_timed() -> bool {
@@ -657,6 +677,13 @@ pub fn conv3d(
     }
     let dev = global_device()
         .ok_or_else(|| DeviceError::Message("no global CUDA device context".into()))?;
+    // `auto` on sm_90+: the implicit GEMM where its geometry allows (C_in a
+    // multiple of 8: the 3- and 12-channel input convs stay on cuDNN until
+    // WO 3c's direct kernel); timing (`FASTVIDEO_CONV3D_TIMED`) keeps the
+    // pre-parity behaviour below.
+    if igemm_served(dev.sm_major) && !conv3d_timed() && x_shape.len() >= 2 && x_shape[1] % 8 == 0 {
+        return run(Conv3dPick::Igemm);
+    }
     if !conv3d_timed() {
         return run(if fma_math(&dev) {
             Conv3dPick::Cudnn

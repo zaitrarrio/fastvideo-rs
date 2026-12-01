@@ -1098,3 +1098,31 @@ conv_routes. The decoders stand at: LTX-2.5 1080p20s 1.05× cuDNN NHWC
 (from 1.42× at step 3's start), Wan 2.2 704p 0.88× (f32 path) and 0.45×
 (the channels-last pass) against cuDNN; the `auto` flip to igemm on sm_90+
 is the owner's call.
+
+## The `auto` flip (2026-12-01, PR #272): `auto` is the implicit GEMM on sm_90+
+
+Owner decision 2026-12-01 ("flip the switch to auto and remove our
+dependency on cuDNN"): `FASTVIDEO_CONV3D=auto` serves the implicit GEMM on
+sm_90+ wherever the geometry allows (C_in a multiple of 8), through one
+predicate (`conv::igemm_served`) asked by every site that keyed on the
+knob (`conv3d`, the Tensor 2-D route, the Wan VAE's prepacked path and its
+channels-last pass, the LTX fast decoder). Decision-log entry
+FVID-2026-12-01-conv-auto-igemm.
+
+### The seven-arm gate (`convgate-r2/8c9a7e6-1201053229-6c79`)
+
+The two convgate cells with an `auto` arm each (no knob set beyond
+`FASTVIDEO_CONV3D=auto`), on one RTX PRO 6000 at $2.69/h:
+
+| arm | frames vs the `igemm` arm | PSNR vs cuDNN | LPIPS vs cuDNN | decode |
+|---|---|---|---|---|
+| LTX-2.5 1080p20s `auto` | 481 / 481 byte-identical | 55.87 dB | 1.37e-4 | 31 s (cuDNN 30 s) |
+| Wan 2.2 704p `auto` | 121 / 121 byte-identical | 57.62 dB | 1.48e-4 | 12.39 s (cuDNN 14.06 s) |
+| Wan 2.2 704p `fast` (`auto` + `FASTVIDEO_WAN_VAE_FAST=1`) | 0 / 121 (its own pass) | 57.68 dB | 1.47e-4 | 6.57 s warm |
+
+`auto` and `igemm` produce the same bytes on both decoders, and the same
+compare numbers against cuDNN to the last digit (the LTX pair 55.8696 dB,
+the Wan pair 57.6214 dB), so the flip changes the default and nothing
+else. `FASTVIDEO_WAN_VAE_FAST` stays its own knob: `auto` does not turn on
+the channels-last pass (the `fast` arm's bytes differ from `auto`'s as they
+did from `igemm`'s in B2).

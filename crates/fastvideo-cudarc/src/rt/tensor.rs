@@ -2212,8 +2212,9 @@ impl CudaTensor {
                 )
                 .map_err(|e| msg(e.to_string()))?
             } else if vae_2d
-                && super::conv::conv3d_backend() == "igemm"
+                && super::conv::igemm_served_here()
                 && super::conv::conv2d_igemm_enabled()
+                && c % 8 == 0
             {
                 // WO-3b-iv B1: a VAE's 2-D conv is the 3-D kernel's `kd = 1`
                 // case, so the knob routes it too; `auto` keeps cuDNN.
