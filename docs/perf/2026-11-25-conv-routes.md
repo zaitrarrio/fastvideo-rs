@@ -820,6 +820,27 @@ at every store), each at the same distance from cuDNN.
   kernel's own round (WO-3b-ii's leftovers, the 1.13× against cuDNN's
   same-tile kernel on LTX) is the lever for both.
 
+### The Wan 2.2 oracle on B2 (wan-oracle-r2, 2026-12-01): two attempts, no runtime pod yet
+
+The dedicated tier (`wan-oracle-r2`, its upstream stack `fastvideo-wan22`, ADR-0019 §24; PR #267) was tried twice
+with `fv-lab oracle --family wan-oracle-r2 --cells wan5b-oracle wan5b-oracle-diff wan5b-oracle-exact
+wan5b-oracle-exact-diff --extra-env FASTVIDEO_CONV3D=igemm FASTVIDEO_WAN_VAE_FAST=1 --wall-cap-s 5400
+--upstream-wall-cap-s 5400`, both pods placed with no volume and no data centre:
+
+| attempt | upstream pod | reference | runtime pod | outcome |
+|---|---|---|---|---|
+| `3a1289b` (`upstream/3a1289b-1201012737-9893`, `wan-oracle-r2/3a1289b-1201012737-5dca`) | `wzujn5uz3r25va`, 161 GB host RAM, ready in 188 s | `wan22-ti2v`: tree fetched in 60 s (572 MB/s), reference in 46 s, 599 MB dump | `ucpjs6o7w1hqrf`, 188 GB, ready in 59 s | `fv-lab run wan-oracle-r2` on the pod: `no tier or cell named wan-oracle-r2`: the runtime image `sha-3a1289b` bakes `lab/` from before the tier |
+| `f34141a` (`upstream/f34141a-1201013614-8d45`; no runtime directory: no pod) | `plao5kzghf4nyn`, 188 GB, ready in 139 s | served as above | none: `no capacity` on the create | the runtime side fails on the first refused create; the upstream pod is released |
+
+Both runs deleted their pods (about $0.50 in all; balance $19.23 after). What the second attempt shows: the strict stock
+query (`secureCloud:true, minMemoryInGb:96`, no data centre) flapped between `Low` and null minute to minute during
+the hour, i.e. one PRO 6000 host at a time; the upstream pod takes it, and when the reference is served three minutes
+later the runtime pod finds none. Neither `fv-lab pod up` nor fv-deploy's `up` retries a `NoCapacity` create, so the
+driver's `--stock-wait-s` (2100 s) never comes into play. The measurement needs either two hosts in stock at once, or a
+bounded capacity retry for the runtime side (fv-deploy `UpOptions`, `pod up --capacity-wait-s`, passed by
+`runtime_args` within the stock wait, with the upstream pod kept alive by the driver's keepalive): a change outside
+this PR's owner decision, left for the coordinator. The residency decision stays open as "What B leaves open" says.
+
 ## WO-3b-v K0: the decode's conv time by geometry (2026-12-01, PR #265)
 
 The decode trace tags every conv call with its geometry and plan and

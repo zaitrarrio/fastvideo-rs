@@ -1,0 +1,78 @@
+uv 0.13.6 (x86_64-unknown-linux-gnu)
+01:38:38 plan: 1 tree(s), 34.20 GB, URLs valid 7800s -> /root/.r2-state/plan-wan22-ti2v-5b.json
+01:38:38 [r2-fetch] 1 tree(s) to fetch, 34.20 GB in 272 GETs of up to 2 x 64 MiB, concurrency 64, 128 CPUs; 0 present
+01:38:43 [r2-fetch] r2 3.5/34.2 GB, 690 MB/s, eta 45s, trees 0/1 (now 691 MB/s)
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 0: slow: 1.2 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 8: slow: 0.0 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 12: slow: 1.2 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 16: slow: 0.0 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 22: slow: 0.0 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 10: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 6: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 4: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 2: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 14: slow: 1.2 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 26: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 20: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 40: slow: 1.2 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 30: slow: 1.2 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 18: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 24: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 38: slow: 1.8 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 46: slow: 0.0 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 32: slow: 1.2 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 36: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 28: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 50: slow: 1.2 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 44: slow: 1.2 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 42: slow: 1.2 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 34: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 64: slow: 1.2 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 66: slow: 1.2 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 72: slow: 6.7 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 48: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 56: slow: 1.2 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 54: slow: 7.9 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 60: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 62: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 68: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 52: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 58: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:45 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 70: slow: 0.6 MB/s after 7s (recent parts 36 MB/s): fetched again on a new connection
+01:38:46 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00002-of-00003.safetensors part 36: slow: 11.8 MB/s after 5s (recent parts 44 MB/s): fetched again on a new connection
+01:38:48 [r2-fetch] r2 9.7/34.2 GB, 973 MB/s, eta 25s, trees 0/1 (now 1256 MB/s)
+01:38:52 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 8: slow: 1.2 MB/s after 7s (recent parts 29 MB/s): fetched again on a new connection
+01:38:52 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 16: slow: 0.6 MB/s after 7s (recent parts 29 MB/s): fetched again on a new connection
+01:38:52 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 22: slow: 3.0 MB/s after 7s (recent parts 29 MB/s): fetched again on a new connection
+01:38:52 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 60: slow: 1.2 MB/s after 7s (recent parts 29 MB/s): fetched again on a new connection
+01:38:52 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 46: slow: 0.6 MB/s after 7s (recent parts 29 MB/s): fetched again on a new connection
+01:38:52 [r2-fetch] wan22-ti2v-5b/text_encoder/model-00001-of-00003.safetensors part 36: slow: 0.0 MB/s after 7s (recent parts 29 MB/s): fetched again on a new connection
+01:38:53 [r2-fetch] r2 17.9/34.2 GB, 1196 MB/s, eta 14s, trees 0/1 (now 1642 MB/s)
+01:38:58 [r2-fetch] r2 25.3/34.2 GB, 1265 MB/s, eta 7s, trees 0/1 (now 1473 MB/s)
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 46: slow: 9.3 MB/s after 5s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 52: slow: 5.6 MB/s after 4s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 56: slow: 0.9 MB/s after 4s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 44: slow: 8.3 MB/s after 5s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 32: slow: 1.6 MB/s after 5s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 48: slow: 9.3 MB/s after 5s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 68: slow: 3.9 MB/s after 4s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 40: slow: 9.1 MB/s after 5s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 50: slow: 9.3 MB/s after 4s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 60: slow: 9.5 MB/s after 4s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 54: slow: 6.6 MB/s after 4s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 64: slow: 5.8 MB/s after 4s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 58: slow: 7.6 MB/s after 4s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 38: slow: 9.8 MB/s after 5s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 66: slow: 3.8 MB/s after 4s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 62: slow: 7.6 MB/s after 4s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 70: slow: 4.9 MB/s after 4s (recent parts 47 MB/s): fetched again on a new connection
+01:39:01 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 36: slow: 8.8 MB/s after 5s (recent parts 47 MB/s): fetched again on a new connection
+01:39:03 [r2-fetch] r2 31.9/34.2 GB, 1276 MB/s, eta 2s, trees 0/1 (now 1317 MB/s)
+01:39:05 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 56: slow: 7.3 MB/s after 4s (recent parts 73 MB/s): fetched again on a new connection
+01:39:06 [r2-fetch] wan22-ti2v-5b/transformer/diffusion_pytorch_model-00003-of-00005.safetensors part 66: slow: 10.9 MB/s after 5s (recent parts 74 MB/s): fetched again on a new connection
+01:39:08 [r2-fetch] tree wan22-ti2v-5b: ready at b8fff7315c768468a5333511427288870b2e9635 (34.20 GB, 20 files, 30s since start)
+01:39:08 [r2-fetch] weights ready: 1 tree(s), 34.20 GB fetched in 29.9s (1143 MB/s); retries 0, bad parts 0, resumed parts 0, slow restarts 64
+r2:wan22-ti2v-5b: b8fff7315c768468a5333511427288870b2e9635 at /root/upstream-weights/wan22-ti2v-5b
+[01:39:10] ▶ cell oracle-wan22-ti2v
+[01:39:31] ok oracle-wan22-ti2v 21s peak 39105MiB ram 10459 MiB of 179290 MiB
+599M	/root/runs/upstream/f34141a-1201013614-8d45/oracle-wan22-ti2v/dump
