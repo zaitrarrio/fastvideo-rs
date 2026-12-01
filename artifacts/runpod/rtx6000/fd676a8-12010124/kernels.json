@@ -1,0 +1,5470 @@
+{
+  "checks": [
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d_cudnn_bf16_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999959916651125,
+        "max_abs": 0.016675710678100586,
+        "non_finite": 0,
+        "ref_norm": 93.84367465112784,
+        "rel_l2": 0.002831635306846283
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d_unfold_lt_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973513433646,
+        "max_abs": 0.01247859001159668,
+        "non_finite": 0,
+        "ref_norm": 93.84367465112784,
+        "rel_l2": 0.002301622128887748
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014079182724150334
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d_igemm_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973513444713,
+        "max_abs": 0.012479305267333984,
+        "non_finite": 0,
+        "ref_norm": 93.84367465112784,
+        "rel_l2": 0.00230162319371744
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014079223543444267
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d_igemm_w32_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973513444713,
+        "max_abs": 0.012479305267333984,
+        "non_finite": 0,
+        "ref_norm": 93.84367465112784,
+        "rel_l2": 0.00230162319371744
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014079223543444267
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d_igemm_w64_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973513444713,
+        "max_abs": 0.012479305267333984,
+        "non_finite": 0,
+        "ref_norm": 93.84367465112784,
+        "rel_l2": 0.00230162319371744
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014079223543444267
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d_igemm_ws_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973513444713,
+        "max_abs": 0.012479305267333984,
+        "non_finite": 0,
+        "ref_norm": 93.84367465112784,
+        "rel_l2": 0.00230162319371744
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014079223543444267
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d_igemm_ws2_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973513444713,
+        "max_abs": 0.012479305267333984,
+        "non_finite": 0,
+        "ref_norm": 93.84367465112784,
+        "rel_l2": 0.00230162319371744
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014079223543444267
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d_igemm_tma_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973513444713,
+        "max_abs": 0.012479305267333984,
+        "non_finite": 0,
+        "ref_norm": 93.84367465112784,
+        "rel_l2": 0.00230162319371744
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014079223543444267
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d_igemm_tma_p_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973513444713,
+        "max_abs": 0.012479305267333984,
+        "non_finite": 0,
+        "ref_norm": 93.84367465112784,
+        "rel_l2": 0.00230162319371744
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014079223543444267
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d_igemm_bias_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999991012574709,
+        "max_abs": 0.012479305267333984,
+        "non_finite": 0,
+        "ref_norm": 161.10065290168865,
+        "rel_l2": 0.0013407317043485788
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007956846568873908
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_small-3d",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 0.0575,
+        "cudnn_bf16_ms_min": 0.055809,
+        "gflop": 0.004105728,
+        "igemm_bias_ms": 0.05264,
+        "igemm_bias_ms_min": 0.05093,
+        "igemm_ms": 0.051489,
+        "igemm_ms_min": 0.04983,
+        "igemm_probe_dense_ms": 0.04621,
+        "igemm_probe_dense_ms_min": 0.032839999999999994,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 0.02813,
+        "igemm_probe_noload_ms_min": 0.02673,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": false,
+        "igemm_tma_ms": 0.052948999999999996,
+        "igemm_tma_ms_min": 0.05008,
+        "igemm_tma_p_ms": 0.051449,
+        "igemm_tma_p_ms_min": 0.04998,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 0.052799,
+        "igemm_tma_probe_noepi_ms_min": 0.050969,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "w32",
+        "igemm_w32_ms": 0.052629,
+        "igemm_w32_ms_min": 0.050559999999999994,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 0.055859,
+        "igemm_w64_ms_min": 0.053249,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 0.051409,
+        "igemm_ws2_ms_min": 0.04927,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 0.06536,
+        "igemm_ws_ms_min": 0.06328,
+        "igemm_ws_probe_noepi_ms": 0.06318,
+        "igemm_ws_probe_noepi_ms_min": 0.061989999999999996,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.8954608695652173,
+        "unfold_lt_ms": 0.034449,
+        "unfold_lt_ms_min": 0.03294,
+        "unfold_lt_x_cudnn": 0.5991130434782609,
+        "w_shape": [
+          24,
+          16,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          1,
+          16,
+          4,
+          9,
+          11
+        ],
+        "y_shape": [
+          1,
+          24,
+          2,
+          9,
+          11
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d-s2_cudnn_bf16_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999958834283142,
+        "max_abs": 0.01847553253173828,
+        "non_finite": 0,
+        "ref_norm": 85.0192044703669,
+        "rel_l2": 0.0028715580279337497
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d-s2_unfold_lt_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973141510016,
+        "max_abs": 0.011660158634185791,
+        "non_finite": 0,
+        "ref_norm": 85.0192044703669,
+        "rel_l2": 0.0023204065743301127
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d-s2_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001401323142063247
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d-s2_igemm_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973141502033,
+        "max_abs": 0.011660337448120117,
+        "non_finite": 0,
+        "ref_norm": 85.0192044703669,
+        "rel_l2": 0.0023204214895552484
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d-s2_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014013228530599933
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d-s2_igemm_w32_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973141502033,
+        "max_abs": 0.011660337448120117,
+        "non_finite": 0,
+        "ref_norm": 85.0192044703669,
+        "rel_l2": 0.0023204214895552484
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d-s2_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014013228530599933
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d-s2_igemm_w64_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973141502033,
+        "max_abs": 0.011660337448120117,
+        "non_finite": 0,
+        "ref_norm": 85.0192044703669,
+        "rel_l2": 0.0023204214895552484
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d-s2_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014013228530599933
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d-s2_igemm_ws_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973141502033,
+        "max_abs": 0.011660337448120117,
+        "non_finite": 0,
+        "ref_norm": 85.0192044703669,
+        "rel_l2": 0.0023204214895552484
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d-s2_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014013228530599933
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d-s2_igemm_ws2_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973141502033,
+        "max_abs": 0.011660337448120117,
+        "non_finite": 0,
+        "ref_norm": 85.0192044703669,
+        "rel_l2": 0.0023204214895552484
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d-s2_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014013228530599933
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d-s2_igemm_tma_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973141502033,
+        "max_abs": 0.011660337448120117,
+        "non_finite": 0,
+        "ref_norm": 85.0192044703669,
+        "rel_l2": 0.0023204214895552484
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d-s2_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014013228530599933
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d-s2_igemm_tma_p_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973141502033,
+        "max_abs": 0.011660337448120117,
+        "non_finite": 0,
+        "ref_norm": 85.0192044703669,
+        "rel_l2": 0.0023204214895552484
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d-s2_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014013228530599933
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-3d-s2_igemm_bias_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999990934585626,
+        "max_abs": 0.011660337448120117,
+        "non_finite": 0,
+        "ref_norm": 146.4105970575979,
+        "rel_l2": 0.0013474472470701075
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-3d-s2_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007871342670580264
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_small-3d-s2",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 0.05692,
+        "cudnn_bf16_ms_min": 0.05529,
+        "gflop": 0.003483648,
+        "igemm_bias_ms": 0.05361,
+        "igemm_bias_ms_min": 0.047689999999999996,
+        "igemm_ms": 0.05176,
+        "igemm_ms_min": 0.050809,
+        "igemm_probe_dense_ms": 0.04614,
+        "igemm_probe_dense_ms_min": 0.044759,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 0.04139,
+        "igemm_probe_noload_ms_min": 0.026849,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": false,
+        "igemm_tma_ms": 0.05164,
+        "igemm_tma_ms_min": 0.049870000000000005,
+        "igemm_tma_p_ms": 0.053519,
+        "igemm_tma_p_ms_min": 0.050839,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 0.05311,
+        "igemm_tma_probe_noepi_ms_min": 0.052018999999999996,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "w32",
+        "igemm_w32_ms": 0.05235,
+        "igemm_w32_ms_min": 0.05116,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 0.055399000000000004,
+        "igemm_w64_ms_min": 0.05331,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 0.050609999999999995,
+        "igemm_ws2_ms_min": 0.0484,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 0.06491,
+        "igemm_ws_ms_min": 0.063089,
+        "igemm_ws_probe_noepi_ms": 0.06408,
+        "igemm_ws_probe_noepi_ms_min": 0.06166,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.9093464511595222,
+        "unfold_lt_ms": 0.0349,
+        "unfold_lt_ms_min": 0.03344,
+        "unfold_lt_x_cudnn": 0.6131412508784259,
+        "w_shape": [
+          16,
+          16,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          2,
+          16,
+          5,
+          12,
+          14
+        ],
+        "y_shape": [
+          2,
+          16,
+          3,
+          6,
+          7
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d_cudnn_bf16_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999958269516003,
+        "max_abs": 0.020400047302246094,
+        "non_finite": 0,
+        "ref_norm": 174.00442058175878,
+        "rel_l2": 0.0028889800047602597
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d_unfold_lt_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972125267803,
+        "max_abs": 0.015285849571228027,
+        "non_finite": 0,
+        "ref_norm": 174.00442058175878,
+        "rel_l2": 0.0023611426069462776
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001416681388172594
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d_igemm_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972125298673,
+        "max_abs": 0.015285968780517578,
+        "non_finite": 0,
+        "ref_norm": 174.00442058175878,
+        "rel_l2": 0.002361141874838929
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001416681125584539
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d_igemm_w32_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972125298673,
+        "max_abs": 0.015285968780517578,
+        "non_finite": 0,
+        "ref_norm": 174.00442058175878,
+        "rel_l2": 0.002361141874838929
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001416681125584539
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d_igemm_w64_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972125298673,
+        "max_abs": 0.015285968780517578,
+        "non_finite": 0,
+        "ref_norm": 174.00442058175878,
+        "rel_l2": 0.002361141874838929
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001416681125584539
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d_igemm_ws_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972125298673,
+        "max_abs": 0.015285968780517578,
+        "non_finite": 0,
+        "ref_norm": 174.00442058175878,
+        "rel_l2": 0.002361141874838929
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001416681125584539
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d_igemm_ws2_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972125298673,
+        "max_abs": 0.015285968780517578,
+        "non_finite": 0,
+        "ref_norm": 174.00442058175878,
+        "rel_l2": 0.002361141874838929
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001416681125584539
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d_igemm_tma_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972125298673,
+        "max_abs": 0.015285968780517578,
+        "non_finite": 0,
+        "ref_norm": 174.00442058175878,
+        "rel_l2": 0.002361141874838929
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001416681125584539
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d_igemm_tma_p_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972125298673,
+        "max_abs": 0.015285968780517578,
+        "non_finite": 0,
+        "ref_norm": 174.00442058175878,
+        "rel_l2": 0.002361141874838929
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001416681125584539
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d_igemm_bias_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999990555664765,
+        "max_abs": 0.015285968780517578,
+        "non_finite": 0,
+        "ref_norm": 298.9383090573367,
+        "rel_l2": 0.0013743606351356535
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007995583073575936
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d_igemm_2d_as_3d_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972125298673,
+        "max_abs": 0.015285968780517578,
+        "non_finite": 0,
+        "ref_norm": 174.00442058175878,
+        "rel_l2": 0.002361141874838929
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d_igemm_2d_as_3d_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001416681125584539
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_small-2d",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 0.050329,
+        "cudnn_bf16_ms_min": 0.047879,
+        "gflop": 0.00940032,
+        "igemm_2d_as_3d_ms": 0.04216,
+        "igemm_2d_as_3d_ms_min": 0.04023,
+        "igemm_bias_ms": 0.042299,
+        "igemm_bias_ms_min": 0.04044,
+        "igemm_ms": 0.042089,
+        "igemm_ms_min": 0.03984,
+        "igemm_probe_dense_ms": 0.041849,
+        "igemm_probe_dense_ms_min": 0.03735,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 0.03697,
+        "igemm_probe_noload_ms_min": 0.03539,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": false,
+        "igemm_tma_ms": 0.04251,
+        "igemm_tma_ms_min": 0.04016,
+        "igemm_tma_p_ms": 0.04193,
+        "igemm_tma_p_ms_min": 0.039569,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 0.04205,
+        "igemm_tma_probe_noepi_ms_min": 0.039869,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "w32",
+        "igemm_w32_ms": 0.041979,
+        "igemm_w32_ms_min": 0.03997,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 0.04298,
+        "igemm_w64_ms_min": 0.040269,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 0.04281,
+        "igemm_ws2_ms_min": 0.040629,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 0.05292,
+        "igemm_ws_ms_min": 0.050039,
+        "igemm_ws_probe_noepi_ms": 0.050049,
+        "igemm_ws_probe_noepi_ms_min": 0.04875,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.8362772953962925,
+        "unfold_lt_ms": 0.03851,
+        "unfold_lt_ms_min": 0.022869999999999998,
+        "unfold_lt_x_cudnn": 0.7651652128991239,
+        "w_shape": [
+          24,
+          32,
+          3,
+          3
+        ],
+        "x_shape": [
+          2,
+          32,
+          17,
+          20
+        ],
+        "y_shape": [
+          2,
+          24,
+          17,
+          20
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-1x1x1_cudnn_bf16_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999959099608569,
+        "max_abs": 0.024832725524902344,
+        "non_finite": 0,
+        "ref_norm": 132.54341885688766,
+        "rel_l2": 0.0028602481347494903
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-1x1x1_unfold_lt_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973126862137,
+        "max_abs": 0.013493537902832031,
+        "non_finite": 0,
+        "ref_norm": 132.54341885688766,
+        "rel_l2": 0.0023186831176866007
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-1x1x1_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001409397729229946
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-1x1x1_igemm_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973126854939,
+        "max_abs": 0.013493537902832031,
+        "non_finite": 0,
+        "ref_norm": 132.54341885688766,
+        "rel_l2": 0.0023186828966730347
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-1x1x1_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014093976541942979
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-1x1x1_igemm_w32_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973126854939,
+        "max_abs": 0.013493537902832031,
+        "non_finite": 0,
+        "ref_norm": 132.54341885688766,
+        "rel_l2": 0.0023186828966730347
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-1x1x1_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014093976541942979
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-1x1x1_igemm_w64_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973126854939,
+        "max_abs": 0.013493537902832031,
+        "non_finite": 0,
+        "ref_norm": 132.54341885688766,
+        "rel_l2": 0.0023186828966730347
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-1x1x1_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014093976541942979
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-1x1x1_igemm_ws_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973126854939,
+        "max_abs": 0.013493537902832031,
+        "non_finite": 0,
+        "ref_norm": 132.54341885688766,
+        "rel_l2": 0.0023186828966730347
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-1x1x1_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014093976541942979
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-1x1x1_igemm_ws2_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973126854939,
+        "max_abs": 0.013493537902832031,
+        "non_finite": 0,
+        "ref_norm": 132.54341885688766,
+        "rel_l2": 0.0023186828966730347
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-1x1x1_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014093976541942979
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-1x1x1_igemm_tma_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973126854939,
+        "max_abs": 0.013493537902832031,
+        "non_finite": 0,
+        "ref_norm": 132.54341885688766,
+        "rel_l2": 0.0023186828966730347
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-1x1x1_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014093976541942979
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-1x1x1_igemm_tma_p_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973126854939,
+        "max_abs": 0.013493537902832031,
+        "non_finite": 0,
+        "ref_norm": 132.54341885688766,
+        "rel_l2": 0.0023186828966730347
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-1x1x1_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014093976541942979
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-1x1x1_igemm_bias_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999990672935366,
+        "max_abs": 0.013493537902832031,
+        "non_finite": 0,
+        "ref_norm": 225.01494850095244,
+        "rel_l2": 0.0013658037290011445
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-1x1x1_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007959156774245968
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_small-1x1x1",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 0.041979,
+        "cudnn_bf16_ms_min": 0.040579,
+        "gflop": 0.00110592,
+        "igemm_bias_ms": 0.034888999999999996,
+        "igemm_bias_ms_min": 0.03422,
+        "igemm_ms": 0.035519999999999996,
+        "igemm_ms_min": 0.034440000000000005,
+        "igemm_probe_dense_ms": 0.032690000000000004,
+        "igemm_probe_dense_ms_min": 0.01819,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 0.01859,
+        "igemm_probe_noload_ms_min": 0.01738,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 0.034910000000000004,
+        "igemm_tma_ms_min": 0.033979,
+        "igemm_tma_p_ms": 0.034530000000000005,
+        "igemm_tma_p_ms_min": 0.0339,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 0.033669,
+        "igemm_tma_probe_noepi_ms_min": 0.03228,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 0.034589999999999996,
+        "igemm_w32_ms_min": 0.03265,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 0.03548,
+        "igemm_w64_ms_min": 0.03338,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 0.03527,
+        "igemm_ws2_ms_min": 0.03367,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 0.037790000000000004,
+        "igemm_ws_ms_min": 0.036029,
+        "igemm_ws_probe_noepi_ms": 0.03715,
+        "igemm_ws_probe_noepi_ms_min": 0.035059,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.8461373543914813,
+        "unfold_lt_ms": 0.02408,
+        "unfold_lt_ms_min": 0.022019999999999998,
+        "unfold_lt_x_cudnn": 0.5736201434050359,
+        "w_shape": [
+          40,
+          64,
+          1,
+          1,
+          1
+        ],
+        "x_shape": [
+          1,
+          64,
+          2,
+          9,
+          12
+        ],
+        "y_shape": [
+          1,
+          40,
+          2,
+          9,
+          12
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-shortcut-1x1x1_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408355791769077
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-shortcut-1x1x1_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408355791769077
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-shortcut-1x1x1_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408355791769077
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-shortcut-1x1x1_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408355791769077
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-shortcut-1x1x1_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408355791769077
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-shortcut-1x1x1_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408355791769077
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-shortcut-1x1x1_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408355791769077
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-shortcut-1x1x1_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408355791769077
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-shortcut-1x1x1_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.000785648608780713
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_wan-shortcut-1x1x1",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 0.119919,
+        "cudnn_bf16_ms_min": 0.116629,
+        "gflop": 5.52075264,
+        "igemm_bias_ms": 0.154659,
+        "igemm_bias_ms_min": 0.12347899999999999,
+        "igemm_ms": 0.150819,
+        "igemm_ms_min": 0.114299,
+        "igemm_probe_dense_ms": 0.149579,
+        "igemm_probe_dense_ms_min": 0.11149,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 0.133279,
+        "igemm_probe_noload_ms_min": 0.099879,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 0.155339,
+        "igemm_tma_ms_min": 0.11585,
+        "igemm_tma_p_ms": 0.149439,
+        "igemm_tma_p_ms_min": 0.11200900000000001,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 0.148199,
+        "igemm_tma_probe_noepi_ms_min": 0.104519,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 0.15196900000000002,
+        "igemm_w32_ms_min": 0.113289,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 0.151939,
+        "igemm_w64_ms_min": 0.11113899999999999,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 0.172538,
+        "igemm_ws2_ms_min": 0.140929,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 0.226018,
+        "igemm_ws_ms_min": 0.178219,
+        "igemm_ws_probe_noepi_ms": 0.221258,
+        "igemm_ws_probe_noepi_ms_min": 0.17310799999999998,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 1.2576739299026845,
+        "unfold_lt_ms": 0.239868,
+        "unfold_lt_ms_min": 0.23741800000000002,
+        "unfold_lt_x_cudnn": 2.000250168863983,
+        "w_shape": [
+          192,
+          384,
+          1,
+          1,
+          1
+        ],
+        "x_shape": [
+          2,
+          384,
+          3,
+          60,
+          104
+        ],
+        "y_shape": [
+          2,
+          192,
+          3,
+          60,
+          104
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-timeconv_cudnn_bf16_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999959261885393,
+        "max_abs": 0.02252054214477539,
+        "non_finite": 0,
+        "ref_norm": 134.68306601809516,
+        "rel_l2": 0.002855730667119754
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-timeconv_unfold_lt_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973042430564,
+        "max_abs": 0.01550203561782837,
+        "non_finite": 0,
+        "ref_norm": 134.68306601809516,
+        "rel_l2": 0.0023233292764762
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-timeconv_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0013972762736820606
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-timeconv_igemm_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973042417002,
+        "max_abs": 0.015502095222473145,
+        "non_finite": 0,
+        "ref_norm": 134.68306601809516,
+        "rel_l2": 0.0023233314273980975
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-timeconv_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001397274220841874
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-timeconv_igemm_w32_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973042417002,
+        "max_abs": 0.015502095222473145,
+        "non_finite": 0,
+        "ref_norm": 134.68306601809516,
+        "rel_l2": 0.0023233314273980975
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-timeconv_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001397274220841874
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-timeconv_igemm_w64_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973042417002,
+        "max_abs": 0.015502095222473145,
+        "non_finite": 0,
+        "ref_norm": 134.68306601809516,
+        "rel_l2": 0.0023233314273980975
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-timeconv_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001397274220841874
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-timeconv_igemm_ws_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973042417002,
+        "max_abs": 0.015502095222473145,
+        "non_finite": 0,
+        "ref_norm": 134.68306601809516,
+        "rel_l2": 0.0023233314273980975
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-timeconv_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001397274220841874
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-timeconv_igemm_ws2_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973042417002,
+        "max_abs": 0.015502095222473145,
+        "non_finite": 0,
+        "ref_norm": 134.68306601809516,
+        "rel_l2": 0.0023233314273980975
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-timeconv_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001397274220841874
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-timeconv_igemm_tma_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973042417002,
+        "max_abs": 0.015502095222473145,
+        "non_finite": 0,
+        "ref_norm": 134.68306601809516,
+        "rel_l2": 0.0023233314273980975
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-timeconv_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001397274220841874
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-timeconv_igemm_tma_p_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999973042417002,
+        "max_abs": 0.015502095222473145,
+        "non_finite": 0,
+        "ref_norm": 134.68306601809516,
+        "rel_l2": 0.0023233314273980975
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-timeconv_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001397274220841874
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-timeconv_igemm_bias_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999991008272834,
+        "max_abs": 0.015502095222473145,
+        "non_finite": 0,
+        "ref_norm": 233.23788632788177,
+        "rel_l2": 0.0013416064408680363
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-timeconv_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007812282572057853
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_small-timeconv",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 0.05778,
+        "cudnn_bf16_ms_min": 0.05574,
+        "gflop": 0.00172032,
+        "igemm_bias_ms": 0.02629,
+        "igemm_bias_ms_min": 0.02446,
+        "igemm_ms": 0.02664,
+        "igemm_ms_min": 0.02567,
+        "igemm_probe_dense_ms": 0.02579,
+        "igemm_probe_dense_ms_min": 0.02469,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 0.025859,
+        "igemm_probe_noload_ms_min": 0.0249,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": false,
+        "igemm_tma_ms": 0.02638,
+        "igemm_tma_ms_min": 0.02536,
+        "igemm_tma_p_ms": 0.0262,
+        "igemm_tma_p_ms_min": 0.02527,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 0.02618,
+        "igemm_tma_probe_noepi_ms_min": 0.02529,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "w32",
+        "igemm_w32_ms": 0.0263,
+        "igemm_w32_ms_min": 0.02558,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 0.02667,
+        "igemm_w64_ms_min": 0.02527,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 0.026489,
+        "igemm_ws2_ms_min": 0.02455,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 0.03981,
+        "igemm_ws_ms_min": 0.02843,
+        "igemm_ws_probe_noepi_ms": 0.03201,
+        "igemm_ws_probe_noepi_ms_min": 0.02626,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.4610591900311527,
+        "unfold_lt_ms": 0.03028,
+        "unfold_lt_ms_min": 0.02962,
+        "unfold_lt_x_cudnn": 0.5240567670474213,
+        "w_shape": [
+          64,
+          32,
+          3,
+          1,
+          1
+        ],
+        "x_shape": [
+          1,
+          32,
+          6,
+          5,
+          7
+        ],
+        "y_shape": [
+          1,
+          64,
+          4,
+          5,
+          7
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-nopad_cudnn_bf16_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999957813857279,
+        "max_abs": 0.020791053771972656,
+        "non_finite": 0,
+        "ref_norm": 100.16832580009324,
+        "rel_l2": 0.002905852764599877
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-nopad_unfold_lt_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999971495625961,
+        "max_abs": 0.011657625436782837,
+        "non_finite": 0,
+        "ref_norm": 100.16832580009324,
+        "rel_l2": 0.0023899956984419243
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-nopad_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001386236814469593
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-nopad_igemm_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999971495611838,
+        "max_abs": 0.011657088994979858,
+        "non_finite": 0,
+        "ref_norm": 100.16832580009324,
+        "rel_l2": 0.0023899880261498948
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-nopad_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0013862361432678048
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-nopad_igemm_w32_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999971495611838,
+        "max_abs": 0.011657088994979858,
+        "non_finite": 0,
+        "ref_norm": 100.16832580009324,
+        "rel_l2": 0.0023899880261498948
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-nopad_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0013862361432678048
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-nopad_igemm_w64_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999971495611838,
+        "max_abs": 0.011657088994979858,
+        "non_finite": 0,
+        "ref_norm": 100.16832580009324,
+        "rel_l2": 0.0023899880261498948
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-nopad_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0013862361432678048
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-nopad_igemm_ws_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999971495611838,
+        "max_abs": 0.011657088994979858,
+        "non_finite": 0,
+        "ref_norm": 100.16832580009324,
+        "rel_l2": 0.0023899880261498948
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-nopad_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0013862361432678048
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-nopad_igemm_ws2_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999971495611838,
+        "max_abs": 0.011657088994979858,
+        "non_finite": 0,
+        "ref_norm": 100.16832580009324,
+        "rel_l2": 0.0023899880261498948
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-nopad_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0013862361432678048
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-nopad_igemm_tma_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999971495611838,
+        "max_abs": 0.011657088994979858,
+        "non_finite": 0,
+        "ref_norm": 100.16832580009324,
+        "rel_l2": 0.0023899880261498948
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-nopad_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0013862361432678048
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-nopad_igemm_tma_p_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999971495611838,
+        "max_abs": 0.011657088994979858,
+        "non_finite": 0,
+        "ref_norm": 100.16832580009324,
+        "rel_l2": 0.0023899880261498948
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-nopad_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0013862361432678048
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-nopad_igemm_bias_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.999998994286215,
+        "max_abs": 0.011657118797302246,
+        "non_finite": 0,
+        "ref_norm": 168.76936970551648,
+        "rel_l2": 0.0014185101466717216
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-nopad_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007969672365426895
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_small-nopad",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 0.05697,
+        "cudnn_bf16_ms_min": 0.055779,
+        "gflop": 0.00653184,
+        "igemm_bias_ms": 0.046889,
+        "igemm_bias_ms_min": 0.04507,
+        "igemm_ms": 0.04688,
+        "igemm_ms_min": 0.03831,
+        "igemm_probe_dense_ms": 0.042899,
+        "igemm_probe_dense_ms_min": 0.04177,
+        "igemm_probe_dense_splits": 2,
+        "igemm_probe_noload_ms": 0.02749,
+        "igemm_probe_noload_ms_min": 0.02654,
+        "igemm_probe_noload_splits": 2,
+        "igemm_splits": 2,
+        "igemm_tma_eligible": false,
+        "igemm_tma_ms": 0.047778999999999995,
+        "igemm_tma_ms_min": 0.04576,
+        "igemm_tma_p_ms": 0.046709,
+        "igemm_tma_p_ms_min": 0.04536,
+        "igemm_tma_p_splits": 2,
+        "igemm_tma_probe_noepi_ms": 0.051479,
+        "igemm_tma_probe_noepi_ms_min": 0.045869,
+        "igemm_tma_probe_noepi_splits": 2,
+        "igemm_tma_splits": 2,
+        "igemm_variant": "w32",
+        "igemm_w32_ms": 0.048309,
+        "igemm_w32_ms_min": 0.045309999999999996,
+        "igemm_w32_splits": 2,
+        "igemm_w64_ms": 0.04999,
+        "igemm_w64_ms_min": 0.048909999999999995,
+        "igemm_w64_splits": 2,
+        "igemm_ws2_ms": 0.046220000000000004,
+        "igemm_ws2_ms_min": 0.044808999999999995,
+        "igemm_ws2_splits": 2,
+        "igemm_ws_ms": 0.056509,
+        "igemm_ws_ms_min": 0.054599999999999996,
+        "igemm_ws_probe_noepi_ms": 0.055639,
+        "igemm_ws_probe_noepi_ms_min": 0.05427,
+        "igemm_ws_probe_noepi_splits": 2,
+        "igemm_ws_splits": 2,
+        "igemm_x_cudnn": 0.8228892399508513,
+        "unfold_lt_ms": 0.03005,
+        "unfold_lt_ms_min": 0.02809,
+        "unfold_lt_x_cudnn": 0.5274705985606459,
+        "w_shape": [
+          40,
+          24,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          1,
+          24,
+          5,
+          8,
+          9
+        ],
+        "y_shape": [
+          1,
+          40,
+          3,
+          6,
+          7
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-384x3x30x52_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001410284567743421
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-384x3x30x52_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014102864442198178
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-384x3x30x52_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014102869509256552
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-384x3x30x52_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014102869509256552
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-384x3x30x52_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014102869509256552
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-384x3x30x52_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014102869509256552
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-384x3x30x52_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014102864442198178
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-384x3x30x52_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014102864442198178
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-384x3x30x52_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007726188975186138
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_bench-384x3x30x52",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 0.136389,
+        "cudnn_bf16_ms_min": 0.13217900000000002,
+        "gflop": 12.42169344,
+        "igemm_bias_ms": 0.163699,
+        "igemm_bias_ms_min": 0.161419,
+        "igemm_ms": 0.163689,
+        "igemm_ms_min": 0.160809,
+        "igemm_probe_dense_ms": 0.16405799999999998,
+        "igemm_probe_dense_ms_min": 0.161748,
+        "igemm_probe_dense_splits": 16,
+        "igemm_probe_noload_ms": 0.147399,
+        "igemm_probe_noload_ms_min": 0.14556899999999998,
+        "igemm_probe_noload_splits": 16,
+        "igemm_splits": 16,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 0.162798,
+        "igemm_tma_ms_min": 0.15964899999999999,
+        "igemm_tma_p_ms": 0.15956900000000002,
+        "igemm_tma_p_ms_min": 0.15637800000000002,
+        "igemm_tma_p_splits": 16,
+        "igemm_tma_probe_noepi_ms": 0.15038900000000002,
+        "igemm_tma_probe_noepi_ms_min": 0.146839,
+        "igemm_tma_probe_noepi_splits": 16,
+        "igemm_tma_splits": 16,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 0.171949,
+        "igemm_w32_ms_min": 0.168638,
+        "igemm_w32_splits": 16,
+        "igemm_w64_ms": 0.173258,
+        "igemm_w64_ms_min": 0.16738899999999998,
+        "igemm_w64_splits": 16,
+        "igemm_ws2_ms": 0.20144800000000002,
+        "igemm_ws2_ms_min": 0.198029,
+        "igemm_ws2_splits": 16,
+        "igemm_ws_ms": 0.27710799999999997,
+        "igemm_ws_ms_min": 0.273847,
+        "igemm_ws_probe_noepi_ms": 0.25974800000000003,
+        "igemm_ws_probe_noepi_ms_min": 0.25479799999999997,
+        "igemm_ws_probe_noepi_splits": 16,
+        "igemm_ws_splits": 16,
+        "igemm_x_cudnn": 1.2001627697248312,
+        "unfold_lt_ms": 0.283978,
+        "unfold_lt_ms_min": 0.280408,
+        "unfold_lt_x_cudnn": 2.0821180593742894,
+        "w_shape": [
+          384,
+          384,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          1,
+          384,
+          3,
+          30,
+          52
+        ],
+        "y_shape": [
+          1,
+          384,
+          1,
+          30,
+          52
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-192x6x120x208_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089497912573698
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-192x6x120x208_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089497912573698
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-192x6x120x208_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089497912573698
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-192x6x120x208_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089497912573698
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-192x6x120x208_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089497912573698
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-192x6x120x208_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089497912573698
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-192x6x120x208_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089497912573698
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-192x6x120x208_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089497912573698
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-192x6x120x208_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007838033753951566
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_bench-192x6x120x208",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 1.0304209999999998,
+        "cudnn_bf16_ms_min": 1.022022,
+        "gflop": 198.74709504,
+        "igemm_bias_ms": 0.9767020000000001,
+        "igemm_bias_ms_min": 0.956812,
+        "igemm_ms": 1.022771,
+        "igemm_ms_min": 1.000912,
+        "igemm_probe_dense_ms": 1.058902,
+        "igemm_probe_dense_ms_min": 1.056601,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 0.866233,
+        "igemm_probe_noload_ms_min": 0.858213,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 0.9819530000000001,
+        "igemm_tma_ms_min": 0.961402,
+        "igemm_tma_p_ms": 0.9761420000000001,
+        "igemm_tma_p_ms_min": 0.969812,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 1.012682,
+        "igemm_tma_probe_noepi_ms_min": 0.995372,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 1.210811,
+        "igemm_w32_ms_min": 1.20631,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 1.24371,
+        "igemm_w64_ms_min": 1.23271,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 1.7277259999999999,
+        "igemm_ws2_ms_min": 1.657127,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 2.969986,
+        "igemm_ws_ms_min": 2.940116,
+        "igemm_ws_probe_noepi_ms": 2.901286,
+        "igemm_ws_probe_noepi_ms_min": 2.8884570000000003,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.9925758500651678,
+        "unfold_lt_ms": 5.922721,
+        "unfold_lt_ms_min": 5.897391,
+        "unfold_lt_x_cudnn": 5.747865192964818,
+        "w_shape": [
+          192,
+          192,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          1,
+          192,
+          6,
+          120,
+          208
+        ],
+        "y_shape": [
+          1,
+          192,
+          4,
+          120,
+          208
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-96x6x240x416_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014087480545908915
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-96x6x240x416_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014087480545908915
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-96x6x240x416_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014087480545908915
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-96x6x240x416_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014087480545908915
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-96x6x240x416_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014087480545908915
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-96x6x240x416_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014087480545908915
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-96x6x240x416_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014087480545908915
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-96x6x240x416_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014087480545908915
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_bench-96x6x240x416_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007886792149382315
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_bench-96x6x240x416",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 1.566597,
+        "cudnn_bf16_ms_min": 1.558317,
+        "gflop": 198.74709504,
+        "igemm_bias_ms": 1.428198,
+        "igemm_bias_ms_min": 1.4221080000000001,
+        "igemm_ms": 1.437909,
+        "igemm_ms_min": 1.431258,
+        "igemm_probe_dense_ms": 1.30501,
+        "igemm_probe_dense_ms_min": 1.29925,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 1.1260700000000001,
+        "igemm_probe_noload_ms_min": 1.121221,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": false,
+        "igemm_tma_ms": 1.4400190000000002,
+        "igemm_tma_ms_min": 1.4203379999999999,
+        "igemm_tma_p_ms": 1.422068,
+        "igemm_tma_p_ms_min": 1.415179,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 1.446658,
+        "igemm_tma_probe_noepi_ms_min": 1.419808,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "w32",
+        "igemm_w32_ms": 1.429148,
+        "igemm_w32_ms_min": 1.420468,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 1.434648,
+        "igemm_w64_ms_min": 1.4291779999999998,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 1.895474,
+        "igemm_ws2_ms_min": 1.8903240000000001,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 3.100715,
+        "igemm_ws_ms_min": 3.084825,
+        "igemm_ws_probe_noepi_ms": 3.007826,
+        "igemm_ws_probe_noepi_ms_min": 2.991035,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.9178550705765427,
+        "unfold_lt_ms": 11.838052999999999,
+        "unfold_lt_ms_min": 11.568905,
+        "unfold_lt_x_cudnn": 7.556540067420018,
+        "w_shape": [
+          96,
+          96,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          1,
+          96,
+          6,
+          240,
+          416
+        ],
+        "y_shape": [
+          1,
+          96,
+          4,
+          240,
+          416
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-1024-s1_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014094023232624185
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-1024-s1_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014094023232624185
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-1024-s1_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014094023232624185
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-1024-s1_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014094023232624185
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-1024-s1_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014094023232624185
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-1024-s1_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014094023232624185
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-1024-s1_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014094023232624185
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-1024-s1_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014094023232624185
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-1024-s1_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007794999157849212
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_wan22-1024-s1",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 4.737852,
+        "cudnn_bf16_ms_min": 4.712582,
+        "gflop": 1594.50660864,
+        "igemm_bias_ms": 4.765441,
+        "igemm_bias_ms_min": 4.730661,
+        "igemm_ms": 4.6979109999999995,
+        "igemm_ms_min": 4.6879219999999995,
+        "igemm_probe_dense_ms": 5.6260140000000005,
+        "igemm_probe_dense_ms_min": 5.597824,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 4.536783,
+        "igemm_probe_noload_ms_min": 4.515084,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 4.703551,
+        "igemm_tma_ms_min": 4.684291,
+        "igemm_tma_p_ms": 4.795901,
+        "igemm_tma_p_ms_min": 4.776861,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 4.675772,
+        "igemm_tma_probe_noepi_ms_min": 4.6531020000000005,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 6.2037189999999995,
+        "igemm_w32_ms_min": 6.14135,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 6.067430000000001,
+        "igemm_w64_ms_min": 6.04336,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 8.982937,
+        "igemm_ws2_ms_min": 8.962427,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 16.536974999999998,
+        "igemm_ws_ms_min": 16.518455000000003,
+        "igemm_ws_probe_noepi_ms": 16.213466999999998,
+        "igemm_ws_probe_noepi_ms_min": 16.190108000000002,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.9915698084279542,
+        "unfold_lt_ms": 11.192099,
+        "unfold_lt_ms_min": 11.179378999999999,
+        "unfold_lt_x_cudnn": 2.362272818990547,
+        "w_shape": [
+          1024,
+          1024,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          1,
+          1024,
+          4,
+          88,
+          160
+        ],
+        "y_shape": [
+          1,
+          1024,
+          2,
+          88,
+          160
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-512-s2_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089060683947078
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-512-s2_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089060683947078
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-512-s2_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089060683947078
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-512-s2_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089060683947078
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-512-s2_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089060683947078
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-512-s2_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089060683947078
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-512-s2_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089060683947078
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-512-s2_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089060683947078
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-512-s2_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.000781253381161772
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_wan22-512-s2",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 5.145018,
+        "cudnn_bf16_ms_min": 5.138228,
+        "gflop": 1594.50660864,
+        "igemm_bias_ms": 4.87067,
+        "igemm_bias_ms_min": 4.830391,
+        "igemm_ms": 4.766921,
+        "igemm_ms_min": 4.7236910000000005,
+        "igemm_probe_dense_ms": 5.650914,
+        "igemm_probe_dense_ms_min": 5.628794,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 4.543593,
+        "igemm_probe_noload_ms_min": 4.528283,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 4.791441,
+        "igemm_tma_ms_min": 4.750661,
+        "igemm_tma_p_ms": 4.9079500000000005,
+        "igemm_tma_p_ms_min": 4.849721000000001,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 4.696972,
+        "igemm_tma_probe_noepi_ms_min": 4.671642,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 6.3293289999999995,
+        "igemm_w32_ms_min": 6.290208000000001,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 6.281508,
+        "igemm_w64_ms_min": 6.261339,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 8.785649,
+        "igemm_ws2_ms_min": 8.765309,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 15.964239000000001,
+        "igemm_ws_ms_min": 15.955589999999999,
+        "igemm_ws_probe_noepi_ms": 15.634132,
+        "igemm_ws_probe_noepi_ms_min": 15.603193,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.9265120160901283,
+        "unfold_lt_ms": 18.218481,
+        "unfold_lt_ms_min": 18.205032,
+        "unfold_lt_x_cudnn": 3.540994608765217,
+        "w_shape": [
+          512,
+          512,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          1,
+          512,
+          4,
+          176,
+          320
+        ],
+        "y_shape": [
+          1,
+          512,
+          2,
+          176,
+          320
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-256-s3-halfw_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089010600520301
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-256-s3-halfw_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089010600520301
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-256-s3-halfw_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089010600520301
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-256-s3-halfw_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089010600520301
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-256-s3-halfw_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089010600520301
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-256-s3-halfw_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089010600520301
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-256-s3-halfw_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089010600520301
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-256-s3-halfw_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089010600520301
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-256-s3-halfw_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007848116149221434
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_wan22-256-s3-halfw",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 3.293063,
+        "cudnn_bf16_ms_min": 3.2753729999999996,
+        "gflop": 797.25330432,
+        "igemm_bias_ms": 2.859897,
+        "igemm_bias_ms_min": 2.8526469999999997,
+        "igemm_ms": 2.852607,
+        "igemm_ms_min": 2.8261369999999997,
+        "igemm_probe_dense_ms": 3.205044,
+        "igemm_probe_dense_ms_min": 3.187874,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 2.6883879999999998,
+        "igemm_probe_noload_ms_min": 2.670709,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 2.852996,
+        "igemm_tma_ms_min": 2.826848,
+        "igemm_tma_p_ms": 2.838966,
+        "igemm_tma_p_ms_min": 2.8150570000000004,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 2.7816870000000002,
+        "igemm_tma_probe_noepi_ms_min": 2.752847,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 3.534051,
+        "igemm_w32_ms_min": 3.5055910000000003,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 3.579641,
+        "igemm_w64_ms_min": 3.5515809999999997,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 4.8556099999999995,
+        "igemm_ws2_ms_min": 4.828911,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 8.446641,
+        "igemm_ws_ms_min": 8.426511,
+        "igemm_ws_probe_noepi_ms": 8.232203,
+        "igemm_ws_probe_noepi_ms_min": 8.210954,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.8662473205037377,
+        "unfold_lt_ms": 17.136191,
+        "unfold_lt_ms_min": 17.117241,
+        "unfold_lt_x_cudnn": 5.203724010138889,
+        "w_shape": [
+          256,
+          256,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          1,
+          256,
+          4,
+          352,
+          320
+        ],
+        "y_shape": [
+          1,
+          256,
+          2,
+          352,
+          320
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan21-96-halfw_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408923308856253
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan21-96-halfw_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408923308856253
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan21-96-halfw_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408923308856253
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan21-96-halfw_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408923308856253
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan21-96-halfw_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408923308856253
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan21-96-halfw_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408923308856253
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan21-96-halfw_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408923308856253
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan21-96-halfw_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408923308856253
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan21-96-halfw_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007893087524310994
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_wan21-96-halfw",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 1.685056,
+        "cudnn_bf16_ms_min": 1.677216,
+        "gflop": 198.74709504,
+        "igemm_bias_ms": 1.5271480000000002,
+        "igemm_bias_ms_min": 1.517738,
+        "igemm_ms": 1.548508,
+        "igemm_ms_min": 1.529517,
+        "igemm_probe_dense_ms": 1.399569,
+        "igemm_probe_dense_ms_min": 1.394369,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 1.21609,
+        "igemm_probe_noload_ms_min": 1.20996,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": false,
+        "igemm_tma_ms": 1.530137,
+        "igemm_tma_ms_min": 1.509177,
+        "igemm_tma_p_ms": 1.541058,
+        "igemm_tma_p_ms_min": 1.514168,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 1.511828,
+        "igemm_tma_probe_noepi_ms_min": 1.506468,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "w32",
+        "igemm_w32_ms": 1.516177,
+        "igemm_w32_ms_min": 1.506498,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 1.5257669999999999,
+        "igemm_w64_ms_min": 1.5167570000000001,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 1.999593,
+        "igemm_ws2_ms_min": 1.9871340000000002,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 3.195964,
+        "igemm_ws_ms_min": 3.168984,
+        "igemm_ws_probe_noepi_ms": 3.0930340000000003,
+        "igemm_ws_probe_noepi_ms_min": 3.061195,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.9189653044171825,
+        "unfold_lt_ms": 11.586635,
+        "unfold_lt_ms_min": 11.571806,
+        "unfold_lt_x_cudnn": 6.876112722663223,
+        "w_shape": [
+          96,
+          96,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          1,
+          96,
+          4,
+          480,
+          416
+        ],
+        "y_shape": [
+          1,
+          96,
+          2,
+          480,
+          416
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-timeconv_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014083996407556973
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-timeconv_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014083996407556973
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-timeconv_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014084004738318511
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-timeconv_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014084004738318511
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-timeconv_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014084004738318511
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-timeconv_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014084004738318511
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-timeconv_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014083996407556973
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-timeconv_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014083996407556973
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-timeconv_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007828798818404755
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_wan-timeconv",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 0.481446,
+        "cudnn_bf16_ms_min": 0.478536,
+        "gflop": 88.58370048,
+        "igemm_bias_ms": 0.40937599999999996,
+        "igemm_bias_ms_min": 0.404936,
+        "igemm_ms": 0.410597,
+        "igemm_ms_min": 0.403547,
+        "igemm_probe_dense_ms": 0.519235,
+        "igemm_probe_dense_ms_min": 0.516086,
+        "igemm_probe_dense_splits": 2,
+        "igemm_probe_noload_ms": 0.43245700000000004,
+        "igemm_probe_noload_ms_min": 0.42852599999999996,
+        "igemm_probe_noload_splits": 2,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 0.408926,
+        "igemm_tma_ms_min": 0.404366,
+        "igemm_tma_p_ms": 0.408606,
+        "igemm_tma_p_ms_min": 0.404737,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 0.429076,
+        "igemm_tma_probe_noepi_ms_min": 0.42558599999999996,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 0.556535,
+        "igemm_w32_ms_min": 0.5526249999999999,
+        "igemm_w32_splits": 2,
+        "igemm_w64_ms": 0.556305,
+        "igemm_w64_ms_min": 0.551756,
+        "igemm_w64_splits": 2,
+        "igemm_ws2_ms": 0.7273740000000001,
+        "igemm_ws2_ms_min": 0.723094,
+        "igemm_ws2_splits": 2,
+        "igemm_ws_ms": 1.152471,
+        "igemm_ws_ms_min": 1.1483610000000002,
+        "igemm_ws_probe_noepi_ms": 1.1218409999999999,
+        "igemm_ws_probe_noepi_ms_min": 1.119691,
+        "igemm_ws_probe_noepi_splits": 2,
+        "igemm_ws_splits": 2,
+        "igemm_x_cudnn": 0.8528412324538993,
+        "unfold_lt_ms": 0.6251549999999999,
+        "unfold_lt_ms_min": 0.613905,
+        "unfold_lt_x_cudnn": 1.2984945352126718,
+        "w_shape": [
+          2048,
+          1024,
+          3,
+          1,
+          1
+        ],
+        "x_shape": [
+          1,
+          1024,
+          4,
+          44,
+          80
+        ],
+        "y_shape": [
+          1,
+          2048,
+          2,
+          44,
+          80
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-resample2d_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408791223755073
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-resample2d_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408791223755073
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-resample2d_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408791223755073
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-resample2d_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408791223755073
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-resample2d_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408791223755073
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-resample2d_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408791223755073
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-resample2d_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408791223755073
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-resample2d_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408791223755073
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-resample2d_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007838235577323716
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan-resample2d_igemm_2d_as_3d_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408791223755073
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_wan-resample2d",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 1.689807,
+        "cudnn_bf16_ms_min": 1.6278169999999998,
+        "gflop": 264.99612672,
+        "igemm_2d_as_3d_ms": 1.4826679999999999,
+        "igemm_2d_as_3d_ms_min": 1.472658,
+        "igemm_bias_ms": 1.492768,
+        "igemm_bias_ms_min": 1.477298,
+        "igemm_ms": 1.5119580000000001,
+        "igemm_ms_min": 1.494237,
+        "igemm_probe_dense_ms": 1.632917,
+        "igemm_probe_dense_ms_min": 1.622897,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 1.389708,
+        "igemm_probe_noload_ms_min": 1.380788,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 1.494568,
+        "igemm_tma_ms_min": 1.4896580000000001,
+        "igemm_tma_p_ms": 1.480318,
+        "igemm_tma_p_ms_min": 1.468488,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 1.436638,
+        "igemm_tma_probe_noepi_ms_min": 1.424509,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 1.768386,
+        "igemm_w32_ms_min": 1.760406,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 1.786246,
+        "igemm_w64_ms_min": 1.782526,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 2.394521,
+        "igemm_ws2_ms_min": 2.3813910000000003,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 4.002607,
+        "igemm_ws_ms_min": 3.9808179999999997,
+        "igemm_ws_probe_noepi_ms": 3.872659,
+        "igemm_ws_probe_noepi_ms_min": 3.8597580000000002,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.8947518858662558,
+        "unfold_lt_ms": 7.701778,
+        "unfold_lt_ms_min": 7.677436999999999,
+        "unfold_lt_x_cudnn": 4.557785593265977,
+        "w_shape": [
+          192,
+          384,
+          3,
+          3
+        ],
+        "x_shape": [
+          8,
+          384,
+          120,
+          208
+        ],
+        "y_shape": [
+          8,
+          192,
+          120,
+          208
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d-n160_cudnn_bf16_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999958807495036,
+        "max_abs": 0.02036571502685547,
+        "non_finite": 0,
+        "ref_norm": 320.1730845157463,
+        "rel_l2": 0.0028703348431151528
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d-n160_unfold_lt_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972436555764,
+        "max_abs": 0.014526844024658203,
+        "non_finite": 0,
+        "ref_norm": 320.1730845157463,
+        "rel_l2": 0.002348106169461463
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d-n160_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014040013909054553
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d-n160_igemm_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972436525356,
+        "max_abs": 0.01452779769897461,
+        "non_finite": 0,
+        "ref_norm": 320.1730845157463,
+        "rel_l2": 0.0023481038092315765
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d-n160_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014039996222664605
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d-n160_igemm_w32_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972436552037,
+        "max_abs": 0.014526844024658203,
+        "non_finite": 0,
+        "ref_norm": 320.1730845157463,
+        "rel_l2": 0.0023481054206265983
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d-n160_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001404000907014667
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d-n160_igemm_w64_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972436552037,
+        "max_abs": 0.014526844024658203,
+        "non_finite": 0,
+        "ref_norm": 320.1730845157463,
+        "rel_l2": 0.0023481054206265983
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d-n160_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001404000907014667
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d-n160_igemm_ws_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972436552037,
+        "max_abs": 0.014526844024658203,
+        "non_finite": 0,
+        "ref_norm": 320.1730845157463,
+        "rel_l2": 0.0023481054206265983
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d-n160_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001404000907014667
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d-n160_igemm_ws2_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972436552037,
+        "max_abs": 0.014526844024658203,
+        "non_finite": 0,
+        "ref_norm": 320.1730845157463,
+        "rel_l2": 0.0023481054206265983
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d-n160_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001404000907014667
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d-n160_igemm_tma_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972436525356,
+        "max_abs": 0.01452779769897461,
+        "non_finite": 0,
+        "ref_norm": 320.1730845157463,
+        "rel_l2": 0.0023481038092315765
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d-n160_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014039996222664605
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d-n160_igemm_tma_p_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972436525356,
+        "max_abs": 0.01452779769897461,
+        "non_finite": 0,
+        "ref_norm": 320.1730845157463,
+        "rel_l2": 0.0023481038092315765
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d-n160_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014039996222664605
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d-n160_igemm_bias_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999991483250618,
+        "max_abs": 0.014528274536132812,
+        "non_finite": 0,
+        "ref_norm": 576.0226760474167,
+        "rel_l2": 0.001305156498925192
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d-n160_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007492112212912517
+      }
+    },
+    {
+      "limits": {
+        "rel_l2": 0.005
+      },
+      "name": "conv_routes_small-2d-n160_igemm_2d_as_3d_vs_host",
+      "ok": true,
+      "values": {
+        "cosine": 0.9999972436525356,
+        "max_abs": 0.01452779769897461,
+        "non_finite": 0,
+        "ref_norm": 320.1730845157463,
+        "rel_l2": 0.0023481038092315765
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_small-2d-n160_igemm_2d_as_3d_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014039996222664605
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_small-2d-n160",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 0.048900000000000006,
+        "cudnn_bf16_ms_min": 0.047379000000000004,
+        "gflop": 0.0663552,
+        "igemm_2d_as_3d_ms": 0.038759,
+        "igemm_2d_as_3d_ms_min": 0.03816,
+        "igemm_bias_ms": 0.03957,
+        "igemm_bias_ms_min": 0.0384,
+        "igemm_ms": 0.038040000000000004,
+        "igemm_ms_min": 0.03729,
+        "igemm_probe_dense_ms": 0.038569000000000006,
+        "igemm_probe_dense_ms_min": 0.037319,
+        "igemm_probe_dense_splits": 2,
+        "igemm_probe_noload_ms": 0.035719999999999995,
+        "igemm_probe_noload_ms_min": 0.033429999999999994,
+        "igemm_probe_noload_splits": 2,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 0.03867,
+        "igemm_tma_ms_min": 0.038130000000000004,
+        "igemm_tma_p_ms": 0.03977,
+        "igemm_tma_p_ms_min": 0.037809999999999996,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 0.037410000000000006,
+        "igemm_tma_probe_noepi_ms_min": 0.035989,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 0.040599,
+        "igemm_w32_ms_min": 0.039349,
+        "igemm_w32_splits": 2,
+        "igemm_w64_ms": 0.041489000000000005,
+        "igemm_w64_ms_min": 0.04047,
+        "igemm_w64_splits": 2,
+        "igemm_ws2_ms": 0.040749,
+        "igemm_ws2_ms_min": 0.039189,
+        "igemm_ws2_splits": 2,
+        "igemm_ws_ms": 0.049829,
+        "igemm_ws_ms_min": 0.048579,
+        "igemm_ws_probe_noepi_ms": 0.04648,
+        "igemm_ws_probe_noepi_ms_min": 0.044639,
+        "igemm_ws_probe_noepi_splits": 2,
+        "igemm_ws_splits": 2,
+        "igemm_x_cudnn": 0.7779141104294478,
+        "unfold_lt_ms": 0.036239,
+        "unfold_lt_ms_min": 0.02556,
+        "unfold_lt_x_cudnn": 0.741083844580777,
+        "w_shape": [
+          160,
+          64,
+          3,
+          3
+        ],
+        "x_shape": [
+          2,
+          64,
+          9,
+          20
+        ],
+        "y_shape": [
+          2,
+          160,
+          9,
+          20
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-160_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408725745001304
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-160_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408725745001304
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-160_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408725745001304
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-160_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408725745001304
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-160_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408725745001304
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-160_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408725745001304
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-160_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408725745001304
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-160_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408725745001304
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-160_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007792253086307897
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-160_igemm_2d_as_3d_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408725745001304
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_wan22-resample2d-160",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 3.544301,
+        "cudnn_bf16_ms_min": 3.506701,
+        "gflop": 1063.00440576,
+        "igemm_2d_as_3d_ms": 3.268523,
+        "igemm_2d_as_3d_ms_min": 3.2585230000000003,
+        "igemm_bias_ms": 3.249094,
+        "igemm_bias_ms_min": 3.217463,
+        "igemm_ms": 3.2203739999999996,
+        "igemm_ms_min": 3.1969440000000002,
+        "igemm_probe_dense_ms": 3.821439,
+        "igemm_probe_dense_ms_min": 3.785959,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 3.072895,
+        "igemm_probe_noload_ms_min": 3.051025,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 3.229164,
+        "igemm_tma_ms_min": 3.1978940000000002,
+        "igemm_tma_p_ms": 3.267014,
+        "igemm_tma_p_ms_min": 3.230653,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 3.170394,
+        "igemm_tma_probe_noepi_ms_min": 3.146925,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 4.228076,
+        "igemm_w32_ms_min": 4.189646,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 4.244726,
+        "igemm_w64_ms_min": 4.224186,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 5.937442,
+        "igemm_ws2_ms_min": 5.921122,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 10.715663000000001,
+        "igemm_ws_ms_min": 10.696153,
+        "igemm_ws_probe_noepi_ms": 10.462295,
+        "igemm_ws_probe_noepi_ms_min": 10.430955,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.9086062385784953,
+        "unfold_lt_ms": 7.709127,
+        "unfold_lt_ms_min": 7.682278,
+        "unfold_lt_x_cudnn": 2.1750768346142157,
+        "w_shape": [
+          1024,
+          1024,
+          3,
+          3
+        ],
+        "x_shape": [
+          4,
+          1024,
+          88,
+          160
+        ],
+        "y_shape": [
+          4,
+          1024,
+          88,
+          160
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-320_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088782914385648
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-320_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088782914385648
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-320_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088782914385648
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-320_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088782914385648
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-320_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088782914385648
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-320_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088782914385648
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-320_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088782914385648
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-320_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088782914385648
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-320_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007811362792878231
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-320_igemm_2d_as_3d_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088782914385648
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_wan22-resample2d-320",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 27.548495,
+        "cudnn_bf16_ms_min": 27.382617,
+        "gflop": 8504.03524608,
+        "igemm_2d_as_3d_ms": 25.984388,
+        "igemm_2d_as_3d_ms_min": 25.850949,
+        "igemm_bias_ms": 25.968128,
+        "igemm_bias_ms_min": 25.876779,
+        "igemm_ms": 25.792069,
+        "igemm_ms_min": 25.560102,
+        "igemm_probe_dense_ms": 29.887506000000002,
+        "igemm_probe_dense_ms_min": 29.746448,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 23.468248,
+        "igemm_probe_noload_ms_min": 23.437099,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 25.82027,
+        "igemm_tma_ms_min": 25.395953,
+        "igemm_tma_p_ms": 25.869769,
+        "igemm_tma_p_ms_min": 25.657551,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 25.405793,
+        "igemm_tma_probe_noepi_ms_min": 25.147854000000002,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 33.313908000000005,
+        "igemm_w32_ms_min": 32.968331,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 32.336006,
+        "igemm_w64_ms_min": 32.207977,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 46.072444999999995,
+        "igemm_ws2_ms_min": 46.024675,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 83.94352500000001,
+        "igemm_ws_ms_min": 83.856386,
+        "igemm_ws_probe_noepi_ms": 82.11271,
+        "igemm_ws_probe_noepi_ms_min": 82.09826000000001,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.936242397270704,
+        "unfold_lt_ms": 60.981263,
+        "unfold_lt_ms_min": 60.959272,
+        "unfold_lt_x_cudnn": 2.2135968952205918,
+        "w_shape": [
+          1024,
+          1024,
+          3,
+          3
+        ],
+        "x_shape": [
+          8,
+          1024,
+          176,
+          320
+        ],
+        "y_shape": [
+          8,
+          1024,
+          176,
+          320
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-640_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088323229354302
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-640_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088323229354302
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-640_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088323229354302
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-640_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088323229354302
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-640_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088323229354302
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-640_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088323229354302
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-640_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088323229354302
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-640_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088323229354302
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-640_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007819624927960044
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_wan22-resample2d-640_igemm_2d_as_3d_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088323229354302
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_wan22-resample2d-640",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 17.469648,
+        "cudnn_bf16_ms_min": 17.431938000000002,
+        "gflop": 4252.01762304,
+        "igemm_2d_as_3d_ms": 15.407584,
+        "igemm_2d_as_3d_ms_min": 15.275905,
+        "igemm_bias_ms": 15.392833999999999,
+        "igemm_bias_ms_min": 15.337405,
+        "igemm_ms": 15.322235,
+        "igemm_ms_min": 15.022108,
+        "igemm_probe_dense_ms": 17.319339,
+        "igemm_probe_dense_ms_min": 17.125291,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 14.104595,
+        "igemm_probe_noload_ms_min": 14.074965,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 15.345905,
+        "igemm_tma_ms_min": 15.038767,
+        "igemm_tma_p_ms": 15.283745,
+        "igemm_tma_p_ms_min": 15.209546,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 14.861858999999999,
+        "igemm_tma_probe_noepi_ms_min": 14.624861,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 19.174164,
+        "igemm_w32_ms_min": 18.769297,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 18.459569,
+        "igemm_w64_ms_min": 18.128152,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 25.617261,
+        "igemm_ws2_ms_min": 25.577091,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 44.600776,
+        "igemm_ws_ms_min": 44.570136000000005,
+        "igemm_ws_probe_noepi_ms": 43.456476,
+        "igemm_ws_probe_noepi_ms_min": 43.419956,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.877077488911053,
+        "unfold_lt_ms": 50.294839,
+        "unfold_lt_ms_min": 50.26652,
+        "unfold_lt_x_cudnn": 2.8789841100404545,
+        "w_shape": [
+          512,
+          512,
+          3,
+          3
+        ],
+        "x_shape": [
+          4,
+          512,
+          352,
+          640
+        ],
+        "y_shape": [
+          4,
+          512,
+          352,
+          640
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-512_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089592123306676
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-512_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089592123306676
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-512_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089592123306676
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-512_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089592123306676
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-512_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089592123306676
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-512_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089592123306676
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-512_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089592123306676
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-512_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089592123306676
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-512_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007770016704621922
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_ltx-dec-512",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 3.258244,
+        "cudnn_bf16_ms_min": 3.2293830000000003,
+        "gflop": 1065.420324864,
+        "igemm_bias_ms": 3.179284,
+        "igemm_bias_ms_min": 3.146214,
+        "igemm_ms": 3.142544,
+        "igemm_ms_min": 3.112245,
+        "igemm_probe_dense_ms": 3.753729,
+        "igemm_probe_dense_ms_min": 3.73559,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 2.996026,
+        "igemm_probe_noload_ms_min": 2.9917149999999997,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 3.141035,
+        "igemm_tma_ms_min": 3.106925,
+        "igemm_tma_p_ms": 3.1948839999999996,
+        "igemm_tma_p_ms_min": 3.159914,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 3.094855,
+        "igemm_tma_probe_noepi_ms_min": 3.0722750000000003,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 4.248395,
+        "igemm_w32_ms_min": 4.190246,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 4.2435149999999995,
+        "igemm_w64_ms_min": 4.230106,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 5.899541999999999,
+        "igemm_ws2_ms_min": 5.874252,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 10.807471000000001,
+        "igemm_ws_ms_min": 10.788012,
+        "igemm_ws_probe_noepi_ms": 10.573044,
+        "igemm_ws_probe_noepi_ms_min": 10.543164,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.9644900750220058,
+        "unfold_lt_ms": 12.017292000000001,
+        "unfold_lt_ms_min": 11.971073,
+        "unfold_lt_x_cudnn": 3.6882725787264556,
+        "w_shape": [
+          512,
+          512,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          1,
+          512,
+          16,
+          56,
+          96
+        ],
+        "y_shape": [
+          1,
+          512,
+          14,
+          56,
+          96
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-256_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408758105857874
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-256_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408758105857874
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-256_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014087589812305256
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-256_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014087589812305256
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-256_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014087589812305256
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-256_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014087589812305256
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-256_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408758105857874
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-256_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.001408758105857874
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-256_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.000779624100475454
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_ltx-dec-256",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 0.9516519999999999,
+        "cudnn_bf16_ms_min": 0.949522,
+        "gflop": 266.355081216,
+        "igemm_bias_ms": 0.943842,
+        "igemm_bias_ms_min": 0.9348219999999999,
+        "igemm_ms": 0.9427220000000001,
+        "igemm_ms_min": 0.930902,
+        "igemm_probe_dense_ms": 1.110341,
+        "igemm_probe_dense_ms_min": 1.105401,
+        "igemm_probe_dense_splits": 2,
+        "igemm_probe_noload_ms": 0.914022,
+        "igemm_probe_noload_ms_min": 0.911212,
+        "igemm_probe_noload_splits": 2,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 0.937083,
+        "igemm_tma_ms_min": 0.930643,
+        "igemm_tma_p_ms": 0.940372,
+        "igemm_tma_p_ms_min": 0.9337030000000001,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 0.943202,
+        "igemm_tma_probe_noepi_ms_min": 0.938133,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 1.234269,
+        "igemm_w32_ms_min": 1.22845,
+        "igemm_w32_splits": 2,
+        "igemm_w64_ms": 1.250729,
+        "igemm_w64_ms_min": 1.2480390000000001,
+        "igemm_w64_splits": 2,
+        "igemm_ws2_ms": 1.704496,
+        "igemm_ws2_ms_min": 1.699856,
+        "igemm_ws2_splits": 2,
+        "igemm_ws_ms": 2.919976,
+        "igemm_ws_ms_min": 2.912366,
+        "igemm_ws_probe_noepi_ms": 2.843787,
+        "igemm_ws_probe_noepi_ms_min": 2.8311669999999998,
+        "igemm_ws_probe_noepi_splits": 2,
+        "igemm_ws_splits": 2,
+        "igemm_x_cudnn": 0.9906163177295904,
+        "unfold_lt_ms": 5.477125999999999,
+        "unfold_lt_ms_min": 5.449145,
+        "unfold_lt_x_cudnn": 5.755387473572272,
+        "w_shape": [
+          256,
+          256,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          1,
+          256,
+          16,
+          56,
+          96
+        ],
+        "y_shape": [
+          1,
+          256,
+          14,
+          56,
+          96
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-128_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089518327664921
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-128_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089518327664921
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-128_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089518327664921
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-128_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089518327664921
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-128_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089518327664921
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-128_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089518327664921
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-128_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089518327664921
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-128_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089518327664921
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-dec-128_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007841581261026029
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_ltx-dec-128",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 1.32825,
+        "cudnn_bf16_ms_min": 1.311939,
+        "gflop": 266.355081216,
+        "igemm_bias_ms": 1.159761,
+        "igemm_bias_ms_min": 1.15191,
+        "igemm_ms": 1.166191,
+        "igemm_ms_min": 1.1544809999999999,
+        "igemm_probe_dense_ms": 1.26113,
+        "igemm_probe_dense_ms_min": 1.2578699999999998,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 1.071821,
+        "igemm_probe_noload_ms_min": 1.0639219999999998,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 1.165351,
+        "igemm_tma_ms_min": 1.1512600000000002,
+        "igemm_tma_p_ms": 1.1582409999999999,
+        "igemm_tma_p_ms_min": 1.1464800000000002,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 1.1232499999999999,
+        "igemm_tma_probe_noepi_ms_min": 1.118631,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 1.379429,
+        "igemm_w32_ms_min": 1.3740189999999999,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 1.392549,
+        "igemm_w64_ms_min": 1.389908,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 1.8532449999999998,
+        "igemm_ws2_ms_min": 1.820206,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 3.060805,
+        "igemm_ws_ms_min": 3.053235,
+        "igemm_ws_probe_noepi_ms": 2.993186,
+        "igemm_ws_probe_noepi_ms_min": 2.971606,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.8779905891210239,
+        "unfold_lt_ms": 11.374848,
+        "unfold_lt_ms_min": 11.339868,
+        "unfold_lt_x_cudnn": 8.563785431959346,
+        "w_shape": [
+          128,
+          128,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          1,
+          128,
+          16,
+          112,
+          192
+        ],
+        "y_shape": [
+          1,
+          128,
+          14,
+          112,
+          192
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-1024_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014092892746848079
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-1024_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014090388985634025
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-1024_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089774408121663
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-1024_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089774408121663
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-1024_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089774408121663
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-1024_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014089774408121663
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-1024_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014090388985634025
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-1024_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014090388985634025
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-1024_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007830477893933436
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_ltx-1024",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 1.405679,
+        "cudnn_bf16_ms_min": 1.385968,
+        "gflop": 383.678152704,
+        "igemm_bias_ms": 1.6495259999999998,
+        "igemm_bias_ms_min": 1.640507,
+        "igemm_ms": 1.657706,
+        "igemm_ms_min": 1.639536,
+        "igemm_probe_dense_ms": 1.721405,
+        "igemm_probe_dense_ms_min": 1.7150159999999999,
+        "igemm_probe_dense_splits": 4,
+        "igemm_probe_noload_ms": 1.3980380000000001,
+        "igemm_probe_noload_ms_min": 1.391589,
+        "igemm_probe_noload_splits": 4,
+        "igemm_splits": 2,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 1.6513660000000001,
+        "igemm_tma_ms_min": 1.631756,
+        "igemm_tma_p_ms": 1.642566,
+        "igemm_tma_p_ms_min": 1.637487,
+        "igemm_tma_p_splits": 2,
+        "igemm_tma_probe_noepi_ms": 1.6830669999999999,
+        "igemm_tma_probe_noepi_ms_min": 1.675217,
+        "igemm_tma_probe_noepi_splits": 2,
+        "igemm_tma_splits": 2,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 1.854255,
+        "igemm_w32_ms_min": 1.842865,
+        "igemm_w32_splits": 4,
+        "igemm_w64_ms": 1.849294,
+        "igemm_w64_ms_min": 1.835995,
+        "igemm_w64_splits": 4,
+        "igemm_ws2_ms": 2.6003089999999998,
+        "igemm_ws2_ms_min": 2.586399,
+        "igemm_ws2_splits": 4,
+        "igemm_ws_ms": 4.491433000000001,
+        "igemm_ws_ms_min": 4.469753,
+        "igemm_ws_probe_noepi_ms": 4.4216940000000005,
+        "igemm_ws_probe_noepi_ms_min": 4.392814,
+        "igemm_ws_probe_noepi_splits": 4,
+        "igemm_ws_splits": 4,
+        "igemm_x_cudnn": 1.1792920005207448,
+        "unfold_lt_ms": 2.9791459999999996,
+        "unfold_lt_ms_min": 2.965366,
+        "unfold_lt_x_cudnn": 2.119364378353806,
+        "w_shape": [
+          1024,
+          1024,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          1,
+          1024,
+          16,
+          24,
+          24
+        ],
+        "y_shape": [
+          1,
+          1024,
+          14,
+          22,
+          22
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-up-4096_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088372542500082
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-up-4096_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088372542500082
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-up-4096_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088372542500082
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-up-4096_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088372542500082
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-up-4096_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088372542500082
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-up-4096_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088372542500082
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-up-4096_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088372542500082
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-up-4096_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014088372542500082
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-up-4096_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007822255500912776
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_ltx-up-4096",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 5.244038000000001,
+        "cudnn_bf16_ms_min": 5.218387,
+        "gflop": 1534.712610816,
+        "igemm_bias_ms": 6.1704799999999995,
+        "igemm_bias_ms_min": 6.139189,
+        "igemm_ms": 6.109230999999999,
+        "igemm_ms_min": 6.08349,
+        "igemm_probe_dense_ms": 6.583277,
+        "igemm_probe_dense_ms_min": 6.545286,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 5.3611759999999995,
+        "igemm_probe_noload_ms_min": 5.352526,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 6.10651,
+        "igemm_tma_ms_min": 6.08981,
+        "igemm_tma_p_ms": 6.280968,
+        "igemm_tma_p_ms_min": 6.270469,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 6.084121,
+        "igemm_tma_probe_noepi_ms_min": 6.049741,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 7.137921,
+        "igemm_w32_ms_min": 7.092152,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 6.9877530000000005,
+        "igemm_w64_ms_min": 6.947273,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 9.80381,
+        "igemm_ws2_ms_min": 9.79635,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 17.342098,
+        "igemm_ws_ms_min": 17.328259,
+        "igemm_ws_probe_noepi_ms": 17.035940999999998,
+        "igemm_ws_probe_noepi_ms_min": 17.016101,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 1.164986027942589,
+        "unfold_lt_ms": 7.5961680000000005,
+        "unfold_lt_ms_min": 7.573509,
+        "unfold_lt_x_cudnn": 1.4485341258015292,
+        "w_shape": [
+          4096,
+          1024,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          1,
+          1024,
+          16,
+          24,
+          24
+        ],
+        "y_shape": [
+          1,
+          4096,
+          14,
+          22,
+          22
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-256_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014090020067504658
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-256_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014090020067504658
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-256_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014090020067504658
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-256_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014090020067504658
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-256_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014090020067504658
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-256_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014090020067504658
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-256_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014090020067504658
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-256_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014090020067504658
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_ltx-256_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007862662879764571
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_ltx-256",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 2.956356,
+        "cudnn_bf16_ms_min": 2.938207,
+        "gflop": 766.5352704,
+        "igemm_bias_ms": 2.635119,
+        "igemm_bias_ms_min": 2.617318,
+        "igemm_ms": 2.629419,
+        "igemm_ms_min": 2.614318,
+        "igemm_probe_dense_ms": 3.008525,
+        "igemm_probe_dense_ms_min": 2.991996,
+        "igemm_probe_dense_splits": 1,
+        "igemm_probe_noload_ms": 2.49866,
+        "igemm_probe_noload_ms_min": 2.47789,
+        "igemm_probe_noload_splits": 1,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 2.655348,
+        "igemm_tma_ms_min": 2.6295580000000003,
+        "igemm_tma_p_ms": 2.639658,
+        "igemm_tma_p_ms_min": 2.615739,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 2.583919,
+        "igemm_tma_probe_noepi_ms_min": 2.572249,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 3.3051030000000003,
+        "igemm_w32_ms_min": 3.2754339999999997,
+        "igemm_w32_splits": 1,
+        "igemm_w64_ms": 3.308423,
+        "igemm_w64_ms_min": 3.276453,
+        "igemm_w64_splits": 1,
+        "igemm_ws2_ms": 4.636302,
+        "igemm_ws2_ms_min": 4.604643,
+        "igemm_ws2_splits": 1,
+        "igemm_ws_ms": 8.238682,
+        "igemm_ws_ms_min": 8.213803,
+        "igemm_ws_probe_noepi_ms": 8.036194,
+        "igemm_ws_probe_noepi_ms_min": 8.019535,
+        "igemm_ws_probe_noepi_splits": 1,
+        "igemm_ws_splits": 1,
+        "igemm_x_cudnn": 0.8894121682233127,
+        "unfold_lt_ms": 16.342287,
+        "unfold_lt_ms_min": 16.303466999999998,
+        "unfold_lt_x_cudnn": 5.527848134663079,
+        "w_shape": [
+          256,
+          256,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          1,
+          256,
+          8,
+          192,
+          192
+        ],
+        "y_shape": [
+          1,
+          256,
+          6,
+          190,
+          190
+        ]
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_enc-s2_unfold_lt_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014092753832451446
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_enc-s2_igemm_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014092753832451446
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_enc-s2_igemm_w32_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014092584806577686
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_enc-s2_igemm_w64_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014092584806577686
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_enc-s2_igemm_ws_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014092584806577686
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_enc-s2_igemm_ws2_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014092584806577686
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_enc-s2_igemm_tma_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014092753832451446
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_enc-s2_igemm_tma_p_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0014092753832451446
+      }
+    },
+    {
+      "limits": {
+        "rel_l1": 0.002
+      },
+      "name": "conv_routes_enc-s2_igemm_bias_vs_cudnn_bf16",
+      "ok": true,
+      "values": {
+        "rel_l1": 0.0007812768062878717
+      }
+    },
+    {
+      "limits": {},
+      "name": "conv_routes_enc-s2",
+      "ok": true,
+      "values": {
+        "cudnn_bf16_ms": 2.043513,
+        "cudnn_bf16_ms_min": 2.030673,
+        "gflop": 398.62665216,
+        "igemm_bias_ms": 1.718167,
+        "igemm_bias_ms_min": 1.711026,
+        "igemm_ms": 1.7060359999999999,
+        "igemm_ms_min": 1.692097,
+        "igemm_probe_dense_ms": 1.9608440000000003,
+        "igemm_probe_dense_ms_min": 1.948784,
+        "igemm_probe_dense_splits": 2,
+        "igemm_probe_noload_ms": 1.642096,
+        "igemm_probe_noload_ms_min": 1.631546,
+        "igemm_probe_noload_splits": 2,
+        "igemm_splits": 1,
+        "igemm_tma_eligible": true,
+        "igemm_tma_ms": 1.7165469999999998,
+        "igemm_tma_ms_min": 1.708456,
+        "igemm_tma_p_ms": 1.720346,
+        "igemm_tma_p_ms_min": 1.702566,
+        "igemm_tma_p_splits": 1,
+        "igemm_tma_probe_noepi_ms": 1.693706,
+        "igemm_tma_probe_noepi_ms_min": 1.676917,
+        "igemm_tma_probe_noepi_splits": 1,
+        "igemm_tma_splits": 1,
+        "igemm_variant": "tma",
+        "igemm_w32_ms": 2.130902,
+        "igemm_w32_ms_min": 2.113643,
+        "igemm_w32_splits": 2,
+        "igemm_w64_ms": 2.089353,
+        "igemm_w64_ms_min": 2.0828930000000003,
+        "igemm_w64_splits": 2,
+        "igemm_ws2_ms": 2.8241270000000003,
+        "igemm_ws2_ms_min": 2.808697,
+        "igemm_ws2_splits": 2,
+        "igemm_ws_ms": 4.722512,
+        "igemm_ws_ms_min": 4.707872,
+        "igemm_ws_probe_noepi_ms": 4.603072,
+        "igemm_ws_probe_noepi_ms_min": 4.584412,
+        "igemm_ws_probe_noepi_splits": 2,
+        "igemm_ws_splits": 2,
+        "igemm_x_cudnn": 0.8348544883247623,
+        "unfold_lt_ms": 5.2519469999999995,
+        "unfold_lt_ms_min": 5.226078,
+        "unfold_lt_x_cudnn": 2.570058032417704,
+        "w_shape": [
+          512,
+          512,
+          3,
+          3,
+          3
+        ],
+        "x_shape": [
+          1,
+          512,
+          4,
+          176,
+          320
+        ],
+        "y_shape": [
+          1,
+          512,
+          2,
+          88,
+          160
+        ]
+      }
+    }
+  ],
+  "context": {
+    "cuda_feature": true,
+    "device": {
+      "compute_capability": [
+        12,
+        0
+      ],
+      "free_mib": 96543,
+      "name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "spec": "cuda",
+      "total_mib": 97251
+    },
+    "gemm_math": "F32",
+    "limits": {
+      "denoise": 0.002,
+      "forward": 0.001,
+      "op": 0.00001
+    },
+    "mode": "exact"
+  },
+  "elapsed_s": 61.3626141,
+  "env": {
+    "FASTVIDEO_BF16": "0",
+    "FASTVIDEO_TEACACHE": "0",
+    "FASTVIDEO_TF32": "0"
+  },
+  "error": null,
+  "git_sha": null,
+  "stage": "kernels",
+  "status": "pass"
+}

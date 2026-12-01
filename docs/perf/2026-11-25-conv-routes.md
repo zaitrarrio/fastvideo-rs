@@ -909,3 +909,241 @@ B1. The output conv (N = 12) runs at 38 TFLOP/s: one 128-wide N tile with
   are not in the decode).
 - K3 (the mainloop) stays the decision point: the 512 class's 1.05× at
   387 against 405 TFLOP/s is what the persistent grid cannot reach.
+
+## WO-3b-v K1: the persistent grid (2026-12-01, PR #266): no gain; the hypothesis falsified
+
+`conv_igemm_bf16_tma_p` (variant `tma_p`, `FASTVIDEO_CONV_IGEMM_VARIANT`):
+the same TMA body with a tile loop, one CTA per SM walking the tiles
+`gridDim.x` apart in the n-fastest order, the mbarrier phases running on
+across tiles, the accumulators zeroed per tile; the one-tile kernel is the
+same body with one iteration.
+
+### conv_routes (`rtx6000/5c5ef33-12010045`, `rtx6000/fd676a8-12010124`)
+
+Every correctness check passes and `tma_p`'s error statistics against the
+host and cuDNN references are identical to `tma`'s on every shape, split-K
+shapes and the decode's own classes included: the two kernels produce the
+same bits in isolation. Time: within ±2 % of `tma` on every shape
+(ltx-dec-512 1.02×, ltx-dec-256 1.00×, ltx-dec-128 0.99×, wan22-1024
+1.02×, ltx-up-4096 1.03×, ltx-256 0.99×).
+
+The decode's three LTX classes, added as `ltx-dec-512 / -256 / -128`
+(b = 1, D = 16 → OD = 14), run at 0.98× / 0.99× / 0.87× of cuDNN's
+**NCDHW** bf16 plans here, while the decode's cuDNN arm uses its NHWC
+kernel (`sm80_xmma_fprop_implicit_gemm_bf16 … nhwc tilesize128x128x64`),
+which is 5-20 % faster than the same library's NCDHW plan on these
+shapes: the micro-benchmark's reference flatters us on LTX. A
+`cudnn_nhwc` route (the LTX fast decoder's plan machinery) belongs in
+conv_routes before the next kernel round is judged by it.
+
+### The LTX decode gate on `tma_p` (`convgate-r2/fd676a8-1201011359-081a`)
+
+| | cuDNN NHWC | `tma` (K0, 8b22e12) | `tma_p` |
+|---|---|---|---|
+| conv kernels, 13 257 calls | 11.12 s | 11.85 s (1.070×) | 11.82 s (1.063×) |
+| 512 → 512 | 4.21 s | 1.045× | 1.042× |
+| 256 → 256 | 2.95 s | 1.062× | 1.064× |
+| 128 → 128 | 1.93 s | 1.128× | 1.118× |
+| frames vs cuDNN, LPIPS | | 1.37e-4 | 1.37e-4 |
+
+Nothing moved. The reading of K0 was that a fixed cost per tile (prologue,
+pipeline fill, epilogue) explains the gap growing as K shrinks; the
+persistent grid removes the prologue and lets the producer prefetch the
+next tile under this tile's epilogue, and that changed the time by less
+than a point. So the fixed cost is not the producer's: it is the
+consumers' own work per tile (the first three k-tiles' wait, the
+accumulator zeroing, the epilogue's 32 KB of stores through the same
+warps that issue the mma), which a single consumer group cannot overlap
+whatever the grid does. Hiding it takes a second consumer group that runs
+the next tile's mainloop while this one stores (CUTLASS's ping-pong
+schedule, with `setmaxnreg` to fit two groups' accumulators): that is K3,
+and it is now the one increment with a mechanism behind the measured gap.
+
+One open observation: the `tma_p` decode's frames differ from the `tma`
+decode's in 41 of 481 frames (163-277), at the fourth decimal of the mean
+squared error, while `tma` itself has been byte-identical across four
+runs and `tma_p` is bit-identical to `tma` on every conv_routes shape
+(the decode's classes included). Not explained; `tma_p` is not served
+(the default stays `tma`) and the question is parked with the variant.
+
+### What K1 decides
+- `tma_p` stays a conv_routes variant, not the served kernel.
+- K2 (the narrow-N tile for the N = 12 / 48 output convs, 2-3 % of each
+  decode at 1.3-2.2×) is cheap and certain; K3 (ping-pong consumer
+  groups with `setmaxnreg`) is the lever for the 128 / 256 classes and is
+  the decision point the WO named: about $3 of kernels runs and the two
+  gates, one or two sessions of kernel work.
+
+## WO-3b-v K2: the narrow-N tile (2026-12-01, PR #269)
+
+`conv_igemm_bf16_tma_n64` (variant `tma_n64`): the TMA body with BN = 64,
+the same eight consumer warps as 64 × 16 warp tiles, 16 KB + 8 KB a
+stage (72 KB dynamic); the plan takes it for N ≤ 64 under the default
+variant. K0 had the decoders' output convs at 2.2× (Wan 256 → 12, one
+128-wide N tile with 12 live columns) and 1.3× cuDNN (LTX 128 → 48).
+
+### conv_routes (`rtx6000/cff72f8-12010156`, 404 checks, every one passing)
+
+| shape | cuDNN bf16 | `tma` | `tma_n64` | n64 / tma | n64 / cuDNN |
+|---|---|---|---|---|---|
+| wan-out-12 (256 → 12, 8 × 352 × 640) | 6.60 ms | 8.21 ms | **6.10 ms** | 0.74 | **0.92** |
+| ltx-out-48 (128 → 48, 16 × 112 × 192) | 0.99 ms | 0.98 ms | **0.76 ms** | 0.77 | **0.76** |
+| small-2d-n160 (N = 160, three N tiles) | 0.060 | 0.052 | 0.036 | 0.68 | 0.59 |
+| the wide-N shapes (N ≥ 128) | | | | 1.14-1.29 | not taken |
+
+On N = 12 the narrow tile still wastes 81 % of its mma (12 of 64
+columns), so the Wan output conv lands at 0.92× cuDNN rather than the
+0.5× a 16-wide tile would give; a BN = 32 tile needs a different B
+fragment layout (the pairs rule) and is not worth its code for 2 % of the
+decode. The plan's rule (`N <= 64 → tma_n64`) is what the decodes see;
+the five-arm gate follows.
+
+### The five-arm gate on K2 (`convgate-r2/cff72f8-1201020341-90c8`)
+
+| arm | conv time (K0 → K2) | the output conv (K0 → K2) | frames vs K0 | LPIPS vs cuDNN |
+|---|---|---|---|---|
+| LTX igemm | 11.85 → 11.76 s | 128 → 48: 0.077 → 0.06 s | identical (481) | 1.37e-4 |
+| Wan igemm (f32 NCDHW) | 4.99 → 4.93 s | 256 → 12: 0.103 → 0.069 s | identical (242) | 1.48e-4 |
+| Wan fast (bf16 NDHWC) | 5.25 → 5.19 s | 256 → 12: 0.121 → 0.078 s | identical (242) | 1.47e-4 |
+
+The plan's rule took `tma_n64` on exactly the output convs; the frames are
+the same bytes as K0's on every arm (the narrow tile sums the same k-tiles
+in the same order), and each decode's conv time drops by the 1 % the
+class was worth. Decode wall times are within run-to-run noise (the cuDNN
+arms moved as much). K2 done; `tma_n64` is served for N ≤ 64.
+
+## WO-3b-v K3a: ping-pong at 128 × 64 (2026-12-01, PR #270): the schedule hides nothing
+
+`conv_igemm_bf16_tma_pp` (variant `tma_pp`): K1's persistent loop over
+128 × 64 tiles, the eight consumer warps as two groups of four (2 × 2 of
+64 × 32) taking the CTA's tiles alternately, an ordering mbarrier per
+group, four 24 KB stages, 288 threads, today's register count.
+
+### conv_routes (`rtx6000/711b91b-12010308`, 440 checks, every one passing)
+
+| shape | cuDNN bf16 | `tma` | `tma_n64` (one group, same tile) | `tma_pp` | pp / n64 | pp / tma |
+|---|---|---|---|---|---|---|
+| ltx-dec-512 | 3.25 ms | 3.12 | 3.87 | 3.93 | 1.02 | 1.26 |
+| ltx-dec-256 | 0.95 | 0.94 | 1.08 | 1.08 | 1.00 | 1.15 |
+| ltx-dec-128 | 1.32 | 1.15 | 1.32 | 1.29 | 0.98 | 1.12 |
+| wan22-1024-s1 | 4.98 | 4.67 | 5.77 | 5.87 | 1.02 | 1.26 |
+| wan22-256-s3-halfw | 3.44 | 2.83 | 3.37 | 3.46 | 1.03 | 1.22 |
+| ltx-256 | 2.91 | 2.61 | 3.10 | 3.17 | 1.02 | 1.22 |
+| ltx-out-48 (N = 48) | 1.02 | 0.99 | 0.75 | 0.74 | 0.98 | 0.75 |
+
+`tma_pp` is bit-identical to `tma` on every shape but the two where the
+split rule differs for the 64-wide tile (bench-384x3x30x52: 9 against 16
+splits; ltx-1024: 1 against 2), which is a different k partition, not an
+error (both pass the host and cuDNN bounds). Against the single-group
+kernel of the same tile the ping-pong schedule is within −2 … +3 %: the
+epilogue and fill it was built to hide are not what the time is. And the
+128 × 64 tile itself costs 12-26 % against 128 × 128 on every wide shape
+(A read per 64 outputs instead of 128), which is K2's result again.
+
+### What K3a decides
+- K1 and K3a together close the per-tile hypothesis: neither the producer's
+  side (prologue, prefetch) nor the consumers' side (fill, epilogue) of the
+  fixed cost per tile moves the LTX classes. The gap to cuDNN's NHWC
+  kernel (1.05× / 1.07× / 1.13× at 512 / 256 / 128 channels) is in the
+  mainloop's steady state: the ldmatrix + mma issue stream of the 2 × 4
+  warps of 64 × 32 at one CTA per SM, where `probe_noload` already put it.
+- The only structural change left that targets it is K3b: 64 × 64 warp
+  tiles (half the ldmatrix traffic per mma) at a 232-register budget,
+  which needs `setmaxnreg` (sm_90a / sm_100a / sm_120a cubins, a build
+  change) and 384 threads, with or without ping-pong. One or two sessions
+  of kernel work and about $4; the gain is bounded by `probe_noload`
+  (0.85-0.90× cuDNN NCDHW on the wide shapes, i.e. at most 10-15 points).
+  That is the WO's decision point; `tma_pp` and `tma_p` stay conv_routes
+  variants, `tma` and `tma_n64` are served.
+
+## WO-3b-v K3b: the warpgroup kernel (2026-12-01, PR #271): correct, bit-identical, 1-8 % slower
+
+`conv_igemm_bf16_tma_wg` (variant `tma_wg`, its own module built for
+sm_90a / sm_100a / sm_120a): 384 threads, a producer warpgroup at 56
+registers (`setmaxnreg.dec`), two consumer warpgroups at 224
+(`setmaxnreg.inc`) each running a 128 × 128 tile as 2 × 2 warps of
+64 × 64 (half the ldmatrix traffic per mma of the 64 × 32 warp tile),
+ping-pong over the persistent loop; three 32 KB stages. ptxas: 168
+registers at launch, no spills on sm_90a, 24 B on sm_120a.
+
+### conv_routes (`rtx6000/4cf641b-12010419`, 476 checks, every one passing)
+
+| shape | cuDNN bf16 | `tma` | `tma_wg` | wg / tma | TFLOP/s tma → wg |
+|---|---|---|---|---|---|
+| ltx-dec-512 | 3.31 ms | 3.17 | 3.41 | 1.08 | 336 → 312 |
+| ltx-dec-256 | 0.98 | 0.96 | 0.99 | 1.03 | 278 → 270 |
+| ltx-dec-128 | 1.35 | 1.17 | 1.18 | 1.01 | 227 → 225 |
+| wan22-1024-s1 | 5.06 | 4.70 | 5.06 | 1.08 | 339 → 315 |
+| wan22-512-s2 | 5.23 | 4.79 | 5.09 | 1.06 | 333 → 313 |
+| wan22-resample2d-640 | 17.5 | 15.3 | 15.7 | 1.02 | 278 → 272 |
+| ltx-up-4096 | 5.32 | 6.19 | 6.57 | 1.06 | 248 → 234 |
+
+Bit-identical to `tma` on every shape (the same k order per tile), and
+slower on every wide one. Halving the ldmatrix traffic did not pay: with
+the two groups serialised by the ordering barrier, four warps issue mma at
+a time instead of eight, one per SM sub-partition, and a single warp's
+`mma.sync` stream does not keep the tensor core busy on CC 12.0 (the
+`w64` variant of the rounds, four warps of 64 × 64 at two CTAs per SM,
+ran at the base kernel's speed for the same reason). The 128-channel
+class, where the fill and epilogue are the largest share, is the one
+shape where `tma_wg` matches `tma`: the schedule hid that cost and the
+issue rate took it back.
+
+### What the kernel round decides
+
+Four structural changes to the served kernel, each correct and
+bit-identical, none faster on the decodes' classes:
+
+| increment | change | result on the LTX classes |
+|---|---|---|
+| K1 | persistent grid | ±1 % |
+| K2 | narrow-N tile for N ≤ 64 | the output convs 0.67× (served) |
+| K3a | ping-pong at 128 × 64 | 12-26 % slower (the tile), ±3 % (the schedule) |
+| K3b | `setmaxnreg`, 64 × 64 warp tiles, ping-pong | 1-8 % slower |
+
+The TMA kernel's 2 × 4 warps of 64 × 32 at one CTA per SM, BK = 64, three
+stages, is a local optimum for `mma.sync` on CC 12.0: the no-load probe
+bounds it at 0.85-0.90× cuDNN's NCDHW plans, it runs at 0.92-0.99× of them
+on the decodes' wide classes and at 1.05-1.13× of cuDNN's hand-scheduled
+NHWC kernel (`sm80_xmma_fprop_implicit_gemm_bf16 … nhwc tilesize128x128x64`)
+on the LTX decode. What separates the two is instruction scheduling inside
+the k-tile (xmma's SASS interleaves ldmatrix and mma across two k16 chunks
+per warp with software pipelining nvcc does not reproduce from this source),
+not the tile, the grid, the register budget or the schedule. Closing that
+takes hand-ordered PTX of the inner loop or a wider warp tile with eight
+warps issuing (a 256 × 128 CTA tile, 48 KB a stage, two stages), each a
+round of its own with uncertain return against a 5 % decode gap.
+
+WO-3b-v ends here with K2 served and the other variants kept for
+conv_routes. The decoders stand at: LTX-2.5 1080p20s 1.05× cuDNN NHWC
+(from 1.42× at step 3's start), Wan 2.2 704p 0.88× (f32 path) and 0.45×
+(the channels-last pass) against cuDNN; the `auto` flip to igemm on sm_90+
+is the owner's call.
+
+## The `auto` flip (2026-12-01, PR #272): `auto` is the implicit GEMM on sm_90+
+
+Owner decision 2026-12-01 ("flip the switch to auto and remove our
+dependency on cuDNN"): `FASTVIDEO_CONV3D=auto` serves the implicit GEMM on
+sm_90+ wherever the geometry allows (C_in a multiple of 8), through one
+predicate (`conv::igemm_served`) asked by every site that keyed on the
+knob (`conv3d`, the Tensor 2-D route, the Wan VAE's prepacked path and its
+channels-last pass, the LTX fast decoder). Decision-log entry
+FVID-2026-12-01-conv-auto-igemm.
+
+### The seven-arm gate (`convgate-r2/8c9a7e6-1201053229-6c79`)
+
+The two convgate cells with an `auto` arm each (no knob set beyond
+`FASTVIDEO_CONV3D=auto`), on one RTX PRO 6000 at $2.69/h:
+
+| arm | frames vs the `igemm` arm | PSNR vs cuDNN | LPIPS vs cuDNN | decode |
+|---|---|---|---|---|
+| LTX-2.5 1080p20s `auto` | 481 / 481 byte-identical | 55.87 dB | 1.37e-4 | 31 s (cuDNN 30 s) |
+| Wan 2.2 704p `auto` | 121 / 121 byte-identical | 57.62 dB | 1.48e-4 | 12.39 s (cuDNN 14.06 s) |
+| Wan 2.2 704p `fast` (`auto` + `FASTVIDEO_WAN_VAE_FAST=1`) | 0 / 121 (its own pass) | 57.68 dB | 1.47e-4 | 6.57 s warm |
+
+`auto` and `igemm` produce the same bytes on both decoders, and the same
+compare numbers against cuDNN to the last digit (the LTX pair 55.8696 dB,
+the Wan pair 57.6214 dB), so the flip changes the default and nothing
+else. `FASTVIDEO_WAN_VAE_FAST` stays its own knob: `auto` does not turn on
+the channels-last pass (the `fast` arm's bytes differ from `auto`'s as they
+did from `igemm`'s in B2).

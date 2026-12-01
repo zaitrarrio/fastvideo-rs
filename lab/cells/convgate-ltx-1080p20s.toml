@@ -35,6 +35,21 @@ env = [
 argv = ["--mode", "fast", "ltx2", "vae-bench", "--weights", "{weights}/ltx25", "--workload", "1080p20s",
   "--decoder", "fast", "--warm", "--clip", "{runs}/{arm}/frames"]
 
+[[arm]]
+name = "convgate-ltx-1080p20s-auto"
+gate = "ltx25-two-stage"
+trees = ["ltx25"]
+env = [
+  "FASTVIDEO_CONV3D=auto",
+  "FASTVIDEO_LTX_VAE_CHECK=1",
+]
+argv = ["--mode", "fast", "ltx2", "vae-bench", "--weights", "{weights}/ltx25", "--workload", "1080p20s",
+  "--decoder", "fast", "--warm", "--clip", "{runs}/{arm}/frames"]
+
 [[compare]]
 baseline = "convgate-ltx-1080p20s-cudnn"
 candidate = "convgate-ltx-1080p20s-igemm"
+
+[[compare]]
+baseline = "convgate-ltx-1080p20s-cudnn"
+candidate = "convgate-ltx-1080p20s-auto"

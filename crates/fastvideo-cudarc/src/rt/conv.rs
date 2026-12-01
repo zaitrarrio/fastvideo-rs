@@ -618,6 +618,26 @@ pub fn conv3d_backend() -> String {
     })
 }
 
+/// Whether the implicit GEMM is the served conv route on this device:
+/// `FASTVIDEO_CONV3D=igemm`, or `auto` on sm_90+ (owner decision 2026-12-01,
+/// after ADR-0024 step 3's gates: LTX-2.5 1080p20s 1.05× cuDNN, Wan 2.2 704p
+/// 0.88× / 0.45×, `docs/perf/2026-11-25-conv-routes.md`). Below sm_90 `auto`
+/// stays cuDNN (the base kernel is 1.2-1.3× there) until WO 3c / 3d. Every
+/// site that keys on the knob (`conv3d`, the Tensor 2-D route, the Wan and
+/// LTX fast decoders) asks this, so `auto` means one thing.
+pub fn igemm_served(sm_major: i32) -> bool {
+    match conv3d_backend().as_str() {
+        "igemm" => true,
+        "auto" => sm_major >= 9,
+        _ => false,
+    }
+}
+
+/// [`igemm_served`] for the global device (false without one).
+pub fn igemm_served_here() -> bool {
+    global_device().is_some_and(|dev| igemm_served(dev.sm_major))
+}
+
 /// `FASTVIDEO_CONV3D_TIMED=1`: `auto` times the backends per shape (the
 /// pre-parity behaviour; its output depends on which backend won).
 fn conv3d_timed() -> bool {
@@ -657,6 +677,13 @@ pub fn conv3d(
     }
     let dev = global_device()
         .ok_or_else(|| DeviceError::Message("no global CUDA device context".into()))?;
+    // `auto` on sm_90+: the implicit GEMM where its geometry allows (C_in a
+    // multiple of 8: the 3- and 12-channel input convs stay on cuDNN until
+    // WO 3c's direct kernel); timing (`FASTVIDEO_CONV3D_TIMED`) keeps the
+    // pre-parity behaviour below.
+    if igemm_served(dev.sm_major) && !conv3d_timed() && x_shape.len() >= 2 && x_shape[1] % 8 == 0 {
+        return run(Conv3dPick::Igemm);
+    }
     if !conv3d_timed() {
         return run(if fma_math(&dev) {
             Conv3dPick::Cudnn
@@ -984,6 +1011,8 @@ pub struct IgemmVariant {
     /// The TMA-fed kernel (`conv_igemm_bf16_tma*`, sm_90+, BK = 64): tensor
     /// maps instead of pointers, M tiled per output row.
     pub tma: bool,
+    /// The persistent grid (WO-3b-v K1): one CTA per SM walks the tiles.
+    pub persistent: bool,
 }
 
 const fn variant(
@@ -1002,10 +1031,11 @@ const fn variant(
         dyn_smem,
         probe,
         tma: false,
+        persistent: false,
     }
 }
 
-const fn tma_variant(name: &'static str, probe: bool) -> IgemmVariant {
+const fn tma_variant(name: &'static str, probe: bool, persistent: bool) -> IgemmVariant {
     IgemmVariant {
         name,
         bm: 128,
@@ -1014,6 +1044,56 @@ const fn tma_variant(name: &'static str, probe: bool) -> IgemmVariant {
         dyn_smem: IGEMM_TMA_SMEM,
         probe,
         tma: true,
+        persistent,
+    }
+}
+
+/// The ping-pong kernel (WO-3b-v K3a): two consumer groups on 128 x 64
+/// tiles over the persistent loop, four 24 KB stages, the two ordering
+/// barriers (128 B of barriers).
+const fn tma_pp_variant() -> IgemmVariant {
+    IgemmVariant {
+        name: "tma_pp",
+        bm: 128,
+        bn: 64,
+        threads: 288,
+        dyn_smem: 4 * 24 * 1024 + 1024 + 128,
+        probe: false,
+        tma: true,
+        persistent: true,
+    }
+}
+
+/// The warpgroup kernel (WO-3b-v K3b, `rt::conv_igemm_wg`): 384 threads, a
+/// producer warpgroup at 56 registers and two consumer warpgroups at 224 on
+/// 128 x 128 tiles as 2 x 2 warps of 64 x 64, ping-pong over the persistent
+/// loop; three 32 KB stages, the two ordering barriers. Arch-specific cubins
+/// (sm_90a / sm_100a / sm_120a) only.
+const fn tma_wg_variant() -> IgemmVariant {
+    IgemmVariant {
+        name: "tma_wg",
+        bm: 128,
+        bn: 128,
+        threads: 384,
+        dyn_smem: 3 * 32 * 1024 + 1024 + 128,
+        probe: false,
+        tma: true,
+        persistent: true,
+    }
+}
+
+/// The TMA kernel's narrow-N tile (WO-3b-v K2): 128 x 64, the same eight
+/// warps as 64 x 16, 16 KB + 8 KB a stage; the plan takes it for N <= 64.
+const fn tma_n64_variant() -> IgemmVariant {
+    IgemmVariant {
+        name: "tma_n64",
+        bm: 128,
+        bn: 64,
+        threads: 288,
+        dyn_smem: 3 * 24 * 1024 + 1024 + 64,
+        probe: false,
+        tma: true,
+        persistent: false,
     }
 }
 
@@ -1028,11 +1108,15 @@ pub const IGEMM_VARIANTS: &[IgemmVariant] = &[
     variant("w64", 128, 128, 128, 0, false),
     variant("ws", 128, 128, 160, 0, false),
     variant("ws2", 128, 128, 192, 0, false),
-    tma_variant("tma", false),
+    tma_variant("tma", false, false),
+    tma_variant("tma_p", false, true),
+    tma_n64_variant(),
+    tma_pp_variant(),
+    tma_wg_variant(),
     variant("probe_dense", 128, 128, 256, 0, true),
     variant("probe_noload", 128, 128, 256, 0, true),
     variant("ws_probe_noepi", 128, 128, 160, 0, true),
-    tma_variant("tma_probe_noepi", true),
+    tma_variant("tma_probe_noepi", true, false),
 ];
 
 impl IgemmVariant {
@@ -1082,7 +1166,14 @@ impl IgemmPlan {
     /// served shape), else the base kernel; split-K up to four waves.
     pub fn for_geom(g: &ConvGeom, sms: usize, sm_major: i32) -> Self {
         let v = if igemm_tma_eligible(g, sm_major) {
-            IgemmVariant::by_name("tma").unwrap_or(IGEMM_VARIANTS[0])
+            let choice = igemm_variant_choice();
+            // K2: the served TMA kernel takes the narrow-N tile for N <= 64
+            // (the decoders' output convs); an explicit variant choice stands.
+            if choice == "tma" && g.n <= 64 {
+                tma_n64_variant()
+            } else {
+                IgemmVariant::by_name(choice).unwrap_or(IGEMM_VARIANTS[0])
+            }
         } else {
             IGEMM_VARIANTS[0]
         };
@@ -1211,11 +1302,22 @@ fn igemm_launch<'a>(
 )> {
     let v = plan.variant;
     let func: &cudarc::driver::CudaFunction = match v.name {
+        "tma_wg" => super::conv_igemm_wg::kernel(dev)?.ok_or_else(|| {
+            DeviceError::Message(format!(
+                "conv igemm: tma_wg has no cubin for sm{}{} (built for {:?})",
+                dev.sm_major,
+                dev.sm_minor,
+                super::conv_igemm_wg::sms()
+            ))
+        })?,
         "w64" => &dev.kernels.conv_igemm_bf16_w64,
         "ws" => &dev.kernels.conv_igemm_bf16_ws,
         "ws2" => &dev.kernels.conv_igemm_bf16_ws2,
         "ws_probe_noepi" => &dev.kernels.conv_igemm_bf16_ws_probe_noepi,
         "tma" => &dev.kernels.conv_igemm_bf16_tma,
+        "tma_p" => &dev.kernels.conv_igemm_bf16_tma_p,
+        "tma_n64" => &dev.kernels.conv_igemm_bf16_tma_n64,
+        "tma_pp" => &dev.kernels.conv_igemm_bf16_tma_pp,
         "tma_probe_noepi" => &dev.kernels.conv_igemm_bf16_tma_probe_noepi,
         "probe_dense" => &dev.kernels.conv_igemm_bf16_probe_dense,
         "probe_noload" => &dev.kernels.conv_igemm_bf16_probe_noload,
@@ -1225,12 +1327,19 @@ fn igemm_launch<'a>(
         super::ops::opt_in_dynamic_shared(func, v.dyn_smem)
             .map_err(|e| DeviceError::Message(e.to_string()))?;
     }
-    let cfg = cudarc::driver::LaunchConfig {
-        grid_dim: (
+    let grid_dim = if v.persistent {
+        // K1: one CTA per SM, each walking the tiles `gridDim.x` apart.
+        let tiles = n.div_ceil(v.bn) * IgemmPlan::m_tiles(g, v) * plan.splits;
+        (tiles.min(super::ops::sm_count(dev)).max(1) as u32, 1, 1)
+    } else {
+        (
             n.div_ceil(v.bn) as u32,
             IgemmPlan::m_tiles(g, v) as u32,
             plan.splits as u32,
-        ),
+        )
+    };
+    let cfg = cudarc::driver::LaunchConfig {
+        grid_dim,
         block_dim: (v.threads, 1, 1),
         shared_mem_bytes: v.dyn_smem,
     };
@@ -1245,6 +1354,7 @@ fn igemm_tma_maps(
     x: cudarc::driver::sys::CUdeviceptr,
     w: cudarc::driver::sys::CUdeviceptr,
     g: &ConvGeom,
+    bn: u32,
 ) -> Result<(super::ops::FvTensorMap, super::ops::FvTensorMap)> {
     use cudarc::driver::sys::{
         self, CUtensorMapDataType, CUtensorMapFloatOOBfill, CUtensorMapInterleave,
@@ -1299,7 +1409,7 @@ fn igemm_tma_maps(
     let k = g.k() as u64;
     let wdims = [k, g.n as u64];
     let wstrides = [k * 2];
-    let wbox = [64u32, 128];
+    let wbox = [64u32, bn];
     let wes = [1u32, 1];
     let tmw = encode(w, 2, &wdims, &wstrides, &wbox, &wes)?;
     Ok((tmx, tmw))
@@ -1318,7 +1428,7 @@ fn igemm_tma_launch(
     y16: &mut cudarc::driver::CudaViewMut<'_, half::bf16>,
     out16: i32,
 ) -> Result<()> {
-    let (tmx, tmw) = igemm_tma_maps(dev, x, w, g)?;
+    let (tmx, tmw) = igemm_tma_maps(dev, x, w, g, plan.variant.bn as u32)?;
     let (func, cfg) = igemm_launch(dev, plan, g, g.n)?;
     let i = |v: usize| v as i32;
     let (b, d, h, wd, c, od, oh, ow, nn) = (
@@ -1350,6 +1460,25 @@ fn igemm_tma_launch(
         &tmx, &tmw, &mut *yf, &mut *y16, &out16, &b, &d, &h, &wd, &c, &od, &oh, &ow, &nn,
         &kd, &kh, &kw, &sd, &sh, &sw, &pd, &ph, &pw, &splits_i, &bwl2, &bhl2)?;
     Ok(())
+}
+
+/// `FASTVIDEO_CONV_IGEMM_VARIANT`: the implicit GEMM's kernel variant on the
+/// TMA-eligible geometries (`tma`, the default; `tma_p`, WO-3b-v K1's
+/// persistent grid; a probe name for timing), read once; an unknown name
+/// falls back to the base kernel.
+pub fn igemm_variant_choice() -> &'static str {
+    static CHOICE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CHOICE
+        .get_or_init(|| {
+            let v = super::envflag::string_flag("FASTVIDEO_CONV_IGEMM_VARIANT", "tma");
+            let v = v.trim();
+            if v.is_empty() {
+                "tma".to_string()
+            } else {
+                v.to_string()
+            }
+        })
+        .as_str()
 }
 
 /// `FASTVIDEO_CONV2D_IGEMM=0`: keep a VAE's rank-4 convs

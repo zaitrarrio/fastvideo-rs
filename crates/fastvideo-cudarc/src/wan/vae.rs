@@ -161,7 +161,10 @@ impl CausalConv3d {
     /// See the `cuda` build's [`CausalConv3d::igemm`].
     #[cfg(feature = "cuda")]
     fn igemm(&self, x: &CudaTensor) -> Result<Option<CudaTensor>> {
-        if crate::rt::conv::conv3d_backend() != "igemm" {
+        // The kernel wants C_in a multiple of 8 (every Wan VAE conv but the
+        // encoder's 3-channel input: the Tensor route and `conv3d`'s `auto`
+        // keep cuDNN for that one).
+        if !crate::rt::conv::igemm_served_here() || self.weight.shape[1] % 8 != 0 {
             return Ok(None);
         }
         let (Some(xd), Some(bd)) = (x.dev()?, self.bias.dev()?) else {

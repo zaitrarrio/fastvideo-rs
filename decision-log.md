@@ -2,6 +2,15 @@
 
 Project code: FVID
 
+### FVID · 2026-12-01 · FVID-2026-12-01-conv-auto-igemm
+- Trigger: ADR-0024 step 3's gates all passed on the in-tree implicit GEMM (LTX-2.5 1080p20s 1.05× cuDNN, Wan 2.2 704p 0.88× on the f32 path and 0.45× with the channels-last pass; `docs/perf/2026-11-25-conv-routes.md`), and WO-3b-v closed with the served kernel a local optimum for `mma.sync` on CC 12.0 (K1-K3b: four structural changes, none faster)
+- Options: keep `FASTVIDEO_CONV3D=auto` on cuDNN and opt in per run; flip `auto` to the implicit GEMM on sm_90+; flip everywhere
+- Decision: **(owner) flip the switch to auto and remove the dependency on cuDNN** (2026-12-01): `auto` is the implicit GEMM on sm_90+ wherever its geometry allows (C_in a multiple of 8), through one predicate (`conv::igemm_served`) that every knob site asks (`conv3d`, the Tensor 2-D route, the Wan and LTX fast decoders); below sm_90 and for the 3- / 12-channel input convs `auto` stays cuDNN until WO 3c's direct kernel; `cudnn`, `cudnn-bf16`, `unfold`, `igemm` keep forcing their route. The convgate cells gain an `auto` arm compared against cuDNN. WO 3c (the small kernels and the GEMM-shaped convs) and 3d (remove the library) follow as the cuDNN removal
+- Reason: parity or better on both served decoders at unchanged quality (PSNR 55.9 / 57.7 dB, LPIPS 1.4e-4), byte-identical across runs; the default should be the kernel the project controls
+- Reversibility: high (`FASTVIDEO_CONV3D=cudnn-bf16` is the old default's route; one predicate)
+- Executed by: this session (PR #272; WO 3c by a worker, PR to follow)
+- ADR: docs/adr/0024-driver-only-runtime.md (step 3, D6)
+- Verification: done 2026-12-01, `convgate-r2/8c9a7e6-1201053229-6c79`: the `auto` arms byte-identical to the `igemm` arms on both decoders (LTX 481/481 frames, Wan 121/121), PSNR vs cuDNN 55.87 / 57.62 dB, LPIPS 1.4e-4 / 1.5e-4, Wan decode 12.4 s vs cuDNN 14.1 s (`docs/perf/2026-11-25-conv-routes.md` "The `auto` flip")
 ### FVID · 2026-12-01 · FVID-2026-12-01-oracle-two-flows
 - Trigger: the first two `wan-oracle-r2` runs (PR #267): the live oracle flow needs two RTX PRO 6000 hosts within minutes (the upstream pod serving the reference while the runtime pod comes up), and the market offered one host at a time (the strict stock query flapping between `Low` and null); the second attempt's runtime create was refused for capacity while the upstream pod held the only host
 - Options: (1) live only, with a bounded capacity retry for the runtime create; (2) an R2-staged flow only (the upstream pod publishes the reference into the R2 weights store and goes; the runtime pod fetches it: one host at a time, the reference reusable across runtime commits); (3) both, selected per run
