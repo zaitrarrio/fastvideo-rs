@@ -707,7 +707,7 @@ pub fn conv3d(
 ) -> Result<(CudaSlice<f32>, Vec<usize>)> {
     let dev = global_device()
         .ok_or_else(|| DeviceError::Message("no global CUDA device context".into()))?;
-    if igemm_served(dev.sm_major) && x_shape.len() >= 2 && x_shape[1] % 8 == 0 {
+    if igemm_served(dev.sm_major) && x_shape.len() >= 2 && x_shape[1].is_multiple_of(8) {
         return conv3d_igemm(x, x_shape, w, w_shape, &pad, &stride);
     }
     super::conv_direct::conv_direct(x, x_shape, w, w_shape, &pad, &stride, &[1, 1, 1], 1)
@@ -1675,7 +1675,7 @@ pub fn conv2d(
     #[cfg(not(feature = "cudnn-ref"))]
     {
         let _ = vae_2d;
-        if igemm_served_here() && conv2d_igemm_enabled() && x_shape[1] % 8 == 0 {
+        if igemm_served_here() && conv2d_igemm_enabled() && x_shape[1].is_multiple_of(8) {
             return conv2d_as_3d(x, x_shape, w, w_shape, pad, stride);
         }
         super::conv_direct::conv_direct(x, x_shape, w, w_shape, pad, stride, &[1, 1], 1)
