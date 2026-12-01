@@ -61,7 +61,8 @@ base-cuda: cuBLASLt                                  every CUDA image
  │    + llama-server (llama.cpp, CUDA; fastvideo-rs-runtime:llama-server-<hash>, 82 MB) + fv-upsampler: the local
  │      prompt upsampler sidecar, docs/serve/upsampler-local.md
  ├─ serve-cuda-static: the same, with fv-serve --features cuda-static,http-client (static cuBLAS / cuBLASLt / cudart /
- │      NVRTC / CUPTI; still on base-cuda for llama-server's shared CUDA libraries, see below), FV_VARIANT=cuda-static
+ │      NVRTC / CUPTI; FROM base-os, no CUDA layer: its llama-server is the static build,
+ │      fastvideo-rs-runtime:llama-server-static-<hash>, see below), FV_VARIANT=cuda-static
  ├─ runtime: sshd/rsync/curl, CUPTI, cuDNN (the `cudnn-ref` fv-gpucheck's reference, 2 layers), hf-fm, scripts/gpu, oxide, fv-gpucheck
  │   └─ serve (debug): + configs, deploy/vast/worker.py, fv-serve
 base-os ─ serve-cpu: fv-serve --features http-client (no CUDA library)
@@ -150,13 +151,18 @@ and `build.rs` no longer links `libcudnn` or fakes `libcudnn.a`: the
 binary's `DT_NEEDED` is libc-class libraries and `libcuda.so.1`
 (`release-artifacts-pod.sh` asserts it and records it as the manifest's
 `needed`; the `static-build` stage and the smoke check assert it too). The
-image stays on `base-cuda` for now: cuDNN's need for the shared cuBLASLt and
-NVRTC is gone, but the llama-server sidecar (the prompt upsampler) is linked
-against the shared libcudart / libcublas / libcublasLt, so moving the image
-to `base-os` (the step 4 end state: no CUDA library layer, a smoke check that
-asserts none of `libcudnn` / `libcublas*` / `libnvrtc*` is in the image) waits
-on the owner's call on that sidecar (build it static, or leave it out of this
-image); `docs/plan/2026-11-25-adr24-step3-wo.md`, WO 3d status.
+image is `FROM base-os` (the step 4 end state: no CUDA library layer): the
+llama-server sidecar (the prompt upsampler) that had kept it on `base-cuda` is
+built statically for it (owner decision 2026-12-01, "build the llama-server
+statically"): stage `llama-server-static`, published once per llama.cpp pin as
+`fastvideo-rs-runtime:llama-server-static-<hash>`, with cudart, cuBLAS and
+cuBLASLt from the toolkit's static archives and libstdc++ / libgcc linked in;
+its `DT_NEEDED` is asserted at build time to be libc-class libraries only
+(the executable stays dynamic against glibc: a fully static one could not
+load the host's `libcuda.so.1`). The smoke check asserts no `libcudnn*` /
+`libcublas*` / `libnvrtc*` / `libcudart*` file anywhere in the image and that
+`llama-server` resolves every library. **Pending the image build**: this
+stage and the base-os image are verified by CI's `image` job, not locally.
 
 **It needs the driver at load.** The static binary names `libcuda.so.1` in
 its `DT_NEEDED` (cudarc's static mode links the driver stub; the dynamic
@@ -185,10 +191,10 @@ measurement and the owner's own runs.
 **Size after step 3d: pending the image build.** The numbers below predate
 the removal. `cuda` loses `libcudnn*` (the two cuDNN layers of `base-cuda`:
 418 MB compressed by the layer sizes of "Layers of the CUDA stack": 204.9 + 213.1; the work order expected about 500),
-and so does `cuda-static`; what `cuda-static` shrinks to once it leaves
-`base-cuda` (expected about 600 MB: the 547 MB binary layer, ffmpeg and the
-codec libraries) is not measurable until the sidecar question above is
-settled. The table in this file is generated from `deploy/deploy.toml`
+and so does `cuda-static`; what `cuda-static` shrinks to now that it is on
+`base-os` (expected about 600 MB: the 547 MB binary layer, ffmpeg and the
+codec libraries, plus the static llama-server, whose size is not yet
+measured) is pending the image build. The table in this file is generated from `deploy/deploy.toml`
 (`node control/gen-configs.mjs`); the sizes are read from the registry
 manifests of CI's `image` job (`docker manifest inspect`, the `serve-image`
 run's step summary), so they need that build: record them here from its

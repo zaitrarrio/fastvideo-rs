@@ -9,7 +9,7 @@
   partly done 2026-11-24 as an additional image (`cuda-static`,
   FVID-2026-11-24-ship-static-fv-serve, D5 below), its **binary** at the end
   state since step 3d (DT_NEEDED: libc-class libraries and `libcuda.so.1`), its
-  image still on `base-cuda` (the llama-server sidecar, below); D4 open
+  image on `base-os` since 2026-12-01 (the llama-server sidecar built statically, owner decision "build the llama-server statically"; verification pending the CI image build); D4 open
 - Date: 2026-11-07
 - Decision-id: FVID-2026-11-07-driver-only-runtime
 - Source: owner request, 2026-11-07 ("how could I make it even more
@@ -120,10 +120,15 @@ and each gated on byte identity of outputs where the plan's §1 rule applies:
    `dylib=cudnn` resolved the symbols). **Since step 3d (2026-12-01) the
    binary needs only libc-class libraries and `libcuda.so.1`**
    (`release-artifacts-pod.sh` asserts it; the manifest's `needed` is the
-   record); the `serve-cuda-static` image is still on `base-cuda`, for the
-   llama-server sidecar's shared libcudart / libcublas (the end state, an image
-   from `base-os` with no CUDA library layer, waits on the owner's call on the
-   sidecar: build it static or leave it out of that image). Every preset keeps running `cuda`;
+   record); **the `serve-cuda-static` image reaches the end state**: `FROM
+   base-os`, no CUDA library layer, a smoke check that asserts no
+   `libcudnn*` / `libcublas*` / `libnvrtc*` / `libcudart*` file in it. The
+   llama-server sidecar that had kept it on `base-cuda` is built statically
+   for it (owner decision 2026-12-01, "build the llama-server statically":
+   stage `llama-server-static`, cudart / cuBLAS / cuBLASLt from the static
+   archives, DT_NEEDED libc-class only; the executable stays dynamic against
+   glibc because a fully static one cannot load the host's libcuda).
+   Verification pending the CI image build. Every preset keeps running `cuda`;
    `cuda-static` is chosen by image tag. `docs/serve/images.md` §"The
    statically linked image".
 
@@ -191,9 +196,9 @@ and each gated on byte identity of outputs where the plan's §1 rule applies:
   418 MB compressed, leave every served image; only `fastvideo-rs-runtime`
   keeps them, for the `cudnn-ref` fv-gpucheck); after step 4 the runtime
   image needs no CUDA layer at all. The 2026-11-24 `cuda-static` image is
-  the step-4 binary on `base-cuda`: its own CUDA calls do not depend on the
-  image's library versions, and since step 3d nothing in it loads cuBLASLt /
-  NVRTC from the image either, except the llama-server sidecar (see step 4).
+  the step-4 binary, on `base-os` since 2026-12-01 (its llama-server sidecar
+  is static too, see step 4): nothing in it loads a CUDA library from the
+  image.
 - Step 3 was the large one: new kernel work with its own parity gates (VAE
   decode PSNR per family against the cuDNN path, `docs/perf/2026-11-25-conv-routes.md`).
   The bits moved (bf16 implicit GEMM sums in another order than cuDNN), so

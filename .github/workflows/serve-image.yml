@@ -128,12 +128,13 @@ jobs:
       # Passing them as named contexts puts this image on the same layer
       # digests as fastvideo-rs-runtime and the serve images (docs/serve/images.md "Layers").
       # Plus llama-server (the prompt upsampler's sidecar, docs/serve/upsampler-local.md), compiled
-      # once per llama.cpp pin and published the same way.
+      # once per llama.cpp pin and published the same way, and its statically linked twin
+      # (llama-server-static: the base-os serve-cuda-static image's sidecar).
       - name: Shared base images
         id: base
         env:
           FV_BASE_DISABLE: ${{ vars.FV_BASE_DISABLE || '0' }}
-        run: bash scripts/ci/base-images.sh ensure llama-server
+        run: bash scripts/ci/base-images.sh ensure llama-server llama-server-static
 
       - name: Build and push (debug / legacy all-in-one)
         id: push

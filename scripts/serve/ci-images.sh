@@ -189,14 +189,26 @@ smoke() {
       test -e /usr/local/cuda-13.4 && bad "/usr/local/cuda-13.4 in the cpu image"
     else
       test "$NVIDIA_DRIVER_CAPABILITIES" = compute,utility,video
-      for l in libnvrtc.so.13 libnvrtc.so libcublas.so.13 libcublasLt.so.13 libcublas.so libcudart.so.13 libcudart.so; do
-        ldconfig -p | grep -qE "^[[:space:]]+$l " || bad "missing $l"
-      done
-      ls /usr/local/cuda-13.4/lib64 | grep -q "libnvrtc-builtins" || bad "missing nvrtc-builtins"
+      if [ "$V" = cuda-static ]; then
+        # base-os, no CUDA layer (ADR-0024 step 4): no cuDNN / cuBLAS / NVRTC / cudart file anywhere in the image
+        # (the sidecar carries its own static copies), so nothing CUDA but the host driver is loaded at run time.
+        find / -xdev \( -path /proc -o -path /sys \) -prune -o \( -name "libcudnn*" -o -name "libcublas*" -o -name "libnvrtc*" -o -name "libcudart*" \) -print 2>/dev/null | grep . && bad "CUDA libraries in the cuda-static image (it is on base-os)"
+        test -e /usr/local/cuda-13.4 && bad "/usr/local/cuda-13.4 in the cuda-static image"
+      else
+        for l in libnvrtc.so.13 libnvrtc.so libcublas.so.13 libcublasLt.so.13 libcublas.so libcudart.so.13 libcudart.so; do
+          ldconfig -p | grep -qE "^[[:space:]]+$l " || bad "missing $l"
+        done
+        ls /usr/local/cuda-13.4/lib64 | grep -q "libnvrtc-builtins" || bad "missing nvrtc-builtins"
+      fi
       # the prompt upsampler sidecar (docs/serve/upsampler-local.md): llama-server and its launcher, libraries resolved
       test -x /opt/fastvideo-rs/bin/llama-server || bad "no llama-server"
       test -x /opt/fastvideo-rs/bin/fv-upsampler || bad "no fv-upsampler"
       ldd /opt/fastvideo-rs/bin/llama-server | grep "not found" && bad "llama-server: unresolved libraries"
+      if [ "$V" = cuda-static ]; then
+        ldd /opt/fastvideo-rs/bin/llama-server | grep -E "libcudart|libcublas|libcuda[.]so|libnvrtc|libcudnn|libstdc|libgomp" && bad "cuda-static llama-server needs a shared CUDA / C++ runtime library"
+        ldd /opt/fastvideo-rs/bin/llama-server | awk "{print \$1}" | grep -vE "^(linux-vdso.so.1|libc.so.6|libm.so.6|libdl.so.2|libpthread.so.0|librt.so.1|libutil.so.1|libssl.so.3|libcrypto.so.3|/lib64/ld-linux-x86-64.so.2|ld-linux-x86-64.so.2)$" \
+          && bad "cuda-static llama-server needs a library besides libc-class ones"
+      fi
       cat /opt/fastvideo-rs/bin/llama-server.version
     fi
     echo "smoke ok: $V"'

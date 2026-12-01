@@ -15,8 +15,8 @@
 #                              Dockerfile between "# >>> shared base" and
 #                              "# <<< shared base", scripts/gpu/cuda-13.pins
 #                              and scripts/gpu/cuda-13-runtime.pins (stage
-#                              llama-server: its own "# >>> llama-server"
-#                              section instead of the shared base)
+#                              llama-server, llama-server-static: their own
+#                              "# >>> <stage>" sections instead of the shared base)
 #   base-images.sh ensure [extra...]  resolve both tags (and the extra stages',
 #                              e.g. llama-server); build + push the missing
 #                              ones (base-cuda on top of the published base-os);
@@ -31,6 +31,9 @@
 #                  docs/serve/upsampler-local.md). It is a compile (nvcc for
 #                  four CUDA archs), so CI runs it once per llama.cpp pin.
 #                  serve-image passes it; gpucheck-runtime-image does not need it.
+#   llama-server-static  <repo>:llama-server-static-<hash>: the same pin linked
+#                  with static cudart / cuBLAS / cuBLASLt for the base-os
+#                  serve-cuda-static image (ADR-0024 step 4), its own section.
 #
 # Env: FV_BASE_REPO (default ghcr.io/${GITHUB_REPOSITORY_OWNER:-zaitrarrio}/
 # fastvideo-rs-runtime); FV_BASE_DISABLE=1 (no contexts: the stages build
@@ -50,12 +53,13 @@ OUT="${GITHUB_OUTPUT:-/dev/null}"
 STAGES=(base-os base-cuda)
 log() { printf '[base %s] %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 
-EXTRA_STAGES=(llama-server)
+EXTRA_STAGES=(llama-server llama-server-static)
 
 cmd_hash() {
   local section marker="shared base"
-  [[ "${1:-}" == llama-server ]] && marker="llama-server"
-  section="$(sed -n "/^# >>> $marker/,/^# <<< $marker/p" "$DOCKERFILE")"
+  [[ -z "${1:-}" ]] || marker="$1"
+  # the markers are matched whole: "llama-server" must not also open the "llama-server-static" section
+  section="$(sed -n "/^# >>> $marker\([: ]\|\$\)/,/^# <<< $marker\$/p" "$DOCKERFILE")"
   [[ -n "$section" ]] || { log "no $marker section in $DOCKERFILE"; exit 2; }
   { grep -m1 '^ARG UBUNTU=' "$DOCKERFILE"; printf '%s\n' "$section"; cat "$ROOT/scripts/gpu/cuda-13.pins" "$ROOT/scripts/gpu/cuda-13-runtime.pins"; } \
     | sha256sum | cut -c1-16
