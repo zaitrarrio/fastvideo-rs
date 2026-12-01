@@ -2,6 +2,16 @@
 
 Project code: FVID
 
+### FVID · 2026-12-01 · FVID-2026-12-01-static-image-size
+- Trigger: the coordinator's request to measure the post-3d `serve-cuda` and `serve-cuda-static` sizes and to try the cheap reductions of the static image (1108 MB compressed with the static llama-server)
+- Options: nvprune the static cuBLAS / cuBLASLt archives to the served SMs; drop CUPTI from the static link; link without cudarc's `+whole-archive`; drop Turing (sm_75); zstd layers; keep as is
+- Decision: **CUPTI split (`gpu-trace` feature) and nvprune to `75 80 86 89 90 90a 100 100a 103 120` taken** (by the executing session, within the request); the whole-archive change, dropping Turing / narrowing to Hopper + Blackwell, and zstd are measured and left for the owner
+- Reason: measured in CI (`docs/serve/images.md` "Size after step 3d"): `cuda` 684.4 MB; `cuda-static` 1108.3 -> 1098.4 (CUPTI) -> 1030.1 MB (nvprune, -68.3); the whole-archive link is worth about 55 MB compressed and needs a patched cudarc, Turing only about 7 MB raw per binary
+- Reversibility: high (`FV_STATIC_PRUNE=0`; one cargo feature)
+- Executed by: this session (branch `claude/adr24-step3d`)
+- ADR: docs/adr/0024-driver-only-runtime.md (step 4)
+- Verification: image sizes and smoke from serve-image runs 46709973000, 46725944887, 46726388666, 46739323283 (smoke ok, llama-server DT_NEEDED unchanged); pending: a GPU check that cuBLAS / cuBLASLt on the pruned archives serves each of sm_80 / 86 / 89 / 90 / 100 / 120 (fv-gpucheck on a pod)
+
 ### FVID · 2026-12-01 · FVID-2026-12-01-wan-vae-fast-default
 - Trigger: the Wan 2.2 oracle run on the channels-last bf16 decoder pass (B2's residency decision point), `wan-oracle-r2/fde3516-1201065342-a2ee`: VAE decode 63.97 dB / rel-L2 2.18e-3 against the Diffusers reference (gate 40 dB; the cuDNN f32 `--exact` figure was 65.7 dB), encode rel-L2 5.5e-3, DiT outputs 2.7e-2 / 1.5e-2 (`docs/perf/2026-11-25-conv-routes.md` "The Wan 2.2 oracle"); the pass decodes at 0.45× cuDNN's time (6.6 s against 14.1 s on the 704p decode)
 - Options: keep `FASTVIDEO_WAN_VAE_FAST` opt-in; default it on where the implicit GEMM is the served route

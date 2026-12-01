@@ -206,18 +206,25 @@ image serves rented capacity before NVIDIA's written confirmation for the
 GPU-rental product. Until then it is built, smoke-checked and published for
 measurement and the owner's own runs.
 
-**Size after step 3d.** `cuda-static` on `base-os` with the static llama-server is
-1108.3 MB compressed (serve-image run 46688768312 (workflow_dispatch, `claude/adr24-step3d`, head `3fac2e0`, images=cuda-static, success)); the `cuda` image was not rebuilt in that run, so its new size is still pending. The numbers below predate
-the removal. `cuda` loses `libcudnn*` (the two cuDNN layers of `base-cuda`:
-418 MB compressed by the layer sizes of "Layers of the CUDA stack": 204.9 + 213.1; the work order expected about 500),
-and so does `cuda-static`; what `cuda-static` shrinks to now that it is on
-`base-os` (expected about 600 MB: the 547 MB binary layer, ffmpeg and the
-codec libraries, plus the static llama-server, 668 MB uncompressed) came out at 1108.3 MB, above the
-expectation: the sidecar's static cuBLASLt and its four CUDA archs are the difference. The table in this file is generated from `deploy/deploy.toml`
-(`node control/gen-configs.mjs`); the sizes are read from the registry
-manifests of CI's `image` job (`docker manifest inspect`, the `serve-image`
-run's step summary), so they need that build: record them here from its
-first run on this change.
+**Size after step 3d, measured 2026-12-01** (serve-image runs 46725944887 / 46726388666 / 46739323283 on `2e51c9be`, `images=cuda-static` / `cuda` / `cuda-static` with zstd, `debug=false`; 46709973000 on `39fd72f5`; 46688768312 on `3fac2e0`; compressed = the registry manifest's layer sizes, `gzip` unless stated):
+
+| image | compressed | uncompressed | what changed |
+|---|---|---|---|
+| `cuda` (base-cuda, shared llama-server, CUPTI via dlopen) | **684.4 MB** | 1169 MB | the post-3d size, first measurement (cuDNN gone) |
+| `cuda-static`, static llama-server, before the reductions (`3fac2e0`) | 1108.3 MB | 1810.7 MB | the baseline |
+| ... CUPTI out of fv-serve (`39fd72f5`) | 1098.4 MB | 1767.2 MB | -9.9 MB |
+| ... + nvprune of cuBLAS / cuBLASLt to the served SMs (`2e51c9be`) | **1030.1 MB** | 1698.7 MB | -68.3 MB more |
+| the same, zstd layers | 997.1 MB | | -33 MB (3 %) over gzip |
+
+Per layer of `cuda-static` (`2e51c9be`, MB compressed): the static llama-server 449.7 (was 478.9; 639.1 MB raw, was 668.3), fv-serve 509.9 (was 559.0; 880.1 MB raw, was 963), base-os 29.8 + ffmpeg and codec libraries 37.6, python3 + curl 11.9, fv-boot 3.1. Per layer of `cuda`: base-cuda's cuBLASLt 388.2 and cuBLAS / NVRTC / cudart 106.0 (shared by every CUDA image on a host), llama-server 82.4, fv-serve 37.5, python3 + curl 11.9, fv-boot 3.1. So `cuda-static` is 346 MB larger than `cuda`, and the cause is not the fv-serve binary alone: **two copies of cuBLAS / cuBLASLt**, one in fv-serve (510 MB) and one in llama-server (450 MB), against one shared 494 MB layer plus two small binaries (120 MB) for `cuda`.
+
+**Reduction 1, CUPTI (done, -9.9 MB compressed, -44 MB raw).** `fastvideo-cudarc`'s `gpu-trace` feature owns `cudarc/cupti`; the dynamic fv-serve, fv-gpucheck and the CLI enable it, the `cuda-static` fv-serve does not (`FASTVIDEO_GPU_TRACE=1` is refused there naming the feature), `static-build` no longer installs `cuda-cupti-dev`, and the smoke asserts no CUPTI symbol in fv-serve.
+
+**Reduction 2, nvprune (done, -68.3 MB compressed).** `static-build` and `llama-build-static` prune `libcublasLt_static.a` (851.9 -> 821.6 MB) and `libcublas_static.a` (124.7 -> 115.8 MB) to `FV_STATIC_SMS="75 80 86 89 90 90a 100 100a 103 120"`: the SMs of fv-serve's cubins (`FV_CUBIN_SMS` default 75 80 86 89 90 100 120), the arch-specific 90a / 100a that cuBLASLt's Hopper and Blackwell kernels are, and the B300's 103. What goes is the archives' PTX (compute_75 / compute_120: the forward path to a GPU none of these presets name, e.g. sm_121 / GB10) and the sm_121 SASS. The presets span A100, A6000 / L40 / L40S / L4 / RTX 4090 (86 / 89), H100 / H200, B200 / B300 and RTX PRO 6000 / RTX 5090, so one fat set is needed; a Hopper + Blackwell-only set (90 90a 100 100a 103 120) would be 791 / 101 MB (-30 / -14 MB more per archive on top, measured offline) and dropping Turing (75) alone only about 7 MB raw per binary (cuBLASLt about 821 -> 815 MB, cuBLAS 116 -> 111 MB), both an owner decision on the support matrix, not made. `FV_STATIC_PRUNE=0` turns the pruning off. **Not exercised on a GPU**: CI's smoke runs the fake engine, so a cuBLAS GEMM on each served SM with the pruned archives needs a GPU run (fv-gpucheck's cuBLAS rows on an H100 / B200 / RTX PRO 6000) before this image serves traffic.
+
+**Spike 3, `+whole-archive` (not changed).** cudarc's `build.rs` links `cublas_static`, `cublasLt_static`, `cudart_static`, NVRTC and the rest with `static:+whole-archive`; dropping it needs a patched cudarc (`[patch.crates-io]` or a fork changing `static:+whole-archive=X` to `static=X`). Measured offline on a C program calling `cublasGemmEx` and `cublasLtMatmul` linked against the pinned archives: whole-archive 654 MB (462 MB gzip) against a plain static link 587 MB (407 MB gzip), `-Wl,--gc-sections` 567 MB (401 MB), plain + pruned archives 558 MB (378 MB). So the non-whole-archive link is worth about 55 MB compressed on a binary that uses both libraries, because cuBLAS's heuristics reference most of cuBLASLt either way; llama-server already links this way, which is why it is not smaller. Risks the spike did not test: NVRTC / nvptxcompiler pull-in by dlopen-style lookups, `cudarc`'s symbol resolution order, the same GPU check as above. Not recommended without a GPU run.
+
+**Where the rest is.** The two cuBLAS copies are the lever left (about 450 MB compressed in llama-server alone): options are a `cuda-static` without the sidecar (`FV_UPSAMPLER_LOCAL` refused there), llama-server's CUDA archs (`80-real;90-real;100-real;120a-real`, four, costing its own kernels, not cuBLAS) cut to the served set, or serving the upsampler from a separate image. Zstd layers (`compression=zstd`) save 3 % and need a runtime that pulls them.
 
 **Size (local measurement, 2026-11-24, toolkit 13.4.92 / cuBLAS 13.8.0.4 /
 cuDNN 9.28, release profile).** The dynamically linked fv-serve is 89 MB
