@@ -8,8 +8,9 @@ use super::weights::{self, WeightMap};
 
 pub(super) const CACHE_T: usize = 2;
 
-/// The channels-last bf16 decoder pass (WO-3b-iv B2): `FASTVIDEO_WAN_VAE_FAST=1`
-/// with `FASTVIDEO_CONV3D=igemm`. A child module so it reads the decoder's
+/// The channels-last bf16 decoder pass (WO-3b-iv B2): the default where the
+/// implicit GEMM is the served conv route, `FASTVIDEO_WAN_VAE_FAST=0` turns it
+/// off. A child module so it reads the decoder's
 /// weights in place.
 #[path = "vae_fast.rs"]
 pub mod fast;
