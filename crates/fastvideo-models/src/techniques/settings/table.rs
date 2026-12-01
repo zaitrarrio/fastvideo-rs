@@ -227,6 +227,8 @@ mod rows {
             "Fold a convolution's bias into the implicit GEMM's output pass (`0` adds it in a separate pass)."),
         row("FASTVIDEO_CONV_BWD_DATA_NONDETERMINISTIC", Layered, Flag, "", Value("0"), Runtime, "debug", Call,
             "Allow cuDNN's non-deterministic backward-data convolution algorithms."),
+        row("FASTVIDEO_CONV_IGEMM_VARIANT", Layered, Keyword, "", Value("tma"), Runtime, "kernel_choice", Process,
+            "The implicit GEMM's kernel variant on TMA-eligible geometries (`tma`; `tma_p`, the persistent grid; a probe name for timing)."),
         row("FASTVIDEO_COSMOS3_GEN", Env, Text, "`auto` / empty, `resident`, `parked` / `park` (trimmed); anything else is an error", Value("auto"), Cosmos3, "residency", Load,
             "Cosmos3 gen tower placement: `auto` parks it when the free memory does not cover it plus the decode headroom."),
         row("FASTVIDEO_COSMOS3_MLP_CHUNK", Layered, Usize, "at least 1", Value("8192"), Cosmos3, "memory", Call,

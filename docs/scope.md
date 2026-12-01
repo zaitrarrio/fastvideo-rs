@@ -329,6 +329,7 @@ process: the first read is cached).
 | `FASTVIDEO_CONV3D_TIMED` | env, then profile | flag | `0` | once per process | runtime | `debug` | Time every 3D convolution and log it. |
 | `FASTVIDEO_CONV_BIAS_FUSED` | env, then profile | flag | `1` | once per process | runtime | `kernel_choice` | Fold a convolution's bias into the implicit GEMM's output pass (`0` adds it in a separate pass). |
 | `FASTVIDEO_CONV_BWD_DATA_NONDETERMINISTIC` | env, then profile | flag | `0` | per call | runtime | `debug` | Allow cuDNN's non-deterministic backward-data convolution algorithms. |
+| `FASTVIDEO_CONV_IGEMM_VARIANT` | env, then profile | keyword | `tma` | once per process | runtime | `kernel_choice` | The implicit GEMM's kernel variant on TMA-eligible geometries (`tma`; `tma_p`, the persistent grid; a probe name for timing). |
 | `FASTVIDEO_COSMOS3_GEN` | env | text: `auto` / empty, `resident`, `parked` / `park` (trimmed); anything else is an error | `auto` | per load | Cosmos3 | `residency` | Cosmos3 gen tower placement: `auto` parks it when the free memory does not cover it plus the decode headroom. |
 | `FASTVIDEO_COSMOS3_MLP_CHUNK` | env, then profile | usize: at least 1 | `8192` | per call | Cosmos3 | `memory` | Cosmos3 MLP rows per chunk. |
 | `FASTVIDEO_COSMOS3_OFFICIAL` | env | text: `1` or `official` (trimmed, any case) | `0` | per generate | Cosmos | `canvas` | Cosmos3 canvas: the published 1280×720 / 189f / 35-step / guidance-6 contract. |

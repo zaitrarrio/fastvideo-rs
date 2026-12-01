@@ -630,7 +630,7 @@ __device__ __forceinline__ bool ig_mbar_wait(unsigned int mbar, unsigned int pha
     return false;
 }
 
-template <int STAGES, int MODE>
+template <int STAGES, int MODE, bool PERSIST>
 __device__ __forceinline__ void ig_tma_body(
     const FvTensorMap* tmx, const FvTensorMap* tmw, float* __restrict__ y,
     unsigned short* __restrict__ y16, int out16,
@@ -652,22 +652,29 @@ __device__ __forceinline__ void ig_tma_body(
     const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
     const int BW = 1 << bwl2, BH = 1 << bhl2, BD = BM >> (bwl2 + bhl2);
     const int wtiles = (OW + BW - 1) / BW, htiles = (OH + BH - 1) / BH, dtiles = (OD + BD - 1) / BD;
-    int yb = blockIdx.y;
-    const int wt = yb % wtiles; yb /= wtiles;
-    const int ht = yb % htiles; yb /= htiles;
-    const int dt = yb % dtiles;
-    const int b = yb / dtiles;
-    const int ow0 = wt * BW, oh0 = ht * BH, od0 = dt * BD;
-    const int n0 = blockIdx.x * BN;
+    const int ntiles = (N + BN - 1) / BN;
+    const int mtiles = B * dtiles * htiles * wtiles;
+    const long total = (long)ntiles * mtiles * splits;
     const long M = (long)B * OD * OH * OW;
     const int taps = KD * KH * KW;
     const int cts = C / BK;                       // k-tiles per tap
     const int nk_all = taps * cts;
-    const int z = blockIdx.z;
-    const int kt0 = (int)((long)nk_all * z / splits), kt1 = (int)((long)nk_all * (z + 1) / splits);
-    const int nk = kt1 - kt0;
-    if (b >= B || n0 >= N || nk <= 0) return;
-    y += (long)z * M * N;
+    // WO-3b-v K1: the tile sequence. The grid of the one-tile kernel is
+    // (n tiles, m tiles, splits) and a CTA takes its one tile; the persistent
+    // kernel's grid is one-dimensional (at most one CTA per SM) and a CTA
+    // takes every tile `gridDim.x` apart, in the same n-fastest order, so the
+    // CTAs running together share an M tile's A rows. The mbarrier phases
+    // run on across tiles (`g` counts k-tiles on both sides); the output is
+    // the same bits either way (no atomics, the split planes in order).
+    long tile0, tstep;
+    if (PERSIST) {
+        tile0 = blockIdx.x;
+        tstep = gridDim.x;
+    } else {
+        tile0 = (long)blockIdx.x + (long)ntiles * ((long)blockIdx.y + (long)mtiles * blockIdx.z);
+        tstep = total + 1;
+    }
+    if (tile0 >= total) return;
 
     if (tid == 0) {
         #pragma unroll
@@ -681,20 +688,39 @@ __device__ __forceinline__ void ig_tma_body(
     }
     __syncthreads();
 
+    // One tile's coordinates from its index (the same on both sides).
+    #define IG_TILE_DECODE(tile) \
+        const int n0 = (int)((tile) % ntiles) * BN; \
+        long rest_ = (tile) / ntiles; \
+        int yb = (int)(rest_ % mtiles); \
+        const int z = (int)(rest_ / mtiles); \
+        const int wt = yb % wtiles; yb /= wtiles; \
+        const int ht = yb % htiles; yb /= htiles; \
+        const int dt = yb % dtiles; \
+        const int b = yb / dtiles; \
+        const int ow0 = wt * BW, oh0 = ht * BH, od0 = dt * BD; \
+        const int kt0 = (int)((long)nk_all * z / splits), kt1 = (int)((long)nk_all * (z + 1) / splits); \
+        const int nk = kt1 - kt0;
+
     if (warp == CONSUMER_WARPS) {
         // ---- the producer warp: one lane issues, the rest leave ----
         if (lane != 0) return;
-        for (int kt = 0; kt < nk; kt++) {
-            const int s = kt % STAGES, round = kt / STAGES;
-            if (kt >= STAGES && !ig_mbar_wait(bar_empty + 8 * s, (round - 1) & 1)) return;
-            const int kg = kt0 + kt;
-            const int tap = kg / cts, c0 = (kg - tap * cts) * BK;
-            const int kd = tap / (KH * KW), rem = tap - kd * KH * KW, kh = rem / KW, kw = rem - kh * KW;
-            const unsigned int sA = sbase + s * STAGE_B, sB = sA + TILE_A;
-            mma_mbar_expect(bar_full + 8 * s, STAGE_B);
-            ig_tma_5d(sA, tmx, bar_full + 8 * s,
-                      c0, ow0 * SW - PW + kw, oh0 * SH - PH + kh, od0 * SD - PD + kd, b);
-            mma_tma_2d(sB, tmw, bar_full + 8 * s, kg * BK, n0);
+        unsigned int g = 0;
+        for (long tile = tile0; tile < total; tile += tstep) {
+            IG_TILE_DECODE(tile)
+            if (nk <= 0) continue;
+            for (int kt = 0; kt < nk; kt++, g++) {
+                const int s = g % STAGES, round = g / STAGES;
+                if (g >= (unsigned int)STAGES && !ig_mbar_wait(bar_empty + 8 * s, (round - 1) & 1)) return;
+                const int kg = kt0 + kt;
+                const int tap = kg / cts, c0 = (kg - tap * cts) * BK;
+                const int kd = tap / (KH * KW), rem = tap - kd * KH * KW, kh = rem / KW, kw = rem - kh * KW;
+                const unsigned int sA = sbase + s * STAGE_B, sB = sA + TILE_A;
+                mma_mbar_expect(bar_full + 8 * s, STAGE_B);
+                ig_tma_5d(sA, tmx, bar_full + 8 * s,
+                          c0, ow0 * SW - PW + kw, oh0 * SH - PH + kh, od0 * SD - PD + kd, b);
+                mma_tma_2d(sB, tmw, bar_full + 8 * s, kg * BK, n0);
+            }
         }
         return;
     }
@@ -702,81 +728,88 @@ __device__ __forceinline__ void ig_tma_body(
     // ---- the consumer warps ----
     const int wm = warp / WARPS_N, wn = warp % WARPS_N;
     float acc[MT][NTL][4];
-    #pragma unroll
-    for (int mt = 0; mt < MT; mt++)
-        #pragma unroll
-        for (int nt = 0; nt < NTL; nt++)
-            #pragma unroll
-            for (int e = 0; e < 4; e++) acc[mt][nt][e] = 0.0f;
     unsigned int af[MT][4];
     unsigned int bfr[NTL / 2][4];
-    for (int kt = 0; kt < nk; kt++) {
-        const int s = kt % STAGES, round = kt / STAGES;
-        if (!ig_mbar_wait(bar_full + 8 * s, round & 1)) break;
-        const unsigned int sA = sbase + s * STAGE_B, sB = sA + TILE_A;
-        #pragma unroll
-        for (int kc = 0; kc < KC; kc++) {
-            #pragma unroll
-            for (int mt = 0; mt < MT; mt++) {
-                const int r = wm * WM + mt * 16 + (lane & 15);
-                const int col = kc * 16 + (lane >> 4) * 8;
-                mma_ldm_x4(sA + ig_swz<BK>(r, col >> 3), af[mt][0], af[mt][1], af[mt][2], af[mt][3]);
-            }
-            #pragma unroll
-            for (int np = 0; np < NTL / 2; np++) {
-                const int r = wn * WN + np * 16 + (lane & 7) + ((lane >> 4) << 3);
-                const int col = kc * 16 + ((lane >> 3) & 1) * 8;
-                mma_ldm_x4(sB + ig_swz<BK>(r, col >> 3), bfr[np][0], bfr[np][1], bfr[np][2], bfr[np][3]);
-            }
-            #pragma unroll
-            for (int np = 0; np < NTL / 2; np++) {
-                #pragma unroll
-                for (int mt = 0; mt < MT; mt++) {
-                    mma_bf16(acc[mt][2 * np], af[mt], bfr[np]);
-                    mma_bf16(acc[mt][2 * np + 1], af[mt], bfr[np] + 2);
-                }
-            }
-        }
-        __syncwarp();
-        if (lane == 0) ig_mbar_arrive(bar_empty + 8 * s);
-    }
-
-    if (MODE == 3) {
-        float t = 0.0f;
+    float probe_sink = 0.0f;
+    unsigned int g = 0;
+    for (long tile = tile0; tile < total; tile += tstep) {
+        IG_TILE_DECODE(tile)
+        if (nk <= 0) continue;
         #pragma unroll
         for (int mt = 0; mt < MT; mt++)
             #pragma unroll
             for (int nt = 0; nt < NTL; nt++)
                 #pragma unroll
-                for (int e = 0; e < 4; e++) t += acc[mt][nt][e];
-        if (t != t) y[0] = t;
-        return;
-    }
-    const int g = lane >> 2, t = lane & 3;
-    #pragma unroll
-    for (int mt = 0; mt < MT; mt++) {
-        #pragma unroll
-        for (int nt = 0; nt < NTL; nt++) {
-            const int n = n0 + wn * WN + nt * 8 + 2 * t;
+                for (int e = 0; e < 4; e++) acc[mt][nt][e] = 0.0f;
+        for (int kt = 0; kt < nk; kt++, g++) {
+            const int s = g % STAGES, round = g / STAGES;
+            if (!ig_mbar_wait(bar_full + 8 * s, round & 1)) return;
+            const unsigned int sA = sbase + s * STAGE_B, sB = sA + TILE_A;
             #pragma unroll
-            for (int hh = 0; hh < 2; hh++) {
-                const int r = wm * WM + mt * 16 + g + hh * 8;
-                const int owl = ow0 + (r & (BW - 1)), ohl = oh0 + ((r >> bwl2) & (BH - 1)), odl = od0 + (r >> (bwl2 + bhl2));
-                if (owl < OW && ohl < OH && odl < OD) {
-                    const long m = (((long)b * OD + odl) * OH + ohl) * OW + owl;
-                    if (out16) {
-                        unsigned short* yr = y16 + m * N;
-                        if (n < N) yr[n] = fv_bf16_rne(acc[mt][nt][hh * 2]);
-                        if (n + 1 < N) yr[n + 1] = fv_bf16_rne(acc[mt][nt][hh * 2 + 1]);
-                    } else {
-                        float* yr = y + m * N;
-                        if (n < N) yr[n] = acc[mt][nt][hh * 2];
-                        if (n + 1 < N) yr[n + 1] = acc[mt][nt][hh * 2 + 1];
+            for (int kc = 0; kc < KC; kc++) {
+                #pragma unroll
+                for (int mt = 0; mt < MT; mt++) {
+                    const int r = wm * WM + mt * 16 + (lane & 15);
+                    const int col = kc * 16 + (lane >> 4) * 8;
+                    mma_ldm_x4(sA + ig_swz<BK>(r, col >> 3), af[mt][0], af[mt][1], af[mt][2], af[mt][3]);
+                }
+                #pragma unroll
+                for (int np = 0; np < NTL / 2; np++) {
+                    const int r = wn * WN + np * 16 + (lane & 7) + ((lane >> 4) << 3);
+                    const int col = kc * 16 + ((lane >> 3) & 1) * 8;
+                    mma_ldm_x4(sB + ig_swz<BK>(r, col >> 3), bfr[np][0], bfr[np][1], bfr[np][2], bfr[np][3]);
+                }
+                #pragma unroll
+                for (int np = 0; np < NTL / 2; np++) {
+                    #pragma unroll
+                    for (int mt = 0; mt < MT; mt++) {
+                        mma_bf16(acc[mt][2 * np], af[mt], bfr[np]);
+                        mma_bf16(acc[mt][2 * np + 1], af[mt], bfr[np] + 2);
+                    }
+                }
+            }
+            __syncwarp();
+            if (lane == 0) ig_mbar_arrive(bar_empty + 8 * s);
+        }
+
+        if (MODE == 3) {
+            #pragma unroll
+            for (int mt = 0; mt < MT; mt++)
+                #pragma unroll
+                for (int nt = 0; nt < NTL; nt++)
+                    #pragma unroll
+                    for (int e = 0; e < 4; e++) probe_sink += acc[mt][nt][e];
+            continue;
+        }
+        float* yz = y + (long)z * M * N;
+        const int gq = lane >> 2, t = lane & 3;
+        #pragma unroll
+        for (int mt = 0; mt < MT; mt++) {
+            #pragma unroll
+            for (int nt = 0; nt < NTL; nt++) {
+                const int n = n0 + wn * WN + nt * 8 + 2 * t;
+                #pragma unroll
+                for (int hh = 0; hh < 2; hh++) {
+                    const int r = wm * WM + mt * 16 + gq + hh * 8;
+                    const int owl = ow0 + (r & (BW - 1)), ohl = oh0 + ((r >> bwl2) & (BH - 1)), odl = od0 + (r >> (bwl2 + bhl2));
+                    if (owl < OW && ohl < OH && odl < OD) {
+                        const long m = (((long)b * OD + odl) * OH + ohl) * OW + owl;
+                        if (out16) {
+                            unsigned short* yr = y16 + m * N;
+                            if (n < N) yr[n] = fv_bf16_rne(acc[mt][nt][hh * 2]);
+                            if (n + 1 < N) yr[n + 1] = fv_bf16_rne(acc[mt][nt][hh * 2 + 1]);
+                        } else {
+                            float* yr = yz + m * N;
+                            if (n < N) yr[n] = acc[mt][nt][hh * 2];
+                            if (n + 1 < N) yr[n + 1] = acc[mt][nt][hh * 2 + 1];
+                        }
                     }
                 }
             }
         }
     }
+    #undef IG_TILE_DECODE
+    if (MODE == 3 && probe_sink != probe_sink) y[0] = probe_sink;
 }
 #endif
 
@@ -845,13 +878,21 @@ extern "C" __global__ void __launch_bounds__(160, 2) conv_igemm_bf16_ws_probe_no
 extern "C" __global__ void __launch_bounds__(288, 1) conv_igemm_bf16_tma(IG_TMA_ARGS) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
     extern __shared__ __align__(1024) unsigned char ig_tma_smem[];
-    ig_tma_body<3, 0>(IG_TMA_PASS, ig_tma_smem);
+    ig_tma_body<3, 0, false>(IG_TMA_PASS, ig_tma_smem);
 #endif
 }
 extern "C" __global__ void __launch_bounds__(288, 1) conv_igemm_bf16_tma_probe_noepi(IG_TMA_ARGS) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
     extern __shared__ __align__(1024) unsigned char ig_tma_smem[];
-    ig_tma_body<3, 3>(IG_TMA_PASS, ig_tma_smem);
+    ig_tma_body<3, 3, false>(IG_TMA_PASS, ig_tma_smem);
+#endif
+}
+// WO-3b-v K1: the persistent grid (one CTA per SM walks the tiles; the
+// prologue once per SM, the next tile's loads under this tile's epilogue).
+extern "C" __global__ void __launch_bounds__(288, 1) conv_igemm_bf16_tma_p(IG_TMA_ARGS) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+    extern __shared__ __align__(1024) unsigned char ig_tma_smem[];
+    ig_tma_body<3, 0, true>(IG_TMA_PASS, ig_tma_smem);
 #endif
 }
 

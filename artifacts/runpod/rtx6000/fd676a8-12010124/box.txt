@@ -1,0 +1,2 @@
+image_build_id=61e59bea3a46c28a
+NVIDIA RTX PRO 6000 Blackwell Server Edition, 97887 MiB, 595.112.07

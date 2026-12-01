@@ -984,6 +984,8 @@ pub struct IgemmVariant {
     /// The TMA-fed kernel (`conv_igemm_bf16_tma*`, sm_90+, BK = 64): tensor
     /// maps instead of pointers, M tiled per output row.
     pub tma: bool,
+    /// The persistent grid (WO-3b-v K1): one CTA per SM walks the tiles.
+    pub persistent: bool,
 }
 
 const fn variant(
@@ -1002,10 +1004,11 @@ const fn variant(
         dyn_smem,
         probe,
         tma: false,
+        persistent: false,
     }
 }
 
-const fn tma_variant(name: &'static str, probe: bool) -> IgemmVariant {
+const fn tma_variant(name: &'static str, probe: bool, persistent: bool) -> IgemmVariant {
     IgemmVariant {
         name,
         bm: 128,
@@ -1014,6 +1017,7 @@ const fn tma_variant(name: &'static str, probe: bool) -> IgemmVariant {
         dyn_smem: IGEMM_TMA_SMEM,
         probe,
         tma: true,
+        persistent,
     }
 }
 
@@ -1028,11 +1032,12 @@ pub const IGEMM_VARIANTS: &[IgemmVariant] = &[
     variant("w64", 128, 128, 128, 0, false),
     variant("ws", 128, 128, 160, 0, false),
     variant("ws2", 128, 128, 192, 0, false),
-    tma_variant("tma", false),
+    tma_variant("tma", false, false),
+    tma_variant("tma_p", false, true),
     variant("probe_dense", 128, 128, 256, 0, true),
     variant("probe_noload", 128, 128, 256, 0, true),
     variant("ws_probe_noepi", 128, 128, 160, 0, true),
-    tma_variant("tma_probe_noepi", true),
+    tma_variant("tma_probe_noepi", true, false),
 ];
 
 impl IgemmVariant {
@@ -1082,7 +1087,7 @@ impl IgemmPlan {
     /// served shape), else the base kernel; split-K up to four waves.
     pub fn for_geom(g: &ConvGeom, sms: usize, sm_major: i32) -> Self {
         let v = if igemm_tma_eligible(g, sm_major) {
-            IgemmVariant::by_name("tma").unwrap_or(IGEMM_VARIANTS[0])
+            IgemmVariant::by_name(igemm_variant_choice()).unwrap_or(IGEMM_VARIANTS[0])
         } else {
             IGEMM_VARIANTS[0]
         };
@@ -1216,6 +1221,7 @@ fn igemm_launch<'a>(
         "ws2" => &dev.kernels.conv_igemm_bf16_ws2,
         "ws_probe_noepi" => &dev.kernels.conv_igemm_bf16_ws_probe_noepi,
         "tma" => &dev.kernels.conv_igemm_bf16_tma,
+        "tma_p" => &dev.kernels.conv_igemm_bf16_tma_p,
         "tma_probe_noepi" => &dev.kernels.conv_igemm_bf16_tma_probe_noepi,
         "probe_dense" => &dev.kernels.conv_igemm_bf16_probe_dense,
         "probe_noload" => &dev.kernels.conv_igemm_bf16_probe_noload,
@@ -1225,12 +1231,19 @@ fn igemm_launch<'a>(
         super::ops::opt_in_dynamic_shared(func, v.dyn_smem)
             .map_err(|e| DeviceError::Message(e.to_string()))?;
     }
-    let cfg = cudarc::driver::LaunchConfig {
-        grid_dim: (
+    let grid_dim = if v.persistent {
+        // K1: one CTA per SM, each walking the tiles `gridDim.x` apart.
+        let tiles = n.div_ceil(v.bn) * IgemmPlan::m_tiles(g, v) * plan.splits;
+        (tiles.min(super::ops::sm_count(dev)).max(1) as u32, 1, 1)
+    } else {
+        (
             n.div_ceil(v.bn) as u32,
             IgemmPlan::m_tiles(g, v) as u32,
             plan.splits as u32,
-        ),
+        )
+    };
+    let cfg = cudarc::driver::LaunchConfig {
+        grid_dim,
         block_dim: (v.threads, 1, 1),
         shared_mem_bytes: v.dyn_smem,
     };
@@ -1350,6 +1363,25 @@ fn igemm_tma_launch(
         &tmx, &tmw, &mut *yf, &mut *y16, &out16, &b, &d, &h, &wd, &c, &od, &oh, &ow, &nn,
         &kd, &kh, &kw, &sd, &sh, &sw, &pd, &ph, &pw, &splits_i, &bwl2, &bhl2)?;
     Ok(())
+}
+
+/// `FASTVIDEO_CONV_IGEMM_VARIANT`: the implicit GEMM's kernel variant on the
+/// TMA-eligible geometries (`tma`, the default; `tma_p`, WO-3b-v K1's
+/// persistent grid; a probe name for timing), read once; an unknown name
+/// falls back to the base kernel.
+pub fn igemm_variant_choice() -> &'static str {
+    static CHOICE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CHOICE
+        .get_or_init(|| {
+            let v = super::envflag::string_flag("FASTVIDEO_CONV_IGEMM_VARIANT", "tma");
+            let v = v.trim();
+            if v.is_empty() {
+                "tma".to_string()
+            } else {
+                v.to_string()
+            }
+        })
+        .as_str()
 }
 
 /// `FASTVIDEO_CONV2D_IGEMM=0`: keep a VAE's rank-4 convs

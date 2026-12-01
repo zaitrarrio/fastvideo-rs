@@ -2950,6 +2950,39 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                 p: [0, 1, 1],
                 host_ref: false,
             },
+            // The LTX-2.5 1080p20s fast decode's three carrying classes (WO-3b-v
+            // K0: 37 / 26 / 18 % of its conv time; one frame chunk of 14, the
+            // ring's two context frames in D = 16 → OD = 14).
+            Shape {
+                tag: "ltx-dec-512",
+                ci: 512,
+                co: 512,
+                dims: [1, 16, 56, 96],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "ltx-dec-256",
+                ci: 256,
+                co: 256,
+                dims: [1, 16, 56, 96],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "ltx-dec-128",
+                ci: 128,
+                co: 128,
+                dims: [1, 16, 112, 192],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
             // LTX-2.5 fast decoder tiles (zero pad, replicate time padding done by the caller).
             Shape {
                 tag: "ltx-1024",
@@ -3086,14 +3119,15 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                     )?)
                 }),
             ));
-            if two_d {
-                // The Tensor path itself (`CudaTensor::conv2d`): under
-                // FASTVIDEO_CONV3D=igemm it takes the kd = 1 route, else cuDNN.
+            if two_d && conv::conv3d_backend() == "igemm" {
+                // The Tensor path itself (`CudaTensor::conv2d_vae`) under
+                // FASTVIDEO_CONV3D=igemm (the kd = 1 route); under any other
+                // knob it is cuDNN f32, which the bf16 bound does not fit.
                 let (xt_ref, wt_ref) = (&xt, &wt);
                 routes.push((
                     "tensor_conv2d".into(),
                     Box::new(move || {
-                        let y = xt_ref.conv2d(wt_ref, None, pd[0], st[0])?;
+                        let y = xt_ref.conv2d_vae(wt_ref, None, pd[0], st[0])?;
                         let slice = y
                             .device_slice()
                             .ok_or_else(|| anyhow::anyhow!("tensor conv2d: no device result"))?
@@ -3101,6 +3135,8 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                         Ok((slice, y.shape.clone()))
                     }),
                 ));
+            }
+            if two_d {
                 routes.push((
                     "igemm_2d_as_3d".into(),
                     Box::new(|| {
