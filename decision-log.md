@@ -2,6 +2,16 @@
 
 Project code: FVID
 
+### FVID · 2026-12-01 · FVID-2026-12-01-wan-vae-fast-default
+- Trigger: the Wan 2.2 oracle run on the channels-last bf16 decoder pass (B2's residency decision point), `wan-oracle-r2/fde3516-1201065342-a2ee`: VAE decode 63.97 dB / rel-L2 2.18e-3 against the Diffusers reference (gate 40 dB; the cuDNN f32 `--exact` figure was 65.7 dB), encode rel-L2 5.5e-3, DiT outputs 2.7e-2 / 1.5e-2 (`docs/perf/2026-11-25-conv-routes.md` "The Wan 2.2 oracle"); the pass decodes at 0.45× cuDNN's time (6.6 s against 14.1 s on the 704p decode)
+- Options: keep `FASTVIDEO_WAN_VAE_FAST` opt-in; default it on where the implicit GEMM is the served route
+- Decision: **(owner) set `FASTVIDEO_WAN_VAE_FAST` on by default** (2026-12-01, "yes, let's set fastvideo_wan_vae_fast on by default"): the pass runs wherever the implicit GEMM is the served conv route (`FASTVIDEO_CONV3D=auto` on sm_90+, or `igemm`); `FASTVIDEO_WAN_VAE_FAST=0` keeps the f32 NCDHW decoder, and any other conv route (`cudnn*`, `unfold`, below sm_90 under `auto`) falls back to it with a log line. The convgate Wan cell's `igemm` and `auto` arms pin `=0` so they stay the f32-resident comparison; its `fast` arm sets `=1`
+- Reason: 1.7 dB below the f32 decoder at the oracle, 24 dB above its gate, for a decode more than twice as fast; byte-identical across pods (B2)
+- Reversibility: high (one flag default; `FASTVIDEO_WAN_VAE_FAST=0`)
+- Executed by: this session (branch `claude/wan-vae-fast-default`)
+- ADR: docs/adr/0024-driver-only-runtime.md (step 3)
+- Verification: the oracle and convgate runs above; the gold records of Wan presets that decode with the full VAE change (bf16 residency rounds the hidden state at every store), so their gold refresh follows with WO-3d's
+
 ### FVID · 2026-12-01 · FVID-2026-12-01-conv-direct
 - Trigger: WO-3c (ADR-0024 step 3) landed every remaining cuDNN conv call site in-tree (PR #273: `conv_direct.cu`, the k = s patch GEMM, the 1-D / grouped / transposed Tensor routes, ESRGAN, LPIPS; kernels tier 126 / 126), and its own decision point fired: the work order routed the dense 1-D audio convs to the bf16 implicit GEMM but gated audio at SNR ≥ 60 dB "f32 both sides"; the gate (`convgate-r2/69126fa-1201063231-7eba`, the new `convgate-audio` cell) put the bf16 route at 31 dB (LTX-2.5 vocoder) and 53 dB (H3 audio VAE) against the f32 kernel, for 0.1 s a clip (`docs/perf/2026-11-25-conv-routes.md` "WO-3c")
 - Options: serve the bf16 implicit GEMM on the dense 1-D convs (faster, under the gate); serve the direct f32 kernel (the cuDNN f32 route's precision class, 0.1 s a clip slower); lower the gate
