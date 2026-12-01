@@ -14,10 +14,11 @@ mod tests {
     /// sha256 of the concatenated region files: the former
     /// `crates/fastvideo-cudarc/src/wan/kernels.cu` at main `42da2570` plus
     /// `rt/kernels/conv_igemm.cu` (ADR-0024 WO-3a) and
-    /// `wan/kernels/vae_fast.cu` (WO-3b-iv B2). Changing a kernel changes
+    /// `wan/kernels/vae_fast.cu` (WO-3b-iv B2) and `rt/kernels/conv_direct.cu`
+    /// (WO-3c). Changing a kernel changes
     /// this on purpose; update it in the same commit.
     const KERNELS_CU_SHA256: &str =
-        "366ffcf7a243e3e9b85950c86da7993f5ee33b332940f0542cfefaf67d5b1a37";
+        "fcc43eb0ae6d4a2bd4a856bfe5dc19d19c1c6aeff273abaa2687c1d22577a8f8";
 
     fn sha256_hex(bytes: &[u8]) -> String {
         Sha256::digest(bytes)

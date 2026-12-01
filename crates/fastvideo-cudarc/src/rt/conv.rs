@@ -214,7 +214,7 @@ fn conv_descriptor(dev: &DeviceContext, key: &ConvKey) -> Result<ConvDescriptor<
 
 /// TF32 is off for exact runs (`FASTVIDEO_TF32=0`): cuDNN's default math type
 /// allows TF32 kernels on Ampere and newer, FMA math forbids them.
-fn fma_math(dev: &DeviceContext) -> bool {
+pub(crate) fn fma_math(dev: &DeviceContext) -> bool {
     dev.gemm_math == super::device::GemmMath::F32
 }
 
@@ -644,6 +644,18 @@ pub fn conv3d(
                 conv3d_unfold(x, x_shape, w, w_shape, [pad[1], pad[2]], stride)
             }
             Conv3dPick::CudnnBf16 => cudnn_conv_bf16(x, x_shape, w, w_shape, &pad, &stride),
+            // The implicit GEMM reads C_in in chunks of 8; the narrow input
+            // convs (an encoder's 3 → C) take the direct f32 kernel (WO-3c).
+            Conv3dPick::Igemm if x_shape[1] % 8 != 0 => super::conv_direct::conv_direct(
+                x,
+                x_shape,
+                w,
+                w_shape,
+                &pad,
+                &stride,
+                &[1, 1, 1],
+                1,
+            ),
             Conv3dPick::Igemm => conv3d_igemm(x, x_shape, w, w_shape, &pad, &stride),
             _ => cudnn_conv(x, x_shape, w, w_shape, &pad, &stride),
         }
@@ -793,6 +805,11 @@ pub struct ConvGeom {
     pub pd: usize,
     pub ph: usize,
     pub pw: usize,
+    /// Dilation per axis (WO-3c: the vocoders' dilated 1-D convs run here
+    /// with `D = H = 1`); the TMA kernels take only 1.
+    pub dd: usize,
+    pub dh: usize,
+    pub dw: usize,
     pub od: usize,
     pub oh: usize,
     pub ow: usize,
@@ -807,15 +824,27 @@ impl ConvGeom {
         pad: &[usize],
         stride: &[usize],
     ) -> Result<Self> {
+        Self::new_dilated(x_shape, w_shape, pad, stride, &vec![1; pad.len()])
+    }
+
+    /// [`Self::new`] with a dilation per spatial axis.
+    pub fn new_dilated(
+        x_shape: &[usize],
+        w_shape: &[usize],
+        pad: &[usize],
+        stride: &[usize],
+        dilation: &[usize],
+    ) -> Result<Self> {
         let rank = x_shape.len();
         let bad = |m: String| DeviceError::Message(format!("conv route: {m}"));
         if !(rank == 4 || rank == 5)
             || w_shape.len() != rank
             || pad.len() != rank - 2
             || stride.len() != rank - 2
+            || dilation.len() != rank - 2
         {
             return Err(bad(format!(
-                "x {x_shape:?} w {w_shape:?} pad {pad:?} stride {stride:?}: NCHW or NCDHW with one pad/stride per spatial axis"
+                "x {x_shape:?} w {w_shape:?} pad {pad:?} stride {stride:?} dilation {dilation:?}: NCHW or NCDHW with one pad/stride/dilation per spatial axis"
             )));
         }
         let (b, c) = (x_shape[0], x_shape[1]);
@@ -840,6 +869,11 @@ impl ConvGeom {
         } else {
             (1, stride[0], stride[1])
         };
+        let (dd, dh, dw) = if rank == 5 {
+            (dilation[0], dilation[1], dilation[2])
+        } else {
+            (1, dilation[0], dilation[1])
+        };
         if ic != c {
             return Err(bad(format!("x has {c} channels, w expects {ic}")));
         }
@@ -851,11 +885,20 @@ impl ConvGeom {
         if sd == 0 || sh == 0 || sw == 0 {
             return Err(bad("zero stride".into()));
         }
-        let out = |i: usize, k: usize, p: usize, s: usize| -> Result<usize> {
+        if dd == 0 || dh == 0 || dw == 0 || kd == 0 || kh == 0 || kw == 0 {
+            return Err(bad("zero dilation or kernel".into()));
+        }
+        let out = |i: usize, k: usize, p: usize, s: usize, dl: usize| -> Result<usize> {
+            let reach = dl * (k - 1) + 1;
             (i + 2 * p)
-                .checked_sub(k)
+                .checked_sub(reach)
                 .map(|v| v / s + 1)
-                .ok_or_else(|| bad(format!("kernel {k} larger than padded input {}", i + 2 * p)))
+                .ok_or_else(|| {
+                    bad(format!(
+                        "kernel reach {reach} larger than padded input {}",
+                        i + 2 * p
+                    ))
+                })
         };
         Ok(Self {
             b,
@@ -873,9 +916,12 @@ impl ConvGeom {
             pd,
             ph,
             pw,
-            od: out(d, kd, pd, sd)?,
-            oh: out(h, kh, ph, sh)?,
-            ow: out(w, kw, pw, sw)?,
+            dd,
+            dh,
+            dw,
+            od: out(d, kd, pd, sd, dd)?,
+            oh: out(h, kh, ph, sh, dh)?,
+            ow: out(w, kw, pw, sw, dw)?,
         })
     }
 
@@ -1106,6 +1152,9 @@ impl IgemmVariant {
 pub fn igemm_tma_eligible(g: &ConvGeom, sm_major: i32) -> bool {
     sm_major >= 9
         && g.c % 64 == 0
+        && g.dd == 1
+        && g.dh == 1
+        && g.dw == 1
         && (1..=2).contains(&g.sw)
         && (1..=2).contains(&g.sh)
         && (1..=2).contains(&g.sd)
@@ -1500,6 +1549,28 @@ pub fn conv2d_as_3d(
     Ok((y, vec![y5[0], y5[1], y5[3], y5[4]]))
 }
 
+/// A dense rank-4 conv (`CudaTensor::conv2d` / `conv2d_vae`) with the
+/// backend of the `FASTVIDEO_CONV3D` knob: under `igemm` a VAE's conv
+/// (`vae_2d`, unless `FASTVIDEO_CONV2D_IGEMM=0`) is [`conv2d_as_3d`]; every
+/// other case keeps cuDNN f32 until the knob's `auto` flips (WO-3b's last
+/// increment), so no caller outside this module names a `cudnn_*` route.
+pub fn conv2d(
+    x: &CudaSlice<f32>,
+    x_shape: &[usize],
+    w: &CudaSlice<f32>,
+    w_shape: &[usize],
+    pad: &[usize],
+    stride: &[usize],
+    vae_2d: bool,
+) -> Result<(CudaSlice<f32>, Vec<usize>)> {
+    if vae_2d && conv3d_backend() == "igemm" && conv2d_igemm_enabled() {
+        // WO-3b-iv B1: a VAE's 2-D conv is the 3-D kernel's `kd = 1` case,
+        // so the knob routes it too; `auto` keeps cuDNN.
+        return conv2d_as_3d(x, x_shape, w, w_shape, pad, stride);
+    }
+    cudnn_conv(x, x_shape, w, w_shape, pad, stride)
+}
+
 /// WO-3b-v K0: the decode trace's per-call conv tag (`gpu_trace::tag_conv`)
 /// from the NC(D)HW shapes: route, channels, the output volume, taps, stride,
 /// batch, and the plan's tile block and split when the route has one.
@@ -1620,6 +1691,27 @@ pub fn conv3d_igemm_with(
     Ok((out, g.out_shape(x_shape.len())))
 }
 
+/// [`conv3d_igemm`] with a dilation per spatial axis (WO-3c: the dense
+/// dilated 1-D audio convs as `D = H = 1`; the pointer kernels take the
+/// dilation, the TMA kernels are skipped when it is not 1). Dense only.
+#[allow(clippy::too_many_arguments)]
+pub fn conv3d_igemm_dilated(
+    x: &CudaSlice<f32>,
+    x_shape: &[usize],
+    w: &CudaSlice<f32>,
+    w_shape: &[usize],
+    pad: &[usize],
+    stride: &[usize],
+    dilation: &[usize],
+) -> Result<(CudaSlice<f32>, Vec<usize>)> {
+    let dev = global_device()
+        .ok_or_else(|| DeviceError::Message("no global CUDA device context".into()))?;
+    let g = ConvGeom::new_dilated(x_shape, w_shape, pad, stride, dilation)?;
+    let w16 = route_weight(&dev, w, &g, false)?;
+    let out = igemm_run(&dev, &g, x, &w16, None, None)?;
+    Ok((out, g.out_shape(x_shape.len())))
+}
+
 /// The implicit GEMM's bf16 `[N, K]` filter (`k = tap * C_in + c_in`) of an
 /// `[oc, ic, (kd,) kh, kw]` f32 filter: what [`conv3d_igemm_prepacked`]
 /// takes, so a model packs each filter once (WO-3b-iv B1), not per call.
@@ -1728,12 +1820,13 @@ fn igemm_run(
         i(g.ph),
         i(g.pw),
     );
-    let (one, splits_i, zero) = (1i32, plan.splits as i32, 0i32);
+    let (dd, dh, dw) = (i(g.dd), i(g.dh), i(g.dw));
+    let (splits_i, zero) = (plan.splits as i32, 0i32);
     // The f32 route never asks for the bf16 epilogue; the kernel still binds a pointer.
     let mut y16 = unsafe { dev.stream.alloc::<half::bf16>(1) }?;
     super::kernels::launch!(dev.stream, func, cfg;
         &x16, w16, &mut y, &mut y16, &zero, &b, &d, &h, &wd, &c, &od, &oh, &ow, &nn,
-        &kd, &kh, &kw, &sd, &sh, &sw, &pd, &ph, &pw, &one, &one, &one, &splits_i)?;
+        &kd, &kh, &kw, &sd, &sh, &sw, &pd, &ph, &pw, &dd, &dh, &dw, &splits_i)?;
     drop(x16);
     route_y_nchw(dev, &y, g, plan.splits, bias)
 }
@@ -1810,20 +1903,21 @@ pub fn conv3d_igemm_nhwc_bf16(
         i(g.ph),
         i(g.pw),
     );
-    let (one, splits_i) = (1i32, plan.splits as i32);
+    let (dd, dh, dw) = (i(g.dd), i(g.dh), i(g.dw));
+    let splits_i = plan.splits as i32;
     if plan.splits == 1 {
         let mut yf = unsafe { dev.stream.alloc::<f32>(1) }?;
         let out16 = 1i32;
         super::kernels::launch!(dev.stream, func, cfg;
             x, w16, &mut yf, &mut *y, &out16, &b, &d, &h, &wd, &c, &od, &oh, &ow, &nn,
-            &kd, &kh, &kw, &sd, &sh, &sw, &pd, &ph, &pw, &one, &one, &one, &splits_i)?;
+            &kd, &kh, &kw, &sd, &sh, &sw, &pd, &ph, &pw, &dd, &dh, &dw, &splits_i)?;
     } else {
         let plane = m * n;
         let mut yf = unsafe { dev.stream.alloc::<f32>(plane * plan.splits) }?;
         let out16 = 0i32;
         super::kernels::launch!(dev.stream, func, cfg;
             x, w16, &mut yf, &mut *y, &out16, &b, &d, &h, &wd, &c, &od, &oh, &ow, &nn,
-            &kd, &kh, &kw, &sd, &sh, &sw, &pd, &ph, &pw, &one, &one, &one, &splits_i)?;
+            &kd, &kh, &kw, &sd, &sh, &sw, &pd, &ph, &pw, &dd, &dh, &dw, &splits_i)?;
         let (plane_i, z_i) = (plane as i64, plan.splits as i64);
         super::kernels::launch!(dev.stream, &dev.kernels.conv_sum_planes_bf16, super::kernels::cfg_n(plane);
             &yf, &mut *y, &plane_i, &z_i)?;
@@ -1867,7 +1961,7 @@ pub fn conv3d_unfold_lt(
         i(g.ph),
         i(g.pw),
     );
-    let one = 1i32;
+    let (dd, dh, dw) = (i(g.dd), i(g.dh), i(g.dw));
     let mut m0 = 0usize;
     while m0 < m {
         let mcur = mc.min(m - m0);
@@ -1882,7 +1976,7 @@ pub fn conv3d_unfold_lt(
         let (m0_i, mc_i) = (m0 as i64, mcur as i64);
         super::kernels::launch!(dev.stream, &dev.kernels.conv_unfold_nhwc_bf16, super::kernels::cfg_n(mcur * k);
             &x16, &mut *a, &m0_i, &mc_i, &d, &h, &wd, &c, &od, &oh, &ow,
-            &kd, &kh, &kw, &sd, &sh, &sw, &pd, &ph, &pw, &one, &one, &one)?;
+            &kd, &kh, &kw, &sd, &sh, &sw, &pd, &ph, &pw, &dd, &dh, &dw)?;
         let mut view = y.slice_mut(m0 * n..(m0 + mcur) * n);
         super::device::matmul_2d_strided_batched_out_view_bf16(
             &*a,
