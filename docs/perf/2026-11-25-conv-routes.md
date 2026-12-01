@@ -976,3 +976,17 @@ columns), so the Wan output conv lands at 0.92× cuDNN rather than the
 fragment layout (the pairs rule) and is not worth its code for 2 % of the
 decode. The plan's rule (`N <= 64 → tma_n64`) is what the decodes see;
 the five-arm gate follows.
+
+### The five-arm gate on K2 (`convgate-r2/cff72f8-1201020341-90c8`)
+
+| arm | conv time (K0 → K2) | the output conv (K0 → K2) | frames vs K0 | LPIPS vs cuDNN |
+|---|---|---|---|---|
+| LTX igemm | 11.85 → 11.76 s | 128 → 48: 0.077 → 0.06 s | identical (481) | 1.37e-4 |
+| Wan igemm (f32 NCDHW) | 4.99 → 4.93 s | 256 → 12: 0.103 → 0.069 s | identical (242) | 1.48e-4 |
+| Wan fast (bf16 NDHWC) | 5.25 → 5.19 s | 256 → 12: 0.121 → 0.078 s | identical (242) | 1.47e-4 |
+
+The plan's rule took `tma_n64` on exactly the output convs; the frames are
+the same bytes as K0's on every arm (the narrow tile sums the same k-tiles
+in the same order), and each decode's conv time drops by the 1 % the
+class was worth. Decode wall times are within run-to-run noise (the cuDNN
+arms moved as much). K2 done; `tma_n64` is served for N ≤ 64.
