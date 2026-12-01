@@ -149,6 +149,38 @@ with depth, no block where it jumps. A jump is bisected with the block's op
 dumps (`FASTVIDEO_DUMP_OPS=<i>`): the first op whose rel-L2 leaves the bf16
 floor is the divergent one.
 
+## Two flows: live and R2-staged (`fv-lab oracle --via live|r2`)
+
+Owner decision 2026-12-01 ("support both oracle flows", ADR-0019 §24, decision-log
+`FVID-2026-12-01-oracle-two-flows`). Both start the same upstream stack and the same
+runtime tier; they differ in how the reference reaches the runtime pod.
+
+| | `--via live` (default) | `--via r2` |
+|---|---|---|
+| reference | served over HTTP by the upstream pod (`FV_ORACLE_URL`), which stays up on the driver's keepalive until the runtime pod has fetched it | published by the upstream pod into the R2 weights store, the pod released at once; the runtime pod fetches it from R2 (`FV_ORACLE_R2=<up7>`) |
+| hosts | two at once (upstream and runtime), within minutes of each other; `--capacity-wait-s` retries the runtime create meanwhile | one at a time: the upstream pod ends before the runtime pod is created |
+| reuse | none: every run makes the reference again | a published reference is reused and no upstream pod is created; `--refresh-reference` refuses it instead (the same `up_sha` is the same reference and is never overwritten: a new reference needs a new `--up-sha`) |
+| when | stock is plentiful, or the reference changes with every commit of the upstream scripts | stock is one host at a time (2026-12-01), or the same reference is measured against many runtime commits |
+| needs | nothing beyond today | an R2 **write** key as the pods' Runpod secret; the secrets hold the store's read-only key (`docs/ops/runpod-secrets.md`), so until the owner adds one the publish step fails with "R2 write refused (HTTP 403)" and the run stops before the runtime pod |
+
+**The R2 layout.** A reference is the two-file tree `oracle/<target>/<up7>` at revision `<up7>` in `fv-weights`
+(`docs/ops/r2-weights.md` §2): `oracle-dump.tar` (what the upstream pod serves over HTTP in the live flow) and
+`reference.json` (`target`, `up_sha7`, `image` (the upstream image reference), `dump_sha256`, `dump_bytes`,
+`written`, `pod`). It is published by `scripts/gpu/upstream/pod.sh`'s step `r2up:<target>@<up7>` with
+`r2-weights.py publish-dir`, so it has the trees' guarantees: every part sha-verified on the way up, the manifest
+written last with `If-None-Match: *`, nothing overwritten, a published manifest left alone. The runtime pod
+(`FV_ORACLE_R2=<up7>`, a tier whose pod holds the R2 key: `weights = "r2"` or `"volume+r2"`) fetches it with
+`r2-weights.py plan` + `r2-fetch.py` (sha-verified) into `<scratch>/oracle-r2`, unpacks the tar into `{ref}` and keeps
+`reference.json` beside it. The step's result is `oracle-<target>/r2up.json` in the upstream run directory, which
+the driver reads; the reuse check from the driver's host needs an R2 key in its environment, else the upstream pod
+is created and its step finds the published manifest itself (seconds).
+
+```sh
+./fv-lab oracle --via r2 --family wan-oracle-r2 --sha <7> \
+  --cells wan5b-oracle,wan5b-oracle-diff,wan5b-oracle-exact,wan5b-oracle-exact-diff \
+  --capacity-wait-s 1800 --stock-wait-s 2700 --yes
+```
+
 ## Upstream cells: host RAM
 
 On 2026-10-26 the `fasth3-4step-vsa` reference (same image, FastVideo

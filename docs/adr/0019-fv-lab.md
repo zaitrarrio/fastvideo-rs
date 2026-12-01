@@ -7914,3 +7914,22 @@ so every golden stays), requiring `N + 600 <= --stock-wait-s`; the upstream pods
 meanwhile. Tests: `lifecycle/tests.rs` (one try at 0; two refusals then a host; a wait too short for another gap),
 `tests/oracle_driver.rs` (the flag reaches the runtime side; the stock-wait rule).
 
+*Addendum 2 (2026-12-01, owner: "support both oracle flows"; decision-id FVID-2026-12-01-oracle-two-flows): the
+R2-staged flow.* `fv-lab oracle --via live|r2` (default `live`: today's plan and driver, byte for byte). With `r2`
+the upstream pod's `UP_STEPS` end with `r2up:<target>@<up7>` (`pod.sh`: the reference `oracle:<target>` wrote,
+published as the two-file tree `oracle/<target>/<up7>` at revision `<up7>` with `r2-weights.py publish-dir`:
+`oracle-dump.tar` and `reference.json`; add-only, idempotent, sha-verified; the result in
+`oracle-<target>/r2up.json`; a 403 named as the read-only pod key), its env carries `FV_UPSTREAM_IMAGE` for
+`reference.json`, and `drive_r2` runs one host at a time: a reference already published is reused and its pod not
+created (`OracleOps::reference_published`, answered from the driver's host only with an R2 key in its environment;
+`--refresh-reference` refuses it: the same `up_sha` is never overwritten), else the pod comes up, is polled for
+`ORACLE_DONE` and `r2up.json` (`OracleOps::upload_result`), and is fetched and deleted before the runtime side
+starts, with no keepalive and no hold (`--hold-upstream` and `--url-file` are refused). The runtime side gets
+`FV_ORACLE_R2=<up7>` instead of `FV_ORACLE_URL`: `Fetcher::fetch_r2` plans and fetches the tree with the pod's R2
+tools and key (so the tier must be `r2` or `volume+r2`; a `volume` tier is refused in the plan and in `pod up`) and
+unpacks the tar into `{ref}`. `UP_STEPS` may now hold `@`. Credentials: the Runpod secrets hold the store's
+read-only key (docs/ops/runpod-secrets.md), so the publish step fails with HTTP 403 until the owner adds a write key
+as a secret; the flow is complete and tested on the CPU (`tests/oracle_driver.rs`: the r2 plan and its refusals;
+the driver's publish-release-run order with no keepalive and no URL; reuse; refresh refused; a refused upload
+stops the run before the runtime side). Docs: docs/oracle.md "Two flows", docs/ops/r2-weights.md §2.1.
+
