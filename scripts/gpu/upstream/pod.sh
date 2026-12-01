@@ -157,6 +157,7 @@ run_step() {
     cells:*) ( UP_CELLS="${s#cells:}"; UP_CELLS="${UP_CELLS//,/ }"; run_cells ) ;;
     oracle) run_oracle ;;   # oracle.sh: dump hooks for the GPU oracle diff
     oracle:*) ( UP_ORACLE="${s#oracle:}"; UP_ORACLE="${UP_ORACLE//,/ }"; run_oracle ) ;;
+    r2up:*) oracle_r2_publish "${s#r2up:}" ;;   # the reference into the R2 weights store (fv-lab oracle --via r2)
     *) log "unknown step $s"; false ;;
   esac >>"$OUT/steps.log" 2>&1
   rc=$?
@@ -368,6 +369,58 @@ weights_r2() {
   rm -f "$plan"
   (( rc == 0 )) || { echo "r2:$tree: r2-fetch.py exit $rc"; return 1; }
   echo "r2:$tree: $rev at $UW/$tree"
+}
+
+# r2up:<target>@<up7> (fv-lab oracle --via r2, ADR-0019 §24): the reference
+# oracle:<target> wrote (oracle-<target>/oracle-dump.tar) into the R2 weights
+# store as the two-file tree oracle/<target>/<up7> at revision <up7>
+# (oracle-dump.tar and reference.json: target, up_sha7, the upstream image,
+# the tar's sha256 and size, the time), with r2-weights.py publish-dir: every
+# part sha-verified, the manifest written last with If-None-Match (add-only,
+# docs/ops/r2-weights.md §2), a published manifest left as it is (idempotent:
+# the same up_sha is the same reference, never overwritten). The key is the
+# pod's (R2_KEY_*, handed to this one command's environment): the Runpod
+# secrets hold the store's read-only key (docs/ops/runpod-secrets.md), so
+# until a write key is a secret the PUT answers 403 and the step fails
+# saying so. The result goes to oracle-<target>/r2up.json ({"ok", "tree",
+# "rev", "sha256", "bytes", "error"}) for the driver; the tar stays served
+# over HTTP as before.
+oracle_r2_publish() {
+  local spec="$1" target up7 c dir tar sha bytes py rc out tree err
+  target="${spec%@*}"; up7="${spec##*@}"
+  [[ "$target" =~ ^[a-z0-9][a-z0-9._-]*$ && "$up7" =~ ^[0-9a-f]{7}$ && "$spec" == *@* ]] \
+    || { echo "r2up:$spec: not <target>@<7 hex>"; return 1; }
+  c="$OUT/oracle-$target"; tar="$c/oracle-dump.tar"; dir="$c/r2"; tree="oracle/$target/$up7"
+  r2up_result() { # ok error
+    printf '{"ok": %s, "tree": "%s", "rev": "%s", "sha256": "%s", "bytes": %s, "error": "%s"}\n' \
+      "$1" "$tree" "$up7" "${sha:-}" "${bytes:-0}" "$2" >"$c/r2up.json"
+  }
+  mkdir -p "$c"
+  [[ -f "$tar" ]] || { r2up_result false "no oracle-dump.tar (the reference was not made)"; echo "r2up:$spec: no $tar"; return 1; }
+  [[ -n "${R2_KEY_ID:-}" && -n "${R2_KEY_SECRET:-}" ]] \
+    || { r2up_result false "no R2 key in the pod's env (r2_key=$R2_KEY_SRC)"; echo "r2up:$spec: no R2 key in the pod's env (r2_key=$R2_KEY_SRC)"; return 1; }
+  rm -rf "$dir" && mkdir -p "$dir" || return 1
+  ln "$tar" "$dir/oracle-dump.tar" 2>/dev/null || cp "$tar" "$dir/oracle-dump.tar" || return 1
+  sha="$(sha256sum "$dir/oracle-dump.tar" | cut -d' ' -f1)"; bytes="$(stat -c %s "$dir/oracle-dump.tar")"
+  printf '{"target": "%s", "up_sha7": "%s", "image": "%s", "dump_sha256": "%s", "dump_bytes": %s, "written": "%s", "pod": "%s"}\n' \
+    "$target" "$up7" "${FV_UPSTREAM_IMAGE:-unknown}" "$sha" "$bytes" "$(date -u +%FT%TZ)" "${RUNPOD_POD_ID:-}" >"$dir/reference.json"
+  py="$UP/tools/bin/python"; [[ -x "$py" ]] || py=python3
+  out="$c/r2up.log"
+  FV_WEIGHTS_R2_ACCESS_KEY_ID="$R2_KEY_ID" FV_WEIGHTS_R2_SECRET_ACCESS_KEY="$R2_KEY_SECRET" \
+    timeout --signal=TERM --kill-after=15 "${UP_CELL_TIMEOUT_S:-5400}" \
+    "$py" "$HERE/../r2-weights.py" publish-dir "$tree" "$dir" --rev "$up7" >"$out" 2>&1
+  rc=$?
+  tail -5 "$out"
+  if (( rc == 0 )); then
+    r2up_result true ""; echo "r2up:$spec: $tree@$up7 published ($bytes bytes, sha256 $sha)"; return 0
+  fi
+  err="r2-weights.py publish-dir exit $rc"
+  if grep -qiE '403|AccessDenied|Unauthorized|SignatureDoesNotMatch' "$out"; then
+    err="R2 write refused (HTTP 403): the pod's key is the store's read-only key (docs/ops/runpod-secrets.md); a write key must be a Runpod secret before --via r2 can publish"
+  fi
+  r2up_result false "$err"
+  echo "r2up:$spec: $err"
+  return 1
 }
 
 # Lightricks/LTX-2.5 single-file packs the sol-engine RTX5090 driver loads,

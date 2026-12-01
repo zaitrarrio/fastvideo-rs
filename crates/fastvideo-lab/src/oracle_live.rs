@@ -279,6 +279,50 @@ impl OracleOps for LiveOps<'_> {
         RefState::NoDump(format!("ORACLE_DONE without {ORACLE_DUMP_TAR}; {exit}"))
     }
 
+    fn reference_published(&mut self, target: &str, up7: &str) -> Option<bool> {
+        // Only with an R2 key in this process's environment (the driver's
+        // host): `r2-weights.py plan` on the tree answers 0 when its manifest
+        // exists; the key never reaches an argument.
+        let key = crate::weights::R2Key::from_env(|k| std::env::var(k).ok())?;
+        let tree = crate::oracle::reference_tree(target, up7);
+        let out = std::process::Command::new("python3")
+            .arg(self.root.join("scripts/gpu/r2-weights.py"))
+            .arg("plan")
+            .arg(format!("{tree}@{up7}"))
+            .arg("--ttl")
+            .arg("60")
+            .envs(key.env())
+            .stdin(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        if out.status.success() {
+            return Some(true);
+        }
+        let err = String::from_utf8_lossy(&out.stderr);
+        if err.contains("no manifest") || err.contains("not published") || err.contains("NoSuchKey")
+        {
+            return Some(false);
+        }
+        self.log.line(&format!(
+            "[fv-lab oracle] cannot tell whether {tree} is published: r2-weights.py plan: {}",
+            err.lines().last().unwrap_or("").trim()
+        ));
+        None
+    }
+
+    fn upload_result(&mut self, pod: &UpPod, target: &str) -> Option<Result<(), String>> {
+        let (s, b) = self.get(&format!("{}/oracle-{target}/r2up.json", pod.base()), 30)?;
+        if s != 200 {
+            return None;
+        }
+        let v: serde_json::Value = serde_json::from_slice(&b).ok()?;
+        match v["ok"].as_bool() {
+            Some(true) => Some(Ok(())),
+            Some(false) => Some(Err(v["error"].as_str().unwrap_or("unknown").to_owned())),
+            None => None,
+        }
+    }
+
     fn upstream_state(&mut self, pod: &UpPod) -> UpState {
         let done = format!("done {}", pod.tag);
         if self

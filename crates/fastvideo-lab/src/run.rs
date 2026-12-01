@@ -137,6 +137,12 @@ pub struct RunConfig {
     /// up`). An arm that could not finish in the time left is skipped
     /// (`wall cap near`); the others run under the time left.
     pub deadline: Option<f64>,
+    /// `FV_ORACLE_R2`: the upstream commit (7 hex) whose references are
+    /// published in the R2 weights store as the trees
+    /// `oracle/<target>/<up7>` (`fv-lab oracle --via r2`, ADR-0019 §24):
+    /// fetched with `r2-weights.py plan` + `r2-fetch.py` (the key, the
+    /// python and the state of `r2`) instead of over `FV_ORACLE_URL`.
+    pub oracle_r2: Option<String>,
     /// `FV_ORACLE_URL`: the upstream pods' base URLs a `[reference]` is
     /// fetched from (space or comma separated; the first that has the target).
     pub oracle_urls: Vec<String>,
@@ -216,6 +222,7 @@ impl RunConfig {
             r2: None,
             deadline: None,
             oracle_urls: Vec::new(),
+            oracle_r2: None,
             oracle_wait_s: 10800,
             oracle_poll: Duration::from_secs(30),
             oracle_retry: Duration::from_secs(10),
@@ -832,10 +839,43 @@ impl Runner {
 
     /// What a background reference fetch needs of the runner.
     fn fetcher(&self) -> Fetcher {
+        let r2 = match (&self.cfg.oracle_r2, &self.cfg.r2) {
+            (Some(up7), Some(r)) => Some(R2RefFetch {
+                up7: up7.clone(),
+                python: r.python.clone(),
+                scripts: self.cfg.scripts(),
+                key_env: r
+                    .key
+                    .as_ref()
+                    .map(|k| {
+                        k.env()
+                            .iter()
+                            .map(|(a, b)| (a.to_string(), b.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                root: self.cfg.scratch.join("oracle-r2"),
+                state: self.cfg.scratch.join(R2_STATE_DIR),
+                timeout: self.cfg.timeout.clone(),
+                cap_s: weights::fetch_cap_s(self.cfg.cell_timeout_s),
+            }),
+            (Some(up7), None) => Some(R2RefFetch {
+                up7: up7.clone(),
+                python: String::new(),
+                scripts: self.cfg.scripts(),
+                key_env: Vec::new(),
+                root: self.cfg.scratch.join("oracle-r2"),
+                state: self.cfg.scratch.join(R2_STATE_DIR),
+                timeout: self.cfg.timeout.clone(),
+                cap_s: 0,
+            }),
+            (None, _) => None,
+        };
         Fetcher {
             family: self.cfg.family.clone(),
             log_path: self.log_path.clone(),
             env: self.env.clone(),
+            r2,
             urls: self.cfg.oracle_urls.clone(),
             wait_s: self.cfg.oracle_wait_s,
             poll: self.cfg.oracle_poll,
@@ -1425,6 +1465,7 @@ impl Runner {
             return;
         }
         let left = Arc::new(AtomicUsize::new(targets.len()));
+        self.r2_ref_python();
         for (target, dir) in targets {
             let f = self.fetcher();
             let left = Arc::clone(&left);
@@ -1466,7 +1507,10 @@ impl Runner {
         }
         let ok = match self.prefetch.remove(target) {
             Some(h) => h.join().unwrap_or(false),
-            None => self.fetcher().fetch(target, dir),
+            None => {
+                self.r2_ref_python();
+                self.fetcher().fetch(target, dir)
+            }
         };
         if !ok {
             if let Some(first) = arms.first() {
@@ -2148,6 +2192,25 @@ impl Runner {
     /// bounded by [`APT_CAP_S`], which the pod's idle limit counts), with a
     /// 120 s dpkg lock wait, into `<runs>/r2-apt.log`. Only a success is
     /// remembered: after a failure the next fetching arm tries again.
+    /// Before an R2 reference fetch (`FV_ORACLE_R2`): the python the R2
+    /// tools need, installed once as for the trees; a failure is logged and
+    /// the fetch then fails on its own.
+    fn r2_ref_python(&mut self) {
+        if self.cfg.oracle_r2.is_none() {
+            return;
+        }
+        let Some(r) = self.cfg.r2.clone() else {
+            self.log("oracle: FV_ORACLE_R2 set but the tier has no R2 setup (weights r2 / volume+r2): references cannot be fetched from R2");
+            return;
+        };
+        let state = self.cfg.scratch.join(R2_STATE_DIR);
+        let _ = fs::create_dir_all(&state);
+        let _ = fs::set_permissions(&state, fs::Permissions::from_mode(0o700));
+        if let Err(e) = self.ensure_python(&r, &state) {
+            self.log(&format!("oracle: {e}"));
+        }
+    }
+
     fn ensure_python(&mut self, r: &R2Setup, state: &Path) -> Result<(), String> {
         if self.python_ok {
             return Ok(());
@@ -2638,6 +2701,8 @@ struct Fetcher {
     family: String,
     log_path: Option<PathBuf>,
     env: Vec<(String, String)>,
+    /// `FV_ORACLE_R2`: the references come from the R2 weights store.
+    r2: Option<R2RefFetch>,
     urls: Vec<String>,
     wait_s: u64,
     poll: Duration,
@@ -2649,7 +2714,148 @@ struct Fetcher {
     fetch_log: PathBuf,
 }
 
+/// A reference fetch from the R2 weights store (`fv-lab oracle --via r2`,
+/// ADR-0019 §24): the tree `oracle/<target>/<up7>` at revision `<up7>`
+/// (`oracle-dump.tar`, `reference.json`), planned by `r2-weights.py plan`
+/// with the pod's key and fetched by `r2-fetch.py` (every part
+/// sha-verified) into `<scratch>/oracle-r2`, then the tar unpacked into the
+/// reference's directory as the HTTP fetch does.
+#[derive(Debug, Clone)]
+struct R2RefFetch {
+    up7: String,
+    python: String,
+    scripts: PathBuf,
+    key_env: Vec<(String, String)>,
+    root: PathBuf,
+    state: PathBuf,
+    timeout: String,
+    cap_s: u64,
+}
+
+impl R2RefFetch {
+    fn tree(&self, target: &str) -> String {
+        format!("oracle/{target}/{}", self.up7)
+    }
+}
+
 impl Fetcher {
+    /// The R2 path of [`Fetcher::fetch`]: plan, fetch, unpack; every
+    /// failure logged as `oracle: …` and the reference unavailable.
+    fn fetch_r2(&self, target: &str, dir: &Path) -> bool {
+        let Some(r) = &self.r2 else {
+            return false;
+        };
+        if r.python.is_empty() || r.key_env.is_empty() {
+            self.log(&format!(
+                "oracle: FV_ORACLE_R2={}: no R2 setup or key on this pod (a weights r2 / volume+r2 tier with the secret references); nothing fetched",
+                r.up7
+            ));
+            return false;
+        }
+        let tree = r.tree(target);
+        let _ = fs::create_dir_all(&self.fetch_log);
+        let _ = fs::create_dir_all(&r.state);
+        let _ = fs::set_permissions(&r.state, fs::Permissions::from_mode(0o700));
+        let flog = self.fetch_log.join(format!("{target}.fetch.log"));
+        let plan = r.state.join(format!("oracle-plan-{target}.json"));
+        let _ = fs::remove_file(&plan);
+        self.log(&format!("oracle: fetching {tree}@{} from R2", r.up7));
+        let cap = if r.cap_s == 0 { 3600 } else { r.cap_s };
+        let out = |l: &Path| OpenOptions::new().create(true).append(true).open(l).ok();
+        let mut c = Command::new(&r.python);
+        c.arg(r.scripts.join("r2-weights.py"))
+            .arg("plan")
+            .arg(format!("{tree}@{}", r.up7))
+            .arg("--ttl")
+            .arg((cap + 600).to_string())
+            .arg("--out")
+            .arg(&plan)
+            .stdin(Stdio::null());
+        for (k, v) in &r.key_env {
+            c.env(k, v);
+        }
+        if let Some(f) = out(&flog) {
+            c.stdout(f);
+        }
+        if let Some(f) = out(&flog) {
+            c.stderr(f);
+        }
+        if !c.status().is_ok_and(|s| s.success()) {
+            let _ = fs::remove_file(&plan);
+            self.log(&format!(
+                "oracle: {tree}@{}: r2-weights.py plan failed (not published, or the key cannot read it): {}",
+                r.up7,
+                last_line(&flog)
+            ));
+            return false;
+        }
+        let mut c = Command::new(&r.timeout);
+        c.env_remove("FV_R2_SKIP_TREES")
+            .args(["--signal=TERM", "--kill-after=15", &cap.to_string()])
+            .arg(&r.python)
+            .arg(r.scripts.join("r2-fetch.py"))
+            .arg("--root")
+            .arg(&r.root)
+            .arg("--plan")
+            .arg(&plan)
+            .arg("--skip-trees")
+            .arg("")
+            .arg("--status")
+            .arg(self.fetch_log.join(format!("{target}.r2-fetch.json")))
+            .current_dir(&r.state)
+            .stdin(Stdio::null());
+        if let Some(f) = out(&flog) {
+            c.stdout(f);
+        }
+        if let Some(f) = out(&flog) {
+            c.stderr(f);
+        }
+        let fetched = c.status().is_ok_and(|s| s.success());
+        let _ = fs::remove_file(&plan);
+        if !fetched {
+            self.log(&format!(
+                "oracle: {tree}@{}: r2-fetch.py failed: {}",
+                r.up7,
+                last_line(&flog)
+            ));
+            return false;
+        }
+        let tar = r.root.join(&tree).join("oracle-dump.tar");
+        remove_path(dir);
+        let _ = fs::create_dir_all(dir);
+        let ok = self.quiet(
+            "tar",
+            &[
+                "-xf",
+                &tar.display().to_string(),
+                "-C",
+                &dir.display().to_string(),
+            ],
+            Some(&flog),
+        ) && dir.join("dump").is_dir();
+        if !ok {
+            self.log(&format!(
+                "oracle: {tree}@{}: {} did not unpack",
+                r.up7,
+                tar.display()
+            ));
+            return false;
+        }
+        // The tree's copy goes once unpacked (the dump dir is what the
+        // cell reads); reference.json stays beside it for the record.
+        let _ = fs::copy(
+            r.root.join(&tree).join("reference.json"),
+            dir.join("reference.json"),
+        );
+        remove_path(&r.root.join(&tree));
+        self.log(&format!(
+            "oracle: {target} reference from R2 ({tree}@{}) in {}",
+            r.up7,
+            dir.display()
+        ));
+        true
+    }
+
     fn log(&self, msg: &str) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2679,6 +2885,9 @@ impl Fetcher {
     /// into `dir` and unpack it (`dir/dump`), three attempts; logged as the
     /// script logs it.
     fn fetch(&self, target: &str, dir: &Path) -> bool {
+        if self.r2.is_some() {
+            return self.fetch_r2(target, dir);
+        }
         if self.urls.is_empty() {
             self.log("oracle: FV_ORACLE_URL unset");
             return false;

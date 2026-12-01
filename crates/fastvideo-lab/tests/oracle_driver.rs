@@ -32,7 +32,7 @@ use fastvideo_deploy::provider::{Account, ProviderKind};
 use fastvideo_lab::oracle::{
     check_balance, check_image_tag, drive, hub_step, hub_token_ref, plan_oracle, runtime_args,
     secret_like, up_steps, upstream_launch, upstream_start_command, OracleOps, OraclePlan,
-    OracleRequest, RefState, RuntimePod, Stacks, UpPod, UpState, UpstreamPlan, UpstreamStart,
+    OracleRequest, RefState, RuntimePod, Stacks, UpPod, UpState, UpstreamPlan, UpstreamStart, Via,
     FINAL_ASKS, FINAL_ASK_GAP_S, R2_KEY_CAPTURE, R2_KEY_HANDOFF, STOCK_WAIT_S,
 };
 use fastvideo_lab::plan::Lab;
@@ -712,6 +712,8 @@ fn request(cells: &[&str]) -> OracleRequest {
         upstream_cap_s: None,
         stock_wait_s: STOCK_WAIT_S,
         capacity_wait_s: 0,
+        via: Via::Live,
+        refresh_reference: false,
         refs_wait_s: None,
         hold: false,
     }
@@ -982,6 +984,12 @@ struct Fake {
     flaky: BTreeMap<&'static str, usize>,
     /// Every ask: (time, target).
     asks: Vec<(f64, String)>,
+    /// `--via r2`: what R2 answers for a target (absent: cannot ask), and
+    /// when a pod's upload of a target is done (absent: at once), or fails.
+    published: BTreeMap<&'static str, bool>,
+    upload_at: BTreeMap<&'static str, f64>,
+    upload_fails: BTreeMap<&'static str, &'static str>,
+    keepalives: usize,
     /// When a stack's upstream run writes DONE / its pod is gone.
     finished_at: BTreeMap<&'static str, f64>,
     gone_at: BTreeMap<&'static str, f64>,
@@ -1019,6 +1027,20 @@ impl Fake {
 }
 
 impl OracleOps for Fake {
+    fn reference_published(&mut self, target: &str, up7: &str) -> Option<bool> {
+        self.events.push(format!("ask-r2 {target} {up7}"));
+        self.published.get(target).copied()
+    }
+    fn upload_result(&mut self, pod: &UpPod, target: &str) -> Option<Result<(), String>> {
+        if let Some(e) = self.upload_fails.get(target) {
+            return Some(Err((*e).to_owned()));
+        }
+        let _ = pod;
+        match self.upload_at.get(target) {
+            Some(at) if self.t < *at => None,
+            _ => Some(Ok(())),
+        }
+    }
     fn now(&self) -> f64 {
         self.t
     }
@@ -1074,6 +1096,7 @@ impl OracleOps for Fake {
         }
     }
     fn keepalive(&mut self, pod: &UpPod) {
+        self.keepalives += 1;
         self.events.push(format!("keepalive {}", pod.id));
     }
     fn runtime_start(&mut self, args: &[String]) -> Result<(), String> {
@@ -1702,4 +1725,226 @@ fn a_hold_does_not_keep_the_pods_after_a_failed_runtime_side() {
     assert_eq!(rep.upstream[0].released, "the runtime side ended");
     assert!(f.t < 700.0, "{}", f.t);
     all_released(&f);
+}
+
+// ------------------------------------------------------------------ --via r2
+
+/// The wan5b arms on `wan-oracle-r2` through the R2-staged flow (ADR-0019
+/// §24, owner 2026-12-01 "support both oracle flows").
+fn r2_request() -> OracleRequest {
+    let mut r = request(&[
+        "wan5b-oracle",
+        "wan5b-oracle-diff",
+        "wan5b-oracle-exact",
+        "wan5b-oracle-exact-diff",
+    ]);
+    r.tier = "wan-oracle-r2".into();
+    r.via = Via::R2;
+    r
+}
+
+fn r2_plan() -> OraclePlan {
+    let (lab, stacks) = lab();
+    plan_oracle(&lab, &stacks, &r2_request()).expect("plan")
+}
+
+/// The r2 plan: the upstream pod's steps end with the publish step, its env
+/// names the image reference.json records, the runtime side gets
+/// `FV_ORACLE_R2=<up7>` and no `FV_ORACLE_URL`; a volume tier (no R2 key on
+/// its pod) and `--hold-upstream` are refused.
+#[test]
+fn the_r2_plan_publishes_upstream_and_points_the_runtime_side_at_r2() {
+    let (lab, stacks) = lab();
+    let p = r2_plan();
+    assert_eq!(p.via, Via::R2);
+    assert_eq!(p.up7, "1234567");
+    let u = &p.upstream[0];
+    assert_eq!(u.stack, "fastvideo-wan22");
+    assert_eq!(
+        u.start.up_steps,
+        "info:box r2:wan22-ti2v-5b oracle:wan22-ti2v r2up:wan22-ti2v@1234567"
+    );
+    assert!(
+        u.start
+            .extra_env
+            .iter()
+            .any(|e| e
+                == "FV_UPSTREAM_IMAGE=ghcr.io/zaitrarrio/fastvideo-rs-upstream-fastvideo:latest"),
+        "{:?}",
+        u.start.extra_env
+    );
+    let cmd = upstream_start_command(&u.start).expect("command");
+    assert!(cmd.contains("r2up:wan22-ti2v@1234567"));
+    assert!(cmd.contains("FV_UPSTREAM_IMAGE="));
+    let a = runtime_args(&p, &[], &p.cells);
+    assert!(
+        a.windows(2)
+            .any(|w| w == ["--extra-env", "FV_ORACLE_R2=1234567"]),
+        "{a:?}"
+    );
+    assert!(!a.iter().any(|x| x.starts_with("FV_ORACLE_URL=")), "{a:?}");
+    assert!(a.windows(2).any(|w| w == ["--family", "wan-oracle-r2"]));
+    // The live plan is untouched: no publish step, FV_ORACLE_URL.
+    let mut live = r2_request();
+    live.via = Via::Live;
+    let p = plan_oracle(&lab, &stacks, &live).expect("plan");
+    assert_eq!(
+        p.upstream[0].start.up_steps,
+        "info:box r2:wan22-ti2v-5b oracle:wan22-ti2v"
+    );
+    assert!(p.upstream[0]
+        .start
+        .extra_env
+        .iter()
+        .all(|e| !e.starts_with("FV_UPSTREAM_IMAGE")));
+    let a = runtime_args(&p, &["https://a/upstream/t".into()], &p.cells);
+    assert!(
+        a.iter().any(|x| x == "FV_ORACLE_URL=https://a/upstream/t"),
+        "{a:?}"
+    );
+    // Refusals.
+    let mut vol = request(&VSA);
+    vol.via = Via::R2;
+    let e = plan_oracle(&lab, &stacks, &vol).unwrap_err();
+    assert!(e.contains("no R2 key on its pod"), "{e}");
+    let mut hold = r2_request();
+    hold.hold = true;
+    let e = plan_oracle(&lab, &stacks, &hold).unwrap_err();
+    assert!(e.contains("--hold-upstream"), "{e}");
+    assert_eq!(Via::parse("r2"), Ok(Via::R2));
+    assert_eq!(Via::parse("live"), Ok(Via::Live));
+    assert!(Via::parse("http").is_err());
+}
+
+/// Not yet published: the upstream pod comes up, serves and publishes its
+/// reference, is fetched and deleted before the runtime side starts, with
+/// no keepalive; the runtime side then runs on R2.
+#[test]
+fn the_r2_driver_publishes_releases_then_runs_the_runtime_side() {
+    let p = r2_plan();
+    let mut f = Fake {
+        published: [("wan22-ti2v", false)].into(),
+        served_at: [("wan22-ti2v", 600.0)].into(),
+        upload_at: [("wan22-ti2v", 700.0)].into(),
+        finished_at: [("fastvideo-wan22", 720.0)].into(),
+        pod_after: Some(300.0),
+        exit_after: Some((1500.0, true)),
+        ..Fake::default()
+    };
+    let r = drive(&mut f, &p);
+    assert!(r.ok(), "{:?}", r.problems);
+    assert_eq!(r.served, ["wan22-ti2v"]);
+    assert_eq!(r.runtime_ok, Some(true));
+    assert_eq!(f.keepalives, 0, "no keepalive in the r2 flow");
+    assert_eq!(f.events[0], "ask-r2 wan22-ti2v 1234567");
+    assert_eq!(f.events[1], "up fastvideo-wan22");
+    let fetch = f.index("fetch pod1");
+    let down = f.index("down pod1");
+    let start = f
+        .events
+        .iter()
+        .position(|e| e.starts_with("start "))
+        .expect("started");
+    assert!(fetch < down && down < start, "{:?}", f.events);
+    assert!(f.events[start].contains("--extra-env FV_ORACLE_R2=1234567"));
+    assert!(!f.events[start].contains("FV_ORACLE_URL"));
+    assert!(
+        !f.events.iter().any(|e| e.starts_with("urls ")),
+        "no URL file"
+    );
+    assert_eq!(r.upstream.len(), 1);
+    assert!(
+        r.upstream[0].released.contains("published"),
+        "{}",
+        r.upstream[0].released
+    );
+    all_deleted(&f);
+    // The driver cannot ask R2 (no key here): the pod is created all the same.
+    let mut f = Fake {
+        served_at: [("wan22-ti2v", 600.0)].into(),
+        finished_at: [("fastvideo-wan22", 720.0)].into(),
+        pod_after: Some(300.0),
+        exit_after: Some((1500.0, true)),
+        ..Fake::default()
+    };
+    let r = drive(&mut f, &p);
+    assert!(r.ok(), "{:?}", r.problems);
+    assert_eq!(f.events[1], "up fastvideo-wan22");
+}
+
+/// Already published: no upstream pod; the runtime side runs on the
+/// published reference. With --refresh-reference it is refused instead.
+#[test]
+fn the_r2_driver_reuses_a_published_reference_and_refuses_to_refresh_it() {
+    let p = r2_plan();
+    let mut f = Fake {
+        published: [("wan22-ti2v", true)].into(),
+        pod_after: Some(300.0),
+        exit_after: Some((900.0, true)),
+        ..Fake::default()
+    };
+    let r = drive(&mut f, &p);
+    assert!(r.ok(), "{:?}", r.problems);
+    assert_eq!(r.served, ["wan22-ti2v"]);
+    assert!(
+        !f.events.iter().any(|e| e.starts_with("up ")),
+        "{:?}",
+        f.events
+    );
+    assert_eq!(f.ups, 0);
+    assert!(f
+        .events
+        .iter()
+        .any(|e| e.starts_with("start ") && e.contains("FV_ORACLE_R2=1234567")));
+    let (lab, stacks) = lab();
+    let mut req = r2_request();
+    req.refresh_reference = true;
+    let p = plan_oracle(&lab, &stacks, &req).expect("plan");
+    let mut f = Fake {
+        published: [("wan22-ti2v", true)].into(),
+        ..Fake::default()
+    };
+    let r = drive(&mut f, &p);
+    assert!(!r.ok());
+    assert_eq!(f.ups, 0);
+    assert!(!f.events.iter().any(|e| e.starts_with("start ")));
+    assert!(
+        r.problems.iter().any(|p| p.contains("never overwritten")),
+        "{:?}",
+        r.problems
+    );
+}
+
+/// The upload refused (the pod's key is read-only): the pod is released,
+/// nothing runs, and the refusal is in the problems.
+#[test]
+fn the_r2_driver_stops_when_the_upload_is_refused() {
+    let p = r2_plan();
+    let mut f = Fake {
+        published: [("wan22-ti2v", false)].into(),
+        served_at: [("wan22-ti2v", 600.0)].into(),
+        upload_fails: [(
+            "wan22-ti2v",
+            "R2 write refused (HTTP 403): the pod's key is the store's read-only key",
+        )]
+        .into(),
+        finished_at: [("fastvideo-wan22", 720.0)].into(),
+        pod_after: Some(300.0),
+        exit_after: Some((1500.0, true)),
+        ..Fake::default()
+    };
+    let r = drive(&mut f, &p);
+    assert!(!r.ok());
+    assert!(r.served.is_empty());
+    assert_eq!(r.missing, ["wan22-ti2v"]);
+    assert!(!r.runtime_started);
+    assert!(!f.events.iter().any(|e| e.starts_with("start ")));
+    all_deleted(&f);
+    assert!(
+        r.problems
+            .iter()
+            .any(|p| p.contains("upload failed: R2 write refused (HTTP 403)")),
+        "{:?}",
+        r.problems
+    );
 }

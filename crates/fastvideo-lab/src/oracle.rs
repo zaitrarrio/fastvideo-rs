@@ -556,11 +556,13 @@ impl UpstreamStart {
         if self.idle_min == 0 {
             return Err("an upstream pod without its idle watchdog (idle_min 0)".into());
         }
+        // `@`: the publish step's `r2up:<target>@<up7>` (ADR-0019 §24);
+        // UP_STEPS is a double-quoted assignment in the start command.
         let plain = |s: &str| {
             !s.is_empty()
                 && s.bytes().all(|b| {
                     b.is_ascii_alphanumeric()
-                        || matches!(b, b'.' | b'_' | b'-' | b':' | b',' | b' ')
+                        || matches!(b, b'.' | b'_' | b'-' | b':' | b',' | b' ' | b'@')
                 })
         };
         if !is_name(&self.tag) {
@@ -733,6 +735,50 @@ pub fn upstream_launch(
 
 // ------------------------------------------------------------------ the plan
 
+/// How the references reach the runtime pod (ADR-0019 §24, owner
+/// 2026-12-01 "support both oracle flows").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Via {
+    /// Today's flow: the upstream pods serve their dumps over HTTP
+    /// (`FV_ORACLE_URL`) and stay up, on the driver's keepalive, until the
+    /// runtime pod has fetched them: two hosts at once.
+    #[default]
+    Live,
+    /// The R2-staged flow: each upstream pod publishes its reference into the
+    /// R2 weights store (the tree `oracle/<target>/<up7>`, step
+    /// `r2up:<target>@<up7>`) and is released; the runtime pod fetches it from
+    /// there (`FV_ORACLE_R2=<up7>`). One host at a time; a published
+    /// reference is reused and its upstream pod not created.
+    R2,
+}
+
+impl Via {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Via::Live => "live",
+            Via::R2 => "r2",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Via, String> {
+        match s {
+            "live" => Ok(Via::Live),
+            "r2" => Ok(Via::R2),
+            _ => Err(format!("--via `{s}`: `live` or `r2`")),
+        }
+    }
+}
+
+/// The `pod.sh` step that publishes a reference into R2 (`r2up:<target>@<up7>`).
+pub fn r2up_step(target: &str, up7: &str) -> String {
+    format!("r2up:{target}@{up7}")
+}
+
+/// The R2 tree a published reference is (`oracle/<target>/<up7>`, revision `<up7>`).
+pub fn reference_tree(target: &str, up7: &str) -> String {
+    format!("oracle/{target}/{up7}")
+}
+
 /// What `fv-lab oracle` was asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OracleRequest {
@@ -758,6 +804,12 @@ pub struct OracleRequest {
     pub stock_wait_s: u64,
     /// The runtime side's `pod up --capacity-wait-s` (0: none).
     pub capacity_wait_s: u64,
+    /// `--via live|r2`.
+    pub via: Via,
+    /// `--refresh-reference` (`--via r2`): a reference already published for
+    /// this up_sha is refused instead of reused (the same up_sha is the same
+    /// reference and is never overwritten; a new reference needs a new up_sha).
+    pub refresh_reference: bool,
     /// How long the references may take, counted from the first upstream
     /// create (s); `None`: what the upstream cap leaves
     /// ([`REF_FETCH_RESERVE_S`], the stock wait).
@@ -797,6 +849,12 @@ pub struct OraclePlan {
     /// create is retried every 75 s for up to this long when no host has
     /// capacity, inside the stock wait (fv-deploy `UpOptions`).
     pub capacity_wait_s: u64,
+    /// `--via`: how the references reach the runtime pod.
+    pub via: Via,
+    /// `--refresh-reference` (`--via r2`).
+    pub refresh_reference: bool,
+    /// `--via r2`: the upstream commit's 7 hex, the references' tree revision.
+    pub up7: String,
     pub refs_wait_s: u64,
     /// [`OracleRequest::hold`], and how long after the upstream pods came up
     /// a hold may keep them (s): their cap less the fetch's reserve.
@@ -914,6 +972,17 @@ pub fn plan_oracle(lab: &Lab, stacks: &Stacks, r: &OracleRequest) -> Result<Orac
             r.stock_wait_s
         ));
     }
+    if r.via == Via::R2 {
+        if r.hold {
+            return Err("--hold-upstream: with --via r2 the upstream pods are released as soon as their reference is published (nothing to hold)".into());
+        }
+        if tier.weights == crate::plan::TierWeights::Volume {
+            return Err(format!(
+                "--via r2: tier `{}` has no R2 key on its pod (weights = \"volume\"); the runtime side fetches the references from the R2 weights store, so the tier's weights must be r2 or volume+r2",
+                tier.name
+            ));
+        }
+    }
     if r.capacity_wait_s > 0 && r.capacity_wait_s + guard::READY_TIMEOUT_S > r.stock_wait_s {
         return Err(format!(
             "--capacity-wait-s {}: the capacity wait and the readiness timeout ({} s) must fit the stock wait (--stock-wait-s {}): at most {} s, or raise --stock-wait-s",
@@ -955,8 +1024,25 @@ pub fn plan_oracle(lab: &Lab, stacks: &Stacks, r: &OracleRequest) -> Result<Orac
         let tag = tags
             .next()
             .ok_or_else(|| format!("no upstream tag for stack `{}`", s.name))?;
-        let mut start = UpstreamStart::for_stack(s, tag, &r.up_sha, &up_steps(s, &targets));
+        let mut steps = up_steps(s, &targets);
+        if r.via == Via::R2 {
+            // After the references: each into R2 (the step reads the dump
+            // oracle:<target> wrote), then the run ends and the pod goes.
+            for t in &targets {
+                steps.push(' ');
+                steps.push_str(&r2up_step(t, &r.up_sha[..7]));
+            }
+        }
+        let mut start = UpstreamStart::for_stack(s, tag, &r.up_sha, &steps);
         start.cap_s = cap;
+        if r.via == Via::R2 {
+            // What reference.json records as the image (the tag form; the
+            // digest is pinned at the create and is in the pod record).
+            start.extra_env.push(format!(
+                "FV_UPSTREAM_IMAGE={UPSTREAM_IMAGE_REPO}-{}:{}",
+                s.image, r.image_tag
+            ));
+        }
         let l = upstream_launch(s, &targets, &r.image_tag, &start)?;
         guard::check_guards(&l.guards).map_err(|e| e.to_string())?;
         guard::check_region(&l).map_err(|e| e.to_string())?;
@@ -1003,6 +1089,9 @@ pub fn plan_oracle(lab: &Lab, stacks: &Stacks, r: &OracleRequest) -> Result<Orac
         upstream,
         stock_wait_s: r.stock_wait_s,
         capacity_wait_s: r.capacity_wait_s,
+        via: r.via,
+        refresh_reference: r.refresh_reference,
+        up7: r.up_sha[..7].to_owned(),
         refs_wait_s,
         hold: r.hold,
         hold_limit_s: min_cap.saturating_sub(crate::pod::FETCH_RESERVE_S),
@@ -1033,7 +1122,12 @@ pub fn runtime_args(plan: &OraclePlan, urls: &[String], cells: &[String]) -> Vec
         "--cells".into(),
         cells.join(","),
         "--extra-env".into(),
-        format!("FV_ORACLE_URL={}", urls.join(",")),
+        match plan.via {
+            Via::Live => format!("FV_ORACLE_URL={}", urls.join(",")),
+            // The references are the R2 trees oracle/<target>/<up7>: no
+            // upstream pod to reach.
+            Via::R2 => format!("FV_ORACLE_R2={}", plan.up7),
+        },
     ];
     a.extend(plan.extra_env.iter().cloned());
     a.extend(["--wall-cap-s".into(), plan.runtime_cap_s.to_string()]);
@@ -1148,6 +1242,19 @@ pub trait OracleOps {
     fn publish_urls(&mut self, urls: &[String]);
     /// Whether the caller lifted `--hold-upstream` (true without a hold).
     fn hold_released(&mut self) -> bool;
+    /// `--via r2`: whether the reference `oracle/<target>/<up7>` is already
+    /// published in the R2 weights store. `None`: this host cannot ask (no
+    /// R2 key in its environment); the upstream pod is created and its step
+    /// finds the published manifest itself (idempotent, seconds).
+    fn reference_published(&mut self, _target: &str, _up7: &str) -> Option<bool> {
+        None
+    }
+    /// `--via r2`: the upstream pod's `r2up:` step result for a target
+    /// (`oracle-<target>/r2up.json`): `None` while unwritten, else ok or why
+    /// not (a refused write names it).
+    fn upload_result(&mut self, _pod: &UpPod, _target: &str) -> Option<Result<(), String>> {
+        Some(Ok(()))
+    }
     /// Fetch the upstream run (its tree but the dumps and clips).
     fn upstream_fetch(&mut self, pod: &UpPod) -> Result<(), String>;
     /// Delete the upstream pod (fv-deploy's retries and ledger).
@@ -1312,6 +1419,9 @@ fn release<O: OracleOps>(
 /// `hold_limit_s` after the first create; the stock wait, a failed start, a
 /// failed runtime side and an interrupt release at once.
 pub fn drive<O: OracleOps>(ops: &mut O, plan: &OraclePlan) -> DriveReport {
+    if plan.via == Via::R2 {
+        return drive_r2(ops, plan);
+    }
     let mut report = DriveReport {
         runtime_tag: plan.runtime_tag.clone(),
         ..DriveReport::default()
@@ -1612,6 +1722,306 @@ pub fn drive<O: OracleOps>(ops: &mut O, plan: &OraclePlan) -> DriveReport {
         fetch,
         &mut report,
     );
+    report
+}
+
+/// `fv-lab oracle --via r2` (ADR-0019 §24): one host at a time. For each
+/// upstream pod of the plan, in order: its targets already published in R2
+/// are reused (no pod when all are; `--refresh-reference` refuses them
+/// instead); else the pod comes up, makes its references, publishes each
+/// (`r2up:`), and is fetched and deleted as soon as its run ends (no
+/// keepalive, no hold). Then the runtime side runs with `FV_ORACLE_R2=<up7>`
+/// for the targets published, and is waited for.
+pub fn drive_r2<O: OracleOps>(ops: &mut O, plan: &OraclePlan) -> DriveReport {
+    let mut report = DriveReport {
+        runtime_tag: plan.runtime_tag.clone(),
+        ..DriveReport::default()
+    };
+    let tick = Duration::from_secs(POLL_S);
+    let abort = Duration::from_secs(ABORT_WAIT_S);
+    let t_up = ops.now();
+    let mut published: Vec<String> = Vec::new();
+    let mut failed: Vec<(String, String)> = Vec::new();
+    for p in &plan.upstream {
+        if ops.interrupted() {
+            report.problems.push("interrupted".into());
+            return finish_r2(ops, plan, report, published, failed);
+        }
+        // 1. Reuse what is there.
+        let mut todo: Vec<String> = Vec::new();
+        for t in &p.targets {
+            match ops.reference_published(t, &plan.up7) {
+                Some(true) if plan.refresh_reference => {
+                    let why = format!(
+                        "{} is already published for up_sha {}: the same up_sha is the same reference and is never overwritten (--refresh-reference needs a new --up-sha)",
+                        reference_tree(t, &plan.up7),
+                        plan.up7
+                    );
+                    ops.log(&format!("[fv-lab oracle] {why}"));
+                    failed.push((t.clone(), why));
+                }
+                Some(true) => {
+                    ops.log(&format!(
+                        "[fv-lab oracle] reference {t}: {} already in R2; reused, no upstream pod",
+                        reference_tree(t, &plan.up7)
+                    ));
+                    published.push(t.clone());
+                }
+                Some(false) => todo.push(t.clone()),
+                None => {
+                    ops.log(&format!(
+                        "[fv-lab oracle] reference {t}: cannot ask R2 from here (no R2 key in the environment); the upstream pod's step finds a published {} itself",
+                        reference_tree(t, &plan.up7)
+                    ));
+                    todo.push(t.clone());
+                }
+            }
+        }
+        if todo.is_empty() {
+            continue;
+        }
+        // 2. The pod, to the end of its run.
+        ops.log(&format!(
+            "[fv-lab oracle] upstream pod ({}): {} on {} (--via r2: released once its references are published)",
+            p.stack, p.start.up_steps, p.launch.image
+        ));
+        let pod = match ops.upstream_up(p) {
+            Ok(pod) => pod,
+            Err(e) => {
+                let why = format!("upstream pod ({}) did not come up: {e}", p.stack);
+                report.problems.push(why.clone());
+                for t in &todo {
+                    failed.push((t.clone(), why.clone()));
+                }
+                continue;
+            }
+        };
+        ops.log(&format!(
+            "[fv-lab oracle] upstream {} pod {} tag {}: {}",
+            p.stack,
+            pod.id,
+            pod.tag,
+            pod.base()
+        ));
+        let mut live = vec![Live {
+            pod: pod.clone(),
+            released: false,
+        }];
+        let mut served: Vec<String> = Vec::new();
+        let mut nodump: Vec<String> = Vec::new();
+        let mut why: Vec<(String, String)> = Vec::new();
+        let mut done: Vec<String> = Vec::new();
+        let mut interrupted = false;
+        loop {
+            if ops.interrupted() {
+                interrupted = true;
+                break;
+            }
+            for t in &todo {
+                if !served.contains(t) && !nodump.contains(t) {
+                    let st = ops.reference(&pod, t);
+                    note_ref(ops, &pod, t, st, &mut served, &mut nodump, &mut why);
+                }
+            }
+            for t in &todo {
+                if served.contains(t) && !done.contains(t) {
+                    match ops.upload_result(&pod, t) {
+                        None => {}
+                        Some(Ok(())) => {
+                            ops.log(&format!(
+                                "[fv-lab oracle] reference {t} published as {} by {}",
+                                reference_tree(t, &plan.up7),
+                                pod.id
+                            ));
+                            done.push(t.clone());
+                            published.push(t.clone());
+                        }
+                        Some(Err(e)) => {
+                            ops.log(&format!(
+                                "[fv-lab oracle] reference {t}: the upload failed on {}: {e}",
+                                pod.id
+                            ));
+                            done.push(t.clone());
+                            failed.push((t.clone(), format!("upload failed: {e}")));
+                        }
+                    }
+                }
+            }
+            if todo.iter().all(|t| done.contains(t) || nodump.contains(t)) {
+                break;
+            }
+            let st = ops.upstream_state(&pod);
+            if st != UpState::Running {
+                // One more ask after the run ended, as the live flow does.
+                for t in &todo {
+                    if !served.contains(t) && !nodump.contains(t) {
+                        let r = ops.reference(&pod, t);
+                        note_ref(ops, &pod, t, r, &mut served, &mut nodump, &mut why);
+                    }
+                    if served.contains(t) && !done.contains(t) {
+                        match ops.upload_result(&pod, t) {
+                            Some(Ok(())) => {
+                                done.push(t.clone());
+                                published.push(t.clone());
+                            }
+                            Some(Err(e)) => {
+                                done.push(t.clone());
+                                failed.push((t.clone(), format!("upload failed: {e}")));
+                            }
+                            None => {}
+                        }
+                    }
+                }
+                for t in &todo {
+                    if !done.contains(t) && !nodump.contains(t) {
+                        let w = if served.contains(t) {
+                            format!(
+                                "the upstream run ended ({st:?}) without an upload result for {t}"
+                            )
+                        } else {
+                            format!("the upstream run ended ({st:?}) without serving {t}")
+                        };
+                        ops.log(&format!("[fv-lab oracle] {w}"));
+                        failed.push((t.clone(), w));
+                    }
+                }
+                break;
+            }
+            if ops.now() - t_up >= plan.refs_wait_s as f64 {
+                for t in &todo {
+                    if !done.contains(t) && !nodump.contains(t) {
+                        let w = format!(
+                            "reference {t} not published {} s after the first upstream create",
+                            plan.refs_wait_s
+                        );
+                        ops.log(&format!("[fv-lab oracle] {w}"));
+                        failed.push((t.clone(), w));
+                    }
+                }
+                break;
+            }
+            ops.sleep(tick);
+        }
+        for t in &nodump {
+            let w = why
+                .iter()
+                .find(|(x, _)| x == t)
+                .map(|(_, w)| w.clone())
+                .unwrap_or_else(|| "no dump".into());
+            failed.push((t.clone(), w));
+        }
+        // 3. The pod goes now, whatever happened (its run directory fetched).
+        release(
+            ops,
+            &mut live,
+            if interrupted {
+                "interrupted"
+            } else {
+                "its references are published (--via r2)"
+            },
+            !interrupted,
+            &mut report,
+        );
+        if interrupted {
+            report.problems.push("interrupted".into());
+            return finish_r2(ops, plan, report, published, failed);
+        }
+    }
+    // 4. The runtime side, for what is published.
+    report.served = plan
+        .arms_by_target
+        .iter()
+        .map(|(t, _)| t.clone())
+        .filter(|t| published.contains(t))
+        .collect();
+    report.missing = plan
+        .arms_by_target
+        .iter()
+        .map(|(t, _)| t.clone())
+        .filter(|t| !published.contains(t))
+        .collect();
+    if !report.missing.is_empty() {
+        let named: Vec<String> = report
+            .missing
+            .iter()
+            .map(|t| match failed.iter().find(|(x, _)| x == t) {
+                Some((_, w)) => format!("{t} ({w})"),
+                None => t.clone(),
+            })
+            .collect();
+        report
+            .problems
+            .push(format!("references not published: {}", named.join(", ")));
+    }
+    if report.served.is_empty() {
+        return report;
+    }
+    let cells = plan.arms_for(&report.served);
+    report.runtime_cells = cells.clone();
+    let args = runtime_args(plan, &[], &cells);
+    if let Err(e) = ops.runtime_start(&args) {
+        report
+            .problems
+            .push(format!("runtime side did not start: {e}"));
+        return report;
+    }
+    report.runtime_started = true;
+    let t1 = ops.now();
+    let ok = loop {
+        if ops.interrupted() {
+            report.problems.push("interrupted".into());
+            ops.runtime_stop();
+            break ops.runtime_wait(abort);
+        }
+        if let Some(ok) = ops.runtime_exit() {
+            break Some(ok);
+        }
+        if report.runtime_pod.is_none() {
+            match ops.runtime_pod() {
+                None if ops.now() - t1 >= plan.stock_wait_s as f64 => {
+                    let why = format!("no runtime pod after {} s", plan.stock_wait_s);
+                    report.problems.push(why);
+                    ops.runtime_stop();
+                    break ops.runtime_wait(abort);
+                }
+                None => {}
+                Some(rt) => report.runtime_pod = Some(rt),
+            }
+        }
+        ops.sleep(tick);
+    };
+    report.runtime_ok = ok;
+    report.runtime_exit_code = ops.runtime_exit_code();
+    match ok {
+        Some(true) => {}
+        Some(false) => report
+            .problems
+            .push("the runtime side failed (fv-lab pod up --wait)".into()),
+        None => report.problems.push(format!(
+            "the runtime side did not end {ABORT_WAIT_S} s after it was stopped (killed, its pod deleted)"
+        )),
+    }
+    report
+}
+
+/// An r2 run that ends before its runtime side: what was and was not published.
+fn finish_r2<O: OracleOps>(
+    _ops: &mut O,
+    plan: &OraclePlan,
+    mut report: DriveReport,
+    published: Vec<String>,
+    failed: Vec<(String, String)>,
+) -> DriveReport {
+    report.served = published;
+    report.missing = plan
+        .arms_by_target
+        .iter()
+        .map(|(t, _)| t.clone())
+        .filter(|t| !report.served.contains(t))
+        .collect();
+    for (t, w) in failed {
+        report.problems.push(format!("{t}: {w}"));
+    }
     report
 }
 

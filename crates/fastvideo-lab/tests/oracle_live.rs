@@ -23,7 +23,7 @@ use fastvideo_deploy::provider::{
     OfferQuery, Probe, Provider, ProviderError, ProviderKind, Reach, ReachOptions,
 };
 use fastvideo_lab::oracle::{
-    plan_oracle, OracleOps, OraclePlan, OracleRequest, RefState, Stacks, UpPod, STOCK_WAIT_S,
+    plan_oracle, OracleOps, OraclePlan, OracleRequest, RefState, Stacks, UpPod, Via, STOCK_WAIT_S,
 };
 use fastvideo_lab::oracle_live::LiveOps;
 use fastvideo_lab::plan::Lab;
@@ -64,6 +64,8 @@ fn plan(tag: &str) -> OraclePlan {
             upstream_cap_s: None,
             stock_wait_s: STOCK_WAIT_S,
             capacity_wait_s: 0,
+            via: Via::Live,
+            refresh_reference: false,
             refs_wait_s: None,
             hold: false,
         },
