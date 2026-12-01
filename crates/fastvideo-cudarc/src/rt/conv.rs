@@ -1037,6 +1037,24 @@ const fn tma_pp_variant() -> IgemmVariant {
     }
 }
 
+/// The warpgroup kernel (WO-3b-v K3b, `rt::conv_igemm_wg`): 384 threads, a
+/// producer warpgroup at 56 registers and two consumer warpgroups at 224 on
+/// 128 x 128 tiles as 2 x 2 warps of 64 x 64, ping-pong over the persistent
+/// loop; three 32 KB stages, the two ordering barriers. Arch-specific cubins
+/// (sm_90a / sm_100a / sm_120a) only.
+const fn tma_wg_variant() -> IgemmVariant {
+    IgemmVariant {
+        name: "tma_wg",
+        bm: 128,
+        bn: 128,
+        threads: 384,
+        dyn_smem: 3 * 32 * 1024 + 1024 + 128,
+        probe: false,
+        tma: true,
+        persistent: true,
+    }
+}
+
 /// The TMA kernel's narrow-N tile (WO-3b-v K2): 128 x 64, the same eight
 /// warps as 64 x 16, 16 KB + 8 KB a stage; the plan takes it for N <= 64.
 const fn tma_n64_variant() -> IgemmVariant {
@@ -1067,6 +1085,7 @@ pub const IGEMM_VARIANTS: &[IgemmVariant] = &[
     tma_variant("tma_p", false, true),
     tma_n64_variant(),
     tma_pp_variant(),
+    tma_wg_variant(),
     variant("probe_dense", 128, 128, 256, 0, true),
     variant("probe_noload", 128, 128, 256, 0, true),
     variant("ws_probe_noepi", 128, 128, 160, 0, true),
@@ -1256,6 +1275,14 @@ fn igemm_launch<'a>(
 )> {
     let v = plan.variant;
     let func: &cudarc::driver::CudaFunction = match v.name {
+        "tma_wg" => super::conv_igemm_wg::kernel(dev)?.ok_or_else(|| {
+            DeviceError::Message(format!(
+                "conv igemm: tma_wg has no cubin for sm{}{} (built for {:?})",
+                dev.sm_major,
+                dev.sm_minor,
+                super::conv_igemm_wg::sms()
+            ))
+        })?,
         "w64" => &dev.kernels.conv_igemm_bf16_w64,
         "ws" => &dev.kernels.conv_igemm_bf16_ws,
         "ws2" => &dev.kernels.conv_igemm_bf16_ws2,
