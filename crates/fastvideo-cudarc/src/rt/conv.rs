@@ -618,6 +618,26 @@ pub fn conv3d_backend() -> String {
     })
 }
 
+/// Whether the implicit GEMM is the served conv route on this device:
+/// `FASTVIDEO_CONV3D=igemm`, or `auto` on sm_90+ (owner decision 2026-12-01,
+/// after ADR-0024 step 3's gates: LTX-2.5 1080p20s 1.05× cuDNN, Wan 2.2 704p
+/// 0.88× / 0.45×, `docs/perf/2026-11-25-conv-routes.md`). Below sm_90 `auto`
+/// stays cuDNN (the base kernel is 1.2-1.3× there) until WO 3c / 3d. Every
+/// site that keys on the knob (`conv3d`, the Tensor 2-D route, the Wan and
+/// LTX fast decoders) asks this, so `auto` means one thing.
+pub fn igemm_served(sm_major: i32) -> bool {
+    match conv3d_backend().as_str() {
+        "igemm" => true,
+        "auto" => sm_major >= 9,
+        _ => false,
+    }
+}
+
+/// [`igemm_served`] for the global device (false without one).
+pub fn igemm_served_here() -> bool {
+    global_device().is_some_and(|dev| igemm_served(dev.sm_major))
+}
+
 /// `FASTVIDEO_CONV3D_TIMED=1`: `auto` times the backends per shape (the
 /// pre-parity behaviour; its output depends on which backend won).
 fn conv3d_timed() -> bool {
@@ -669,6 +689,13 @@ pub fn conv3d(
     }
     let dev = global_device()
         .ok_or_else(|| DeviceError::Message("no global CUDA device context".into()))?;
+    // `auto` on sm_90+: the implicit GEMM where its geometry allows (C_in a
+    // multiple of 8: the 3- and 12-channel input convs stay on cuDNN until
+    // WO 3c's direct kernel); timing (`FASTVIDEO_CONV3D_TIMED`) keeps the
+    // pre-parity behaviour below.
+    if igemm_served(dev.sm_major) && !conv3d_timed() && x_shape.len() >= 2 && x_shape[1] % 8 == 0 {
+        return run(Conv3dPick::Igemm);
+    }
     if !conv3d_timed() {
         return run(if fma_math(&dev) {
             Conv3dPick::Cudnn
@@ -1550,10 +1577,11 @@ pub fn conv2d_as_3d(
 }
 
 /// A dense rank-4 conv (`CudaTensor::conv2d` / `conv2d_vae`) with the
-/// backend of the `FASTVIDEO_CONV3D` knob: under `igemm` a VAE's conv
-/// (`vae_2d`, unless `FASTVIDEO_CONV2D_IGEMM=0`) is [`conv2d_as_3d`]; every
-/// other case keeps cuDNN f32 until the knob's `auto` flips (WO-3b's last
-/// increment), so no caller outside this module names a `cudnn_*` route.
+/// backend of the `FASTVIDEO_CONV3D` knob: where the implicit GEMM is served
+/// ([`igemm_served_here`]) a VAE's conv (`vae_2d`, C a multiple of 8, unless
+/// `FASTVIDEO_CONV2D_IGEMM=0`) is [`conv2d_as_3d`]; every other case keeps
+/// cuDNN f32 (the non-VAE rank-4 convs are WO-3d's), so no caller outside
+/// this module names a `cudnn_*` route.
 pub fn conv2d(
     x: &CudaSlice<f32>,
     x_shape: &[usize],
@@ -1563,9 +1591,9 @@ pub fn conv2d(
     stride: &[usize],
     vae_2d: bool,
 ) -> Result<(CudaSlice<f32>, Vec<usize>)> {
-    if vae_2d && conv3d_backend() == "igemm" && conv2d_igemm_enabled() {
+    if vae_2d && igemm_served_here() && conv2d_igemm_enabled() && x_shape[1] % 8 == 0 {
         // WO-3b-iv B1: a VAE's 2-D conv is the 3-D kernel's `kd = 1` case,
-        // so the knob routes it too; `auto` keeps cuDNN.
+        // so the knob (`auto` on sm_90+ included) routes it too.
         return conv2d_as_3d(x, x_shape, w, w_shape, pad, stride);
     }
     cudnn_conv(x, x_shape, w, w_shape, pad, stride)

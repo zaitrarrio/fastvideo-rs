@@ -980,8 +980,8 @@ mod device {
             return false;
         }
         static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        let why = if crate::rt::conv::conv3d_backend() != "igemm" {
-            Some("FASTVIDEO_CONV3D is not igemm".to_string())
+        let why = if !crate::rt::conv::igemm_served_here() {
+            Some("the implicit GEMM is not the served conv route (FASTVIDEO_CONV3D)".to_string())
         } else if global_device().is_none() {
             Some("no CUDA device".to_string())
         } else {
