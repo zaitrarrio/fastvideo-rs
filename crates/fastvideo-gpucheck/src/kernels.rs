@@ -187,6 +187,44 @@ fn ref_sdpa(
 
 /// Naive 3-D cross-correlation (`kt=1` gives conv2d) with symmetric padding.
 #[allow(clippy::too_many_arguments)]
+/// [`ref_conv3d`] with groups: each group's channels convolve separately
+/// (`w` is `[oc, ic / groups, kt, kh, kw]`), the outputs concatenated along
+/// the channel axis per batch.
+#[allow(clippy::too_many_arguments)]
+fn ref_conv3d_groups(
+    x: &[f32],
+    w: &[f32],
+    bias: Option<&[f32]>,
+    (n, ic, it, ih, iw): (usize, usize, usize, usize, usize),
+    (oc, kt, kh, kw): (usize, usize, usize, usize),
+    pad: (usize, usize, usize),
+    stride: (usize, usize, usize),
+    groups: usize,
+) -> (Vec<f32>, [usize; 3]) {
+    let (cg, og) = (ic / groups, oc / groups);
+    let (vol, taps) = (it * ih * iw, kt * kh * kw);
+    let mut parts = Vec::with_capacity(n * groups);
+    let mut dims = [0usize; 3];
+    for b in 0..n {
+        for g in 0..groups {
+            let xg = &x[(b * ic + g * cg) * vol..(b * ic + (g + 1) * cg) * vol];
+            let wg = &w[g * og * cg * taps..(g + 1) * og * cg * taps];
+            let (y, d) = ref_conv3d(
+                xg,
+                wg,
+                bias.map(|b| &b[g * og..(g + 1) * og]),
+                (1, cg, it, ih, iw),
+                (og, kt, kh, kw),
+                pad,
+                stride,
+            );
+            dims = d;
+            parts.push(y);
+        }
+    }
+    (parts.concat(), dims)
+}
+
 fn ref_conv3d(
     x: &[f32],
     w: &[f32],
@@ -1494,6 +1532,76 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                     op,
                 )?;
             }
+            // WO-3c: the other 1-D routes. A pointwise conv is the shared-left
+            // GEMM; a dense conv with C >= 256 (a vocoder resblock, dilated,
+            // and a strided one the TMA kernel can take) goes to the implicit
+            // GEMM under reduced-precision math (bf16 operands: the conv_routes
+            // tolerance) and to the direct kernel under f32 math; a dilated
+            // transposed conv with output padding stays on the direct kernel.
+            {
+                let (ch, oc, l) = (40usize, 24usize, 33usize);
+                let x = c.rand(2 * ch * l, 1.0);
+                let w = c.rand(oc * ch, 0.2);
+                let got = t(x.clone(), &[2, ch, l])?.conv1d(
+                    &t(w.clone(), &[oc, ch, 1])?,
+                    None,
+                    0,
+                    1,
+                    1,
+                    1,
+                )?;
+                let (want, _) = ops::host::conv1d(&x, (2, ch, l), &w, (oc, 1), 0, 1, 1, 1);
+                c.cmp("conv1d_pointwise_gemm", &host_of(&got)?, &want, gemm)?;
+            }
+            let wide_igemm = fastvideo_cudarc::rt::conv_direct::conv1d_igemm_route(256, 1);
+            c.report
+                .note("conv1d_dense_c256_route", json!({"igemm": wide_igemm}));
+            let wide_tol = if wide_igemm { op.max(5e-3) } else { op };
+            for (name, k, pad, stride, dil, l) in [
+                ("k7_d3", 7usize, 9usize, 1usize, 3usize, 300usize),
+                ("k3_s2", 3, 1, 2, 1, 257),
+            ] {
+                let (ch, oc) = (256usize, 64usize);
+                let x = c.rand(ch * l, 1.0);
+                let w = c.rand(oc * ch * k, 0.05);
+                let b = c.rand(oc, 0.1);
+                let got = t(x.clone(), &[1, ch, l])?.conv1d(
+                    &t(w.clone(), &[oc, ch, k])?,
+                    Some(&t(b.clone(), &[oc])?),
+                    pad,
+                    stride,
+                    dil,
+                    1,
+                )?;
+                let (mut want, lo) =
+                    ops::host::conv1d(&x, (1, ch, l), &w, (oc, k), pad, stride, dil, 1);
+                for (i, v) in want.iter_mut().enumerate() {
+                    *v += b[(i / lo) % oc];
+                }
+                c.cmp(
+                    &format!("conv1d_dense_c256_{name}"),
+                    &host_of(&got)?,
+                    &want,
+                    wide_tol,
+                )?;
+            }
+            {
+                let (ch, og, k, l) = (16usize, 8usize, 4usize, 50usize);
+                let x = c.rand(2 * ch * l, 1.0);
+                let w = c.rand(ch * og * k, 0.2);
+                let got = t(x.clone(), &[2, ch, l])?.conv_transpose1d(
+                    &t(w.clone(), &[ch, og, k])?,
+                    None,
+                    1,
+                    2,
+                    2,
+                    1,
+                    1,
+                )?;
+                let (want, _) =
+                    ops::host::conv_transpose1d(&x, (2, ch, l), &w, (og, k), 1, 2, 2, 1, 1);
+                c.cmp("conv_transpose1d_dilated", &host_of(&got)?, &want, op)?;
+            }
         }
         {
             // Frame output: the device packer must produce byte-for-byte what
@@ -2540,6 +2648,193 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
             (1, 1, 1),
         );
         c.cmp("conv3d_1x1x1_gemm", &host_of(&got)?, &want, gemm.max(op))?;
+
+        // WO-3c: a k = s, pad 0 conv (a patch embed) is space-to-depth plus
+        // the GEMM: Wan's 2x2 per frame (with an odd tail the conv drops) and
+        // H3 vision's k = s = [2, 16, 16] from 3 channels, vs the f64 reference
+        // at the GEMM's tolerance.
+        {
+            let (n, ci, h, w, co) = (2usize, 16usize, 13usize, 15usize, 64usize);
+            let x = c.rand(n * ci * h * w, 1.0);
+            let wt = c.rand(co * ci * 4, 0.2);
+            let bias = c.rand(co, 0.1);
+            let got = t(x.clone(), &[n, ci, h, w])?.conv2d(
+                &t(wt.clone(), &[co, ci, 2, 2])?,
+                Some(&t(bias.clone(), &[co])?),
+                0,
+                2,
+            )?;
+            let (want, _) = ref_conv3d(
+                &x,
+                &wt,
+                Some(&bias),
+                (n, ci, 1, h, w),
+                (co, 1, 2, 2),
+                (0, 0, 0),
+                (1, 2, 2),
+            );
+            c.cmp("patch_conv_wan", &host_of(&got)?, &want, gemm.max(op))?;
+        }
+        {
+            let (n, ci, tt, h, w, co) = (3usize, 3usize, 4usize, 32usize, 48usize, 96usize);
+            let x = c.rand(n * ci * tt * h * w, 1.0);
+            let wt = c.rand(co * ci * 2 * 16 * 16, 0.05);
+            let bias = c.rand(co, 0.1);
+            let got = t(x.clone(), &[n, ci, tt, h, w])?.conv3d(
+                &t(wt.clone(), &[co, ci, 2, 16, 16])?,
+                Some(&t(bias.clone(), &[co])?),
+                [0, 0, 0],
+                [2, 16, 16],
+            )?;
+            let (want, _) = ref_conv3d(
+                &x,
+                &wt,
+                Some(&bias),
+                (n, ci, tt, h, w),
+                (co, 2, 16, 16),
+                (0, 0, 0),
+                (2, 16, 16),
+            );
+            c.cmp("patch_conv_h3", &host_of(&got)?, &want, gemm.max(op))?;
+        }
+
+        // WO-3c: the direct f32 kernel (`conv_direct`), device vs the f64
+        // reference at the f32 tolerance: a dense 2-D conv with stride and
+        // padding, a dilated one (the reference takes the zero-dilated
+        // filter), grouped and depthwise 2-D convs (TAEHV, Sana) through
+        // `conv2d_groups`, and the depthwise temporal / grouped strided 3-D
+        // convs (Spark, encoders) through `conv3d_groups`.
+        {
+            let (n, ci, h, w, co) = (2usize, 5usize, 17usize, 20usize, 6usize);
+            let x = c.rand(n * ci * h * w, 1.0);
+            let wt = c.rand(co * ci * 9, 0.2);
+            let (xt, wtt) = (
+                t(x.clone(), &[n, ci, h, w])?,
+                t(wt.clone(), &[co, ci, 3, 3])?,
+            );
+            for (name, pad, stride, dil) in [("s2_p1", 1usize, 2usize, 1usize), ("dil2", 2, 1, 2)] {
+                let (y, shape) = fastvideo_cudarc::rt::conv_direct::conv_direct(
+                    xt.device_slice().unwrap(),
+                    &xt.shape,
+                    wtt.device_slice().unwrap(),
+                    &wtt.shape,
+                    &[pad, pad],
+                    &[stride, stride],
+                    &[dil, dil],
+                    1,
+                )?;
+                let got = CudaTensor::from_device_slice(y, shape)?;
+                // A dilated 3x3 filter is a (2 dil + 1)^2 filter with zeros between the taps.
+                let kd = 2 * dil + 1;
+                let mut wd = vec![0f32; co * ci * kd * kd];
+                for o in 0..co * ci {
+                    for dy in 0..3 {
+                        for dx in 0..3 {
+                            wd[(o * kd + dy * dil) * kd + dx * dil] = wt[(o * 3 + dy) * 3 + dx];
+                        }
+                    }
+                }
+                let (want, _) = ref_conv3d(
+                    &x,
+                    &wd,
+                    None,
+                    (n, ci, 1, h, w),
+                    (co, 1, kd, kd),
+                    (0, pad, pad),
+                    (1, stride, stride),
+                );
+                c.cmp(
+                    &format!("conv_direct_2d_{name}"),
+                    &host_of(&got)?,
+                    &want,
+                    op,
+                )?;
+            }
+        }
+        for (name, ci, co, groups, pad, stride, h, w) in [
+            (
+                "groups4", 8usize, 12usize, 4usize, 1usize, 1usize, 11usize, 13usize,
+            ),
+            ("depthwise_s2", 8, 8, 8, 1, 2, 11, 13),
+        ] {
+            let n = 2usize;
+            let x = c.rand(n * ci * h * w, 1.0);
+            let wt = c.rand(co * (ci / groups) * 9, 0.2);
+            let bias = c.rand(co, 0.1);
+            let got = t(x.clone(), &[n, ci, h, w])?.conv2d_groups(
+                &t(wt.clone(), &[co, ci / groups, 3, 3])?,
+                Some(&t(bias.clone(), &[co])?),
+                pad,
+                stride,
+                groups,
+            )?;
+            let (want, _) = ref_conv3d_groups(
+                &x,
+                &wt,
+                Some(&bias),
+                (n, ci, 1, h, w),
+                (co, 1, 3, 3),
+                (0, pad, pad),
+                (1, stride, stride),
+                groups,
+            );
+            c.cmp(
+                &format!("conv_direct_2d_{name}"),
+                &host_of(&got)?,
+                &want,
+                op,
+            )?;
+        }
+        for (name, ci, co, groups, k, pad, stride, dims) in [
+            (
+                "depthwise_t",
+                6usize,
+                6usize,
+                6usize,
+                [3usize, 1usize, 1usize],
+                [1usize, 0usize, 0usize],
+                [1usize, 1usize, 1usize],
+                [1usize, 5usize, 4usize, 4usize],
+            ),
+            (
+                "groups2_s2",
+                8,
+                4,
+                2,
+                [3, 3, 3],
+                [0, 1, 1],
+                [1, 2, 2],
+                [1, 5, 8, 8],
+            ),
+        ] {
+            let [n, tt, h, w] = dims;
+            let x = c.rand(n * ci * tt * h * w, 1.0);
+            let wt = c.rand(co * (ci / groups) * k[0] * k[1] * k[2], 0.2);
+            let bias = c.rand(co, 0.1);
+            let got = t(x.clone(), &[n, ci, tt, h, w])?.conv3d_groups(
+                &t(wt.clone(), &[co, ci / groups, k[0], k[1], k[2]])?,
+                Some(&t(bias.clone(), &[co])?),
+                pad,
+                stride,
+                groups,
+            )?;
+            let (want, _) = ref_conv3d_groups(
+                &x,
+                &wt,
+                Some(&bias),
+                (n, ci, tt, h, w),
+                (co, k[0], k[1], k[2]),
+                (pad[0], pad[1], pad[2]),
+                (stride[0], stride[1], stride[2]),
+                groups,
+            );
+            c.cmp(
+                &format!("conv_direct_3d_{name}"),
+                &host_of(&got)?,
+                &want,
+                op,
+            )?;
+        }
         Ok(())
     })?;
 
