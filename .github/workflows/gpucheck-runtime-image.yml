@@ -17,6 +17,7 @@ on:
       - "rust-toolchain.toml"
       - "docker/gpucheck.Dockerfile"
       - "scripts/ci/base-images.sh"
+      - "scripts/ci/fv-apt.sh"
       - ".dockerignore"
       - "scripts/gpu/**"
       - "lab/tiers.toml"
@@ -25,6 +26,7 @@ on:
       - "scripts/ci/prebuilt.sh"
       - "scripts/ci/tools-release.sh"
       - ".github/workflows/gpucheck-runtime-image.yml"
+      - ".github/workflows/base-images.yml"
 
 permissions:
   contents: read
@@ -35,7 +37,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The base images, published once per content hash by base-images.yml: a push that changes one builds it here,
+  # before the image job needs it; any other push only finds the tags (seconds). The image job below runs no apt-get.
+  bases:
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/base-images.yml
+
   image:
+    needs: bases
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
@@ -93,15 +104,16 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # The shared lower layers (Ubuntu + ffmpeg, + CUDA libraries) as
-      # published images, one per content hash, built here only when missing.
-      # Passing them as named contexts puts this image on the same layer
-      # digests as fastvideo-rs-runtime and the serve images (docs/serve/images.md "Layers").
-      - name: Shared base images
+      # The bases as published images (runtime-base: Ubuntu + ffmpeg + CUDA libraries + ssh/rsync/curl + CUPTI + cuDNN;
+      # base-build, for the stages that compile when a tools release does not cover them), one per content hash,
+      # built by the `bases` job above and never here. Passing them as named contexts puts this image on the same
+      # layer digests as the serve images (docs/serve/images.md "Layers", "Base images"). A missing tag fails here
+      # with a message naming the base-images workflow.
+      - name: Base images (resolve, never build)
         id: base
         env:
-          FV_BASE_DISABLE: ${{ vars.FV_BASE_DISABLE || '0' }}
-        run: bash scripts/ci/base-images.sh ensure
+          FV_BASE_REQUIRE: "1"
+        run: bash scripts/ci/base-images.sh ensure runtime-base base-build
 
       - name: Build and push
         uses: docker/build-push-action@v6
@@ -161,7 +173,12 @@ jobs:
             for b in target/release/fv-gpucheck target/release/fv-lab /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /usr/local/bin/hf-fm; do
               ldd "$b" | grep "not found" && bad "$b: unresolved libraries"
             done
-            for x in tileiras nvcc python3 gcc; do command -v "$x" && bad "$x is in the image"; done
+            for x in tileiras nvcc python3 gcc cc g++ make nasm cmake pkg-config rustc cargo pip3; do command -v "$x" && bad "$x is in the image"; done
+            # The image only stands on its bases (docs/serve/images.md "Base images"): no package manager residue.
+            test "$(find /var/lib/apt/lists -type f | wc -l)" = 0 || bad "apt lists left in the image"
+            test -z "$(ls -A /var/cache/apt 2>/dev/null)" || bad "/var/cache/apt is not empty"
+            ls /var/lib/dpkg/*-old 2>/dev/null | grep . && bad "dpkg *-old files left"
+            test -z "$(ls -A /tmp)" || bad "/tmp is not empty: $(ls -A /tmp)"
             ldconfig -p | grep -E "libcudnn_adv|libcudnn_ext|libnvJitLink" && bad "unused CUDA libraries present"
             command -v sshd rsync curl hf-fm >/dev/null
             ./target/release/fv-gpucheck --out /tmp/out nvrtc

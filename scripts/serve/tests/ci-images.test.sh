@@ -29,7 +29,7 @@ case "$1" in
   rm) name="${*: -1}"; [[ -e "$FAKE_DIR/run/$name" ]] && { rm -f "$FAKE_DIR/run/$name"; echo "removed $name" >>"$FAKE_DIR/calls"; }; exit 0 ;;
   logs) echo "fake logs"; exit 0 ;;
   run)
-    shift; name=""; detach=0; args=" $* "
+    shift; name=""; detach=0; args=" $* "; last="${*: -1}"
     while (($#)); do case "$1" in --name) name="$2"; shift 2 ;; -d) detach=1; shift ;; *) shift ;; esac; done
     ((detach)) && { echo cid123; exit 0; }
     [[ -n "$name" ]] && : >"$FAKE_DIR/run/$name"
@@ -43,7 +43,7 @@ case "$1" in
       fi
       echo "fv-serve 0.0.0"; done_; exit 0
     fi
-    if [[ "$args" == *" --entrypoint bash "* ]]; then echo "smoke ok"; done_; exit 0; fi
+    if [[ "$args" == *" --entrypoint bash "* ]]; then printf '%s\n' "$last" >"$FAKE_DIR/image-checks.sh"; echo "smoke ok"; done_; exit 0; fi
     if [[ "$args" == *" FV_FAIL_SLEEP_S=0 "* ]]; then
       case "$FAKE_BOOT" in
         refuse) echo "[fv-boot] 00:00:00 +0.0s FAILED: no worker config: the image serves no default; send ..." >&2; done_; exit 1 ;;
@@ -95,6 +95,18 @@ smoke boot
 
 grep -E '^docker run ' "$T/calls" | grep -v -- ' -d ' | grep -v -- '--name fv-smoke-' >"$T/unbounded" || true
 [[ ! -s "$T/unbounded" ]] && ok "every foreground docker run of the smoke is named (bounded)" || bad "unbounded docker run" "$(cat "$T/unbounded")"
+
+# The checks that run inside the image (the script handed to `bash -c`): it parses, and it asserts what a deployed
+# image on a base must not carry: package-manager residue and build tools (docs/serve/images.md "Base images").
+smoke refuse
+chk="$T/image-checks.sh"
+if [[ -s "$chk" ]] && bash -n "$chk" 2>"$T/syntax"; then ok "the in-image check script parses"; else bad "in-image check script does not parse" "$(cat "$T/syntax" 2>/dev/null)"; fi
+for want in 'apt lists left in the image' '/var/cache/apt is not empty' 'dpkg \*-old files left' 'a build tool) is in the image' 'a Rust toolchain is in the image' '/tmp or /var/tmp is not empty'; do
+  grep -q -- "$want" "$chk" && ok "the image smoke asserts: $want" || bad "the image smoke lacks the assertion: $want"
+done
+for tool in gcc make nasm cmake rustc; do
+  grep -qE "^ *for x in .*\b$tool\b.*command -v .*build tool" "$chk" && ok "the image smoke refuses $tool" || bad "the image smoke does not refuse $tool"
+done
 
 printf '\nci-images.test: %d passed, %d failed\n' "$PASS" "$FAIL"
 [[ "$FAIL" == 0 ]]

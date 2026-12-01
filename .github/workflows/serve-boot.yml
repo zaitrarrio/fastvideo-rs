@@ -27,6 +27,10 @@ on:
       - "scripts/ci/prebuilt.sh"
       - "scripts/ci/tools-release.sh"
       - "scripts/ci/test_tools_release.sh"
+      - "scripts/ci/test_base_images.sh"
+      - "scripts/ci/base-images.sh"
+      - "scripts/ci/fv-apt.sh"
+      - ".github/workflows/base-images.yml"
       - ".github/workflows/serve-image.yml"
       - ".github/workflows/serve-boot.yml"
       - "Cargo.lock"
@@ -56,6 +60,8 @@ jobs:
         run: bash scripts/serve/tests/ci-images.test.sh
       - name: tools-release / prebuilt.sh selection rules (offline)
         run: bash scripts/ci/test_tools_release.sh
+      - name: base images (content hashes, ensure / FV_BASE_REQUIRE, fv-apt retries, no apt outside the base stages)
+        run: bash scripts/ci/test_base_images.sh
 
   refusal:
     name: fv-boot refuses a boot without a config at once

@@ -159,9 +159,28 @@ smoke() {
     FV_ENGINE=fake /opt/fastvideo-rs/bin/fv-serve --config /etc/fv/runpod-fake.toml --print-config >/dev/null
     ffmpeg -hide_banner -encoders | grep -E " (h264_nvenc|libx264|libvpx|aac) "
     ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=s=64x48:r=24:d=0.2 -f lavfi -i sine=d=0.2 \
-      -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart -y /tmp/t.mp4
-    ffprobe -v error -show_entries stream=codec_name -of csv=p=0 /tmp/t.mp4
+      -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart -y /dev/shm/t.mp4
+    ffprobe -v error -show_entries stream=codec_name -of csv=p=0 /dev/shm/t.mp4
     for x in sshd rsync fv-gpucheck hf-fm tileiras nvcc; do command -v "$x" && bad "$x is in the image"; done
+    # Deployed images are FROM <base> + COPY (docs/serve/images.md "Base images"): no build tool, no toolchain, and
+    # nothing the package manager leaves behind (lists, cache, dpkg *-old files, logs) or a download leaves in /tmp.
+    for x in gcc cc g++ c++ make nasm cmake pkg-config clang ld rustc cargo rustup pip pip3; do command -v "$x" && bad "$x (a build tool) is in the image"; done
+    test "$(find /var/lib/apt/lists -type f 2>/dev/null | wc -l)" = 0 || bad "apt lists left in the image: $(find /var/lib/apt/lists -type f | head -3 | tr "\n" " ")"
+    test -z "$(ls -A /var/cache/apt 2>/dev/null)" || bad "/var/cache/apt is not empty: $(ls -A /var/cache/apt | tr "\n" " ")"
+    ls /var/lib/dpkg/*-old 2>/dev/null | grep . && bad "dpkg *-old files left in the image"
+    test ! -e /var/log/apt || bad "/var/log/apt left in the image"
+    test ! -e /var/log/dpkg.log || bad "/var/log/dpkg.log left in the image"
+    test -z "$(ls -A /tmp /var/tmp 2>/dev/null)" || bad "/tmp or /var/tmp is not empty: $(ls -A /tmp /var/tmp | tr "\n" " ")"
+    test ! -e /root/.cache || bad "/root/.cache (a pip / download cache) is in the image"
+    test ! -e /usr/local/cargo -a ! -e /usr/local/rustup || bad "a Rust toolchain is in the image"
+    if [ "$V" != cpu ]; then
+      # weights_source r2 (docs/ops/r2-weights.md): the fetcher and its runtime come with the base-serve-* layer
+      command -v python3 >/dev/null || bad "python3 missing (r2-fetch.py)"
+      command -v curl >/dev/null || bad "curl missing (r2-fetch.py)"
+      python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" /opt/fastvideo-rs/bin/r2-fetch.py
+    else
+      command -v python3 && bad "python3 is in the cpu image"
+    fi
     test -e /opt/fastvideo-rs/scripts && bad "scripts/gpu is in the image"
     test -e /opt/fastvideo-rs/oxide && bad "the oxide directory is in the image"
     ldconfig -p | grep -E "libcupti|libcudnn_adv|libcudnn_ext|libnvblas|libnvJitLink" && bad "CUPTI / cudnn_adv / cudnn_ext / nvblas / nvJitLink present"
