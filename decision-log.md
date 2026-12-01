@@ -10,7 +10,7 @@ Project code: FVID
 - Reversibility: high (`FASTVIDEO_CONV3D=cudnn-bf16` is the old default's route; one predicate)
 - Executed by: this session (PR #272; WO 3c by a worker, PR to follow)
 - ADR: docs/adr/0024-driver-only-runtime.md (step 3, D6)
-- Verification: the convgate-r2 gate's `auto` arms byte-identical to the `igemm` arms on both decoders (record to follow)
+- Verification: done 2026-12-01, `convgate-r2/8c9a7e6-1201053229-6c79`: the `auto` arms byte-identical to the `igemm` arms on both decoders (LTX 481/481 frames, Wan 121/121), PSNR vs cuDNN 55.87 / 57.62 dB, LPIPS 1.4e-4 / 1.5e-4, Wan decode 12.4 s vs cuDNN 14.1 s (`docs/perf/2026-11-25-conv-routes.md` "The `auto` flip")
 
 ### FVID · 2026-11-30 · FVID-2026-11-30-conv-kernel-round-wo
 - Trigger: WO-3b-iv closed on its own kill criterion: B1 (the packed filter, the bias in the output pass, the VAE's 2-D convs on the kernel: Wan decode 0.88× cuDNN) and B2 (the channels-last bf16 Wan decoder pass, PR #263: 0.45× cuDNN, 57.7 dB, byte-identical over two pods) leave the conv kernel at 85-87 % of both decodes (`docs/perf/2026-11-25-conv-routes.md` "WO-3b-iv"); the LTX decode's kernel is 1.13× cuDNN's same-tile kernel per call and the 24 × 24 latent shapes 1.14-1.17×. B1's first gate (PSNR 23 dB) was the rank-4 route reaching the transformer's patch embedding, fixed by giving the VAE its own entry
