@@ -449,6 +449,11 @@ struct UpArgs {
     /// and never above the tier's.
     #[arg(long)]
     wall_cap_s: Option<u64>,
+    /// Retry a create refused for want of capacity (no host for the GPU at
+    /// the quote) every 75 s for up to this long (s; fv-deploy
+    /// `UpOptions::capacity_wait_s`). 0: one try, as before.
+    #[arg(long, default_value_t = 0)]
+    capacity_wait_s: u64,
     /// With --wait: how the run is fetched.
     #[command(flatten)]
     tree: TreeArgs,
@@ -490,6 +495,13 @@ struct OracleArgs {
     /// are released and the run fails (s).
     #[arg(long, default_value_t = fastvideo_lab::oracle::STOCK_WAIT_S)]
     stock_wait_s: u64,
+    /// The runtime side's `pod up --capacity-wait-s`: retry its create every
+    /// 75 s for up to this long when no host has capacity (s), within the
+    /// stock wait (it must leave the readiness timeout: capacity wait + 600
+    /// <= --stock-wait-s). 0: one try. The upstream pods stay up meanwhile
+    /// (the driver's keepalive).
+    #[arg(long, default_value_t = 0)]
+    capacity_wait_s: u64,
     /// How long the references may take, counted from the first upstream
     /// create (s; default: what the upstream cap leaves after the stock wait
     /// and the fetch).
@@ -498,6 +510,19 @@ struct OracleArgs {
     /// The runtime run's tag (default <sha>-<MMDDHHMMSS>-<4 random hex>).
     #[arg(long)]
     tag: Option<String>,
+    /// How the references reach the runtime pod: `live` (the upstream pods
+    /// serve them over HTTP and stay up until fetched: two hosts at once) or
+    /// `r2` (each upstream pod publishes its reference into the oracle references' R2 bucket
+    /// (fv-oracle-refs, with its own key) as oracle/<target>/<up7> and is released; the runtime pod
+    /// fetches it from there: one host at a time; a published reference is
+    /// reused and its upstream pod not created). ADR-0019 §24.
+    #[arg(long, default_value = "live")]
+    via: String,
+    /// With --via r2: refuse a reference already published for this
+    /// --up-sha instead of reusing it (the same up_sha is the same reference
+    /// and is never overwritten: a new reference needs a new --up-sha).
+    #[arg(long)]
+    refresh_reference: bool,
     /// Write the served references' base URLs (FV_ORACLE_URL's value) to this
     /// file once they are served, before the runtime pod is created.
     #[arg(long)]
@@ -664,6 +689,20 @@ fn cmd_run(a: &RunArgs) -> Result<ExitCode, String> {
     cfg.oracle_urls = env_nonempty("FV_ORACLE_URL")
         .map(|u| oracle_urls(&u))
         .unwrap_or_default();
+    // Or the oracle references' R2 bucket (`fv-lab oracle --via r2`): the upstream commit
+    // whose references are the trees oracle/<target>/<up7>.
+    cfg.oracle_r2 = env_nonempty("FV_ORACLE_R2");
+    if let Some(u) = &cfg.oracle_r2 {
+        check_sha7_named("FV_ORACLE_R2", u).map_err(|e| e.to_string())?;
+        // The references' own bucket and key (owner 2026-12-02), never the
+        // weights store's: the key is held in memory, handed to the plan
+        // step alone.
+        if let Some(b) = env_nonempty(fastvideo_lab::weights::ORACLE_R2_BUCKET_ENV) {
+            fastvideo_lab::weights::check_oracle_bucket(&b)?;
+            cfg.oracle_bucket = Some(b);
+        }
+        cfg.oracle_key = R2Key::oracle_from_env(env_nonempty);
+    }
     // http(s) only: the upstream pods' proxy (review of #202).
     if let Some(u) = cfg
         .oracle_urls
@@ -1050,6 +1089,33 @@ fn cmd_up(u: &UpArgs) -> Result<bool, String> {
             .filter_map(|e| e.strip_prefix("FV_ORACLE_URL="))
             .flat_map(oracle_urls)
             .collect();
+        // FV_ORACLE_R2=<up7> (fv-lab oracle --via r2): the references come
+        // from the oracle references' R2 bucket, which needs the pod's
+        // oracle key (its own Runpod secrets) and the R2 tools (a tier whose
+        // weights are r2 or volume+r2).
+        let r2 = so
+            .extra_env
+            .iter()
+            .flat_map(|e| e.split_whitespace())
+            .find_map(|e| e.strip_prefix("FV_ORACLE_R2="))
+            .map(str::to_owned);
+        if let Some(b) = so
+            .extra_env
+            .iter()
+            .flat_map(|e| e.split_whitespace())
+            .find_map(|e| e.strip_prefix("FV_ORACLE_R2_BUCKET="))
+        {
+            fastvideo_lab::weights::check_oracle_bucket(b)?;
+        }
+        if let Some(u) = &r2 {
+            check_sha7_named("FV_ORACLE_R2", u).map_err(|e| e.to_string())?;
+            if t.weights == fastvideo_lab::plan::TierWeights::Volume {
+                return Err(format!(
+                    "--extra-env FV_ORACLE_R2={u}: tier `{}` has no R2 setup on its pod (weights = \"volume\"); references from the oracle references' R2 bucket need an r2 or volume+r2 tier",
+                    t.name
+                ));
+            }
+        }
         if let Some(u) = urls
             .iter()
             .find(|u| !fastvideo_lab::run::oracle_url_ok(u, false))
@@ -1058,10 +1124,10 @@ fn cmd_up(u: &UpArgs) -> Result<bool, String> {
                 "--extra-env FV_ORACLE_URL entry `{u}` is not an http(s):// URL (the upstream pods' base URL)"
             ));
         }
-        let url = !urls.is_empty();
+        let url = !urls.is_empty() || r2.is_some();
         if !url || so.cells.is_empty() {
             return Err(format!(
-                "tier `{}` reads upstream references: pass --extra-env FV_ORACLE_URL=<base URL>[,<base URL>] (the upstream pods, fv-lab oracle) and --cells with the arms of the targets they make (each missing reference is waited for up to FV_ORACLE_WAIT_S)",
+                "tier `{}` reads upstream references: pass --extra-env FV_ORACLE_URL=<base URL>[,<base URL>] (the upstream pods, fv-lab oracle) or FV_ORACLE_R2=<up7> (the references published in R2, fv-lab oracle --via r2) and --cells with the arms of the targets they make (each missing reference is waited for up to FV_ORACLE_WAIT_S)",
                 t.name
             ));
         }
@@ -1154,6 +1220,7 @@ fn cmd_up(u: &UpArgs) -> Result<bool, String> {
                 run_key: None,
                 smoke: None,
                 keep: true,
+                capacity_wait_s: u.capacity_wait_s,
             },
         )
         .map_err(|e| e.to_string())?;
@@ -1584,9 +1651,19 @@ fn cmd_oracle(a: &OracleArgs) -> Result<ExitCode, String> {
         runtime_cap_s: a.wall_cap_s,
         upstream_cap_s: a.upstream_wall_cap_s,
         stock_wait_s: a.stock_wait_s,
+        capacity_wait_s: a.capacity_wait_s,
+        via: fastvideo_lab::oracle::Via::parse(&a.via)?,
+        refresh_reference: a.refresh_reference,
         refs_wait_s: a.refs_wait_s,
         hold: a.hold_upstream.is_some(),
+        oracle_bucket: env_nonempty(fastvideo_lab::weights::ORACLE_R2_BUCKET_ENV),
     };
+    if req.via == fastvideo_lab::oracle::Via::R2 && a.url_file.is_some() {
+        return Err(
+            "--url-file: with --via r2 no upstream pod serves a URL (the references are R2 trees)"
+                .into(),
+        );
+    }
     let mut plan = plan_oracle(&lab, &stacks, &req)?;
     // The runtime side's tree fetch, checked here (its skip pattern parses)
     // and passed to `pod up` as given.
@@ -1621,7 +1698,12 @@ fn cmd_oracle(a: &OracleArgs) -> Result<ExitCode, String> {
         .iter()
         .map(|u| reference_base("https://upstream-pod-8000.proxy.runpod.net", &u.start.tag))
         .collect();
-    so.extra_env = vec![format!("FV_ORACLE_URL={}", placeholders.join(","))];
+    so.extra_env = vec![match plan.via {
+        fastvideo_lab::oracle::Via::Live => {
+            format!("FV_ORACLE_URL={}", placeholders.join(","))
+        }
+        fastvideo_lab::oracle::Via::R2 => format!("FV_ORACLE_R2={}", plan.up7),
+    }];
     so.extra_env.extend(plan.extra_env.iter().cloned());
     let runtime_launch = launch(t, &plan.sha, &so).map_err(|e| e.to_string())?;
     guard::check_guards(&runtime_launch.guards).map_err(|e| e.to_string())?;
@@ -1660,6 +1742,7 @@ fn cmd_oracle(a: &OracleArgs) -> Result<ExitCode, String> {
                 "launch": runtime_launch,
                 "requests": rt_requests,
             },
+            "via": plan.via.as_str(),
             "stock_wait_s": plan.stock_wait_s,
             "refs_wait_s": plan.refs_wait_s,
             "hold_upstream": a.hold_upstream,

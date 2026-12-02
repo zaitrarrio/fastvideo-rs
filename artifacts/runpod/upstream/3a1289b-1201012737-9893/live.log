@@ -1,0 +1,11 @@
+[01:30:50] pod.sh start steps: info:box r2:wan22-ti2v-5b oracle:wan22-ti2v
+[01:30:50] ▶ step info:box
+[01:30:50] ok step info:box  0s
+[01:30:50] ▶ step r2:wan22-ti2v-5b
+[01:31:51] ok step r2:wan22-ti2v-5b  61s
+[01:31:51] ▶ step oracle:wan22-ti2v
+[01:31:59] ▶ cell oracle-wan22-ti2v
+[01:32:45] ok oracle-wan22-ti2v 46s peak 39105MiB ram 10427 MiB of 153541 MiB
+599M	/root/runs/upstream/3a1289b-1201012737-9893/oracle-wan22-ti2v/dump
+[01:32:45] ok step oracle:wan22-ti2v  54s
+[01:32:46] pod.sh done

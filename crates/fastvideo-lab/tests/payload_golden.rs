@@ -156,10 +156,11 @@ fi\n";
     // sol-bench tiers but a1 / a3 (§23); every other tier's pod is unchanged.
     // The variants and convgate tiers (fv-lab's own, FV_LAB_OWN) fetch Wan
     // trees (and the Plug adapters) from R2 too, and convgate-r2 (weights
-    // `r2`, §16.11) fetches its one tree with no volume at all.
+    // `r2`, §16.11) fetches its trees with no volume at all, as does
+    // wan-oracle-r2 (the Wan 2.2 oracle cells, §24).
     assert_eq!(
-        r2_tiers, 29,
-        "six volume+r2 tiers (gold, oracle-r2, serve-engine, sfstream, mmaudio, wan), 20 sol-bench tiers, variants and convgate, and the r2 tier convgate-r2"
+        r2_tiers, 30,
+        "six volume+r2 tiers (gold, oracle-r2, serve-engine, sfstream, mmaudio, wan), 20 sol-bench tiers, variants and convgate, and the r2 tiers convgate-r2 and wan-oracle-r2"
     );
     // The sol-bench tiers' pods (ADR-0019 §23): the TAE fetch skipped (tae =
     // false), the self-delete at the 3900 s cap, the 3300 s cell cap; a
@@ -290,16 +291,21 @@ fi\n";
         ),
         "the TAE fetch runs (FV_SKIP_TAE 0)"
     );
-    // Two tiers ask for a host-RAM floor, both for a Wan 14B arm's host load
+    // Two tiers ask for a host-RAM floor for a Wan 14B arm's host load
     // (lab/tiers.toml): gold (256 GB since the 7e580e5 gold run measured its
     // plug arm's peak, ADR-0019 §16.10) and wan (its 14B arms, as gold's,
-    // §22, S6); every other tier's pod has Runpod's default.
+    // §22, S6); wan-oracle-r2 asks for 64 GB (the 5B oracle arms, §24);
+    // every other tier's pod has Runpod's default.
     assert_eq!(
-        floors, 22,
-        "tiers with min_ram_gb: gold, wan and the 20 volume+r2 sol-bench tiers"
+        floors, 23,
+        "tiers with min_ram_gb: gold, wan, wan-oracle-r2 and the 20 volume+r2 sol-bench tiers"
     );
     assert_eq!(lab.tier("gold").and_then(|t| t.min_ram_gb), Some(256));
     assert_eq!(lab.tier("wan").and_then(|t| t.min_ram_gb), Some(256));
+    assert_eq!(
+        lab.tier("wan-oracle-r2").and_then(|t| t.min_ram_gb),
+        Some(64)
+    );
     assert_eq!(wan["gpu"]["minRamPerGpu"], json!(256));
 }
 

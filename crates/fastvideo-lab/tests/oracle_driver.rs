@@ -32,11 +32,12 @@ use fastvideo_deploy::provider::{Account, ProviderKind};
 use fastvideo_lab::oracle::{
     check_balance, check_image_tag, drive, hub_step, hub_token_ref, plan_oracle, runtime_args,
     secret_like, up_steps, upstream_launch, upstream_start_command, OracleOps, OraclePlan,
-    OracleRequest, RefState, RuntimePod, Stacks, UpPod, UpState, UpstreamPlan, UpstreamStart,
-    FINAL_ASKS, FINAL_ASK_GAP_S, R2_KEY_CAPTURE, R2_KEY_HANDOFF, STOCK_WAIT_S,
+    OracleRequest, RefState, RuntimePod, Stacks, UpPod, UpState, UpstreamPlan, UpstreamStart, Via,
+    FINAL_ASKS, FINAL_ASK_GAP_S, ORACLE_KEY_CAPTURE, ORACLE_KEY_HANDOFF, R2_KEY_CAPTURE,
+    R2_KEY_HANDOFF, STOCK_WAIT_S,
 };
 use fastvideo_lab::plan::Lab;
-use fastvideo_lab::weights::r2_env_refs;
+use fastvideo_lab::weights::{oracle_r2_env_refs, r2_env_refs};
 
 const SHA: &str = "1234567";
 const TAG: &str = "1234567-10241200";
@@ -77,6 +78,84 @@ fn cap_block() -> String {
 
 // ------------------------------------------------------------------ the golden
 
+/// The `--via r2` upstream pod (ADR-0019 §24, owner 2026-12-02): an
+/// `r2up:<target>@<up7>` step gives the pod the oracle references' own key
+/// (Runpod secrets `fv_oracle_r2_*`) beside the weights' R2 key, and the
+/// start command takes both out of its environment on its first lines and
+/// hands each back to `pod.sh` alone; the body equals `runpod-http.sh
+/// plan-upstream`'s for the same steps (the cap watchdog excepted).
+#[test]
+fn the_r2up_upstream_pod_body_equals_the_script_and_carries_the_oracle_key() {
+    let (_, stacks) = lab();
+    let stack = stacks
+        .stacks
+        .iter()
+        .find(|s| s.name == "fastvideo-wan22")
+        .expect("the stack");
+    let targets = vec!["wan22-ti2v".to_owned(), "fastwan22-ti2v".to_owned()];
+    let steps = format!(
+        "{} r2up:wan22-ti2v@1234567 r2up:fastwan22-ti2v@1234567",
+        up_steps(stack, &targets)
+    );
+    let mut start = UpstreamStart::for_stack(stack, TAG, UP_SHA, &steps);
+    assert!(start.has_r2_step() && start.has_r2up_step());
+    start
+        .extra_env
+        .push("FV_UPSTREAM_IMAGE=ghcr.io/zaitrarrio/fastvideo-rs-upstream-fastvideo:latest".into());
+    let l = upstream_launch(stack, &targets, "latest", &start).expect("launch");
+    let mut ours = pod_create_body(&l);
+    let mut theirs = fixture("runpod-http-upstream-fastvideo-wan22-r2up.json");
+    // Both pairs, as references only; the oracle pair is not the weights' pair.
+    let mut want = r2_env_refs();
+    want.extend(oracle_r2_env_refs());
+    let want = json!(want);
+    assert_eq!(ours["env"], want);
+    assert_eq!(theirs["env"], want);
+    assert_eq!(
+        oracle_r2_env_refs().keys().collect::<Vec<_>>(),
+        [
+            "FV_ORACLE_R2_ACCESS_KEY_ID",
+            "FV_ORACLE_R2_SECRET_ACCESS_KEY"
+        ]
+    );
+    assert!(oracle_r2_env_refs()
+        .values()
+        .all(|v| v.starts_with("{{ RUNPOD_SECRET_fv_oracle_r2_") && v.ends_with(" }}")));
+    // The start command: weights capture, oracle capture, then the rest; one
+    // handoff line with both pairs, `env` and pod.sh last.
+    let cmd = ours["cmd"][2].as_str().expect("a command").to_owned();
+    let mut lines = cmd.lines();
+    assert_eq!(lines.next(), Some(R2_KEY_CAPTURE));
+    assert_eq!(lines.next(), Some(ORACLE_KEY_CAPTURE));
+    let handoff: Vec<&str> = cmd.lines().filter(|l| l.contains("$_fvor2_")).collect();
+    assert_eq!(handoff.len(), 1, "{handoff:?}");
+    assert!(handoff[0].starts_with(&format!("{R2_KEY_HANDOFF}{ORACLE_KEY_HANDOFF}env ")));
+    assert!(handoff[0]
+        .ends_with("bash $RUNNER/scripts/gpu/upstream/pod.sh \"$OUT\" >\"$OUT/pod.out\" 2>&1"));
+    // Without an `r2up:` step the oracle key is not on the pod.
+    let plain = UpstreamStart::for_stack(stack, TAG, UP_SHA, &up_steps(stack, &targets));
+    assert!(!plain.has_r2up_step());
+    let pl = upstream_launch(stack, &targets, "latest", &plain).expect("launch");
+    assert_eq!(pl.env, r2_env_refs());
+    assert!(!upstream_start_command(&plain)
+        .expect("command")
+        .contains("FV_ORACLE_R2_"));
+    // The same normalisation as the golden above.
+    ours.as_object_mut().and_then(|m| m.remove("env"));
+    theirs.as_object_mut().and_then(|m| m.remove("env"));
+    let block = cap_block().replace("@CAP_S@", &stack.wall_cap_s.to_string());
+    assert_eq!(cmd.matches(&block).count(), 1);
+    ours["cmd"][2] = Value::String(cmd.replace(&block, ""));
+    if ours != theirs {
+        let a = ours["cmd"][2].as_str().unwrap_or("");
+        let b = theirs["cmd"][2].as_str().unwrap_or("");
+        for (i, (x, y)) in a.lines().zip(b.lines()).enumerate() {
+            assert_eq!(x, y, "start command line {i}");
+        }
+    }
+    assert_eq!(ours, theirs);
+}
+
 #[test]
 fn the_upstream_pod_body_equals_runpod_http_sh_plan_upstream_but_the_cap_watchdog() {
     let (_, stacks) = lab();
@@ -91,11 +170,11 @@ fn the_upstream_pod_body_equals_runpod_http_sh_plan_upstream_but_the_cap_watchdo
         ),
         // A target with an R2 tree (ADR-0019 §21).
         ("fastvideo-sfwan13", "fastvideo", &["sfwan13"]),
-        // The wan tier's two references, each with its R2 tree (ADR-0019
-        // §22, S6).
+        // The two Wan 2.2 references, each with its R2 tree (ADR-0019 §22,
+        // S6), on their own stack with no volume (§24, owner 2026-12-01).
         (
             "fastvideo-wan22",
-            "fastvideo",
+            "fastvideo-wan22",
             &["wan22-ti2v", "fastwan22-ti2v"],
         ),
     ];
@@ -167,6 +246,26 @@ fn the_upstream_pod_body_equals_runpod_http_sh_plan_upstream_but_the_cap_watchdo
         assert_eq!(
             ours["gpu"]["minRamPerGpu"].as_u64(),
             stack.min_ram_gb.map(u64::from),
+            "{golden}"
+        );
+        // An `any` stack's pod (ADR-0019 §24): no volume, no data centre,
+        // weights source r2; a `eu` stack's mounts the EU volume there.
+        let any = stack.region == fastvideo_lab::plan::ANY_REGION;
+        assert_eq!(any, golden == "fastvideo-wan22", "{golden}");
+        assert_eq!(ours.get("mounts").is_none(), any, "{golden}");
+        assert_eq!(ours.get("dataCenterIds").is_none(), any, "{golden}");
+        assert_eq!(
+            l.weights,
+            if any {
+                fastvideo_deploy::provider::WeightsSource::R2
+            } else {
+                fastvideo_deploy::provider::WeightsSource::Volume
+            },
+            "{golden}"
+        );
+        assert_eq!(l.placement.volume.is_none(), any, "{golden}");
+        assert!(
+            fastvideo_deploy::guard::check_region(&l).is_ok(),
             "{golden}"
         );
     }
@@ -361,6 +460,14 @@ fn the_stacks_file_refuses_what_it_cannot_run() {
     for (from, to) in [
         ("schema = 1", "schema = 2"),
         ("region = \"eu\"", "region = \"us\""),
+        // `any` (ADR-0019 §24) only for a stack whose targets read no volume
+        // view: the fastvideo stack's weights:* steps refuse it.
+        ("region = \"eu\"", "region = \"any\""),
+        ("\nregion = \"any\"\n", "\nregion = \"EU-RO-1\"\n"),
+        (
+            "name = \"wan22-ti2v\"\nsteps = []",
+            "name = \"wan22-ti2v\"\nsteps = [\"weights:h3-diffusers\"]",
+        ),
         ("gpu_count = 1", "gpu_count = 2"),
         ("wall_cap_s = 14400", "wall_cap_s = 14401"),
         ("min_ram_gb = 192", "min_ram_gb = 0"),
@@ -504,12 +611,13 @@ fn the_plan_of_sfwan13_fetches_its_tree_upstream_and_runs_on_oracle_r2() {
     assert!(p.upstream[0].launch.env.is_empty());
 }
 
-/// The `wan` tier's two oracle cells (ADR-0019 §22, S6): one `fastvideo` pod
-/// making both references, each target's tree fetched from R2 upstream
-/// (`r2:wan22-ti2v-5b r2:fastwan22-ti2v-5b`), on 210 GB (the stack's 150 and
-/// both trees) with the R2 key as Runpod secret references and the stack's
-/// host-RAM floor; the runtime side is `pod up --family wan`. A cell without a
-/// reference may not be selected (`fv-lab pod up` runs those).
+/// The `wan` tier's two oracle cells (ADR-0019 §22, S6): one `fastvideo-wan22`
+/// pod (their own stack since §24) making both references, each target's tree
+/// fetched from R2 upstream (`r2:wan22-ti2v-5b r2:fastwan22-ti2v-5b`), on 210
+/// GB (the stack's 150 and both trees) with the R2 key as Runpod secret
+/// references and the stack's 96 GB host-RAM floor; the runtime side is
+/// `pod up --family wan`. A cell without a reference may not be selected
+/// (`fv-lab pod up` runs those).
 #[test]
 fn the_plan_of_the_wan_oracle_cells_fetches_both_trees_upstream_and_runs_on_wan() {
     let (lab, stacks) = lab();
@@ -535,7 +643,7 @@ fn the_plan_of_the_wan_oracle_cells_fetches_both_trees_upstream_and_runs_on_wan(
     assert_eq!(p.tier, "wan");
     assert_eq!(p.upstream.len(), 1);
     let u = &p.upstream[0];
-    assert_eq!(u.stack, "fastvideo");
+    assert_eq!(u.stack, "fastvideo-wan22");
     assert_eq!(u.targets, ["wan22-ti2v", "fastwan22-ti2v"]);
     assert_eq!(
         u.start.up_steps,
@@ -550,7 +658,7 @@ fn the_plan_of_the_wan_oracle_cells_fetches_both_trees_upstream_and_runs_on_wan(
         .sum();
     assert!(both.div_ceil(1_000_000_000) + 150 <= 210, "{both}");
     assert_eq!(u.launch.env, r2_env_refs());
-    assert_eq!(u.launch.gpu.min_ram_gb, Some(192));
+    assert_eq!(u.launch.gpu.min_ram_gb, Some(96));
     let a = runtime_args(&p, &["https://a/upstream/t".into()], &p.cells);
     assert!(a.windows(2).any(|w| w == ["--family", "wan"]), "{a:?}");
     // One target alone: its own tree, the same disk.
@@ -567,6 +675,101 @@ fn the_plan_of_the_wan_oracle_cells_fetches_both_trees_upstream_and_runs_on_wan(
     bad.tier = "wan".into();
     let e = plan_oracle(&lab, &stacks, &bad).unwrap_err();
     assert!(e.contains("reads no upstream reference"), "{e}");
+}
+
+/// The dedicated tier (ADR-0019 §24, owner 2026-12-01): the wan5b arms on
+/// `wan-oracle-r2` pick the `fastvideo-wan22` stack, and neither pod mounts a
+/// volume or names a data centre (both `region = "any"`, weights source
+/// `r2`), so the run goes wherever a PRO 6000 is in stock. The projection is
+/// the two pods at their caps ($3.00/hr each, 4 h and 2 h) plus the readiness
+/// cycles fv-deploy may replace.
+#[test]
+fn the_plan_of_the_wan5b_arms_on_wan_oracle_r2_picks_the_fastvideo_wan22_stack() {
+    let (lab, stacks) = lab();
+    let mut r = request(&[
+        "wan5b-oracle",
+        "wan5b-oracle-diff",
+        "wan5b-oracle-exact",
+        "wan5b-oracle-exact-diff",
+    ]);
+    r.tier = "wan-oracle-r2".into();
+    let p = plan_oracle(&lab, &stacks, &r).expect("plan");
+    assert_eq!(p.tier, "wan-oracle-r2");
+    assert_eq!(p.upstream.len(), 1);
+    let u = &p.upstream[0];
+    assert_eq!(u.stack, "fastvideo-wan22");
+    assert_eq!(u.targets, ["wan22-ti2v"]);
+    assert_eq!(
+        u.start.up_steps,
+        "info:box r2:wan22-ti2v-5b oracle:wan22-ti2v"
+    );
+    assert_eq!(u.launch.disk.container_gb, 210);
+    assert_eq!(u.launch.gpu.min_ram_gb, Some(96));
+    assert_eq!(u.launch.env, r2_env_refs());
+    assert_eq!(u.launch.placement.region, None);
+    assert!(u.launch.placement.data_centers.is_empty());
+    assert!(u.launch.placement.volume.is_none());
+    assert_eq!(
+        u.launch.weights,
+        fastvideo_deploy::provider::WeightsSource::R2
+    );
+    let body = pod_create_body(&u.launch);
+    assert!(body.get("mounts").is_none());
+    assert!(body.get("dataCenterIds").is_none());
+    // The runtime side: `pod up --family wan-oracle-r2`, whose own launch is
+    // the tier's (`r2`, any data centre; tests/payload_golden.rs).
+    let a = runtime_args(&p, &["https://a/upstream/t".into()], &p.cells);
+    assert!(
+        a.windows(2).any(|w| w == ["--family", "wan-oracle-r2"]),
+        "{a:?}"
+    );
+    let tier = lab.tier("wan-oracle-r2").expect("tier");
+    assert_eq!(tier.region, fastvideo_lab::plan::ANY_REGION);
+    assert_eq!(tier.min_ram_gb, Some(64));
+    assert!(
+        (p.projection_usd - 3.0 * ((2.0 + 1.0 / 3.0) + (4.0 + 1.0 / 3.0))).abs() < 1e-9,
+        "{}",
+        p.projection_usd
+    );
+    // The `wan` tier still runs the same arms (its pod on the EU volume).
+    r.tier = "wan".into();
+    let p = plan_oracle(&lab, &stacks, &r).expect("plan");
+    assert_eq!(p.upstream[0].stack, "fastvideo-wan22");
+    // The fw22 arms alone: the other target of the same stack.
+    let mut fw = request(&["fw22-oracle", "fw22-oracle-diff"]);
+    fw.tier = "wan-oracle-r2".into();
+    let p = plan_oracle(&lab, &stacks, &fw).expect("plan");
+    assert_eq!(p.upstream[0].targets, ["fastwan22-ti2v"]);
+}
+
+/// `--capacity-wait-s` (one host at a time in stock, 2026-12-01): the
+/// runtime side gets `pod up --capacity-wait-s N` only when N is positive,
+/// and N plus the readiness timeout must fit the stock wait.
+#[test]
+fn the_capacity_wait_reaches_the_runtime_side_within_the_stock_wait() {
+    let (lab, stacks) = lab();
+    let mut r = request(&["wan5b-oracle", "wan5b-oracle-diff"]);
+    r.tier = "wan-oracle-r2".into();
+    let p = plan_oracle(&lab, &stacks, &r).expect("plan");
+    let a = runtime_args(&p, &["https://a/upstream/t".into()], &p.cells);
+    assert!(!a.iter().any(|x| x == "--capacity-wait-s"), "{a:?}");
+    r.capacity_wait_s = 1800;
+    let e = plan_oracle(&lab, &stacks, &r).unwrap_err();
+    assert!(
+        e.contains("--capacity-wait-s 1800") && e.contains("at most 1500 s"),
+        "{e}"
+    );
+    r.stock_wait_s = 2700;
+    let p = plan_oracle(&lab, &stacks, &r).expect("plan");
+    assert_eq!(p.capacity_wait_s, 1800);
+    let a = runtime_args(&p, &["https://a/upstream/t".into()], &p.cells);
+    let i = a
+        .iter()
+        .position(|x| x == "--capacity-wait-s")
+        .expect("the flag");
+    assert_eq!(a[i + 1], "1800");
+    assert_eq!(&a[a.len() - 2..], ["--yes", "--wait"]);
+    assert!(a.windows(2).any(|w| w == ["--wall-cap-s", "7200"]), "{a:?}");
 }
 
 // ------------------------------------------------------------------ the plan
@@ -587,8 +790,12 @@ fn request(cells: &[&str]) -> OracleRequest {
         runtime_cap_s: None,
         upstream_cap_s: None,
         stock_wait_s: STOCK_WAIT_S,
+        capacity_wait_s: 0,
+        via: Via::Live,
+        refresh_reference: false,
         refs_wait_s: None,
         hold: false,
+        oracle_bucket: None,
     }
 }
 
@@ -857,6 +1064,12 @@ struct Fake {
     flaky: BTreeMap<&'static str, usize>,
     /// Every ask: (time, target).
     asks: Vec<(f64, String)>,
+    /// `--via r2`: what R2 answers for a target (absent: cannot ask), and
+    /// when a pod's upload of a target is done (absent: at once), or fails.
+    published: BTreeMap<&'static str, bool>,
+    upload_at: BTreeMap<&'static str, f64>,
+    upload_fails: BTreeMap<&'static str, &'static str>,
+    keepalives: usize,
     /// When a stack's upstream run writes DONE / its pod is gone.
     finished_at: BTreeMap<&'static str, f64>,
     gone_at: BTreeMap<&'static str, f64>,
@@ -894,6 +1107,20 @@ impl Fake {
 }
 
 impl OracleOps for Fake {
+    fn reference_published(&mut self, target: &str, up7: &str) -> Option<bool> {
+        self.events.push(format!("ask-r2 {target} {up7}"));
+        self.published.get(target).copied()
+    }
+    fn upload_result(&mut self, pod: &UpPod, target: &str) -> Option<Result<(), String>> {
+        if let Some(e) = self.upload_fails.get(target) {
+            return Some(Err((*e).to_owned()));
+        }
+        let _ = pod;
+        match self.upload_at.get(target) {
+            Some(at) if self.t < *at => None,
+            _ => Some(Ok(())),
+        }
+    }
     fn now(&self) -> f64 {
         self.t
     }
@@ -949,6 +1176,7 @@ impl OracleOps for Fake {
         }
     }
     fn keepalive(&mut self, pod: &UpPod) {
+        self.keepalives += 1;
         self.events.push(format!("keepalive {}", pod.id));
     }
     fn runtime_start(&mut self, args: &[String]) -> Result<(), String> {
@@ -1577,4 +1805,278 @@ fn a_hold_does_not_keep_the_pods_after_a_failed_runtime_side() {
     assert_eq!(rep.upstream[0].released, "the runtime side ended");
     assert!(f.t < 700.0, "{}", f.t);
     all_released(&f);
+}
+
+// ------------------------------------------------------------------ --via r2
+
+/// The wan5b arms on `wan-oracle-r2` through the R2-staged flow (ADR-0019
+/// §24, owner 2026-12-01 "support both oracle flows").
+fn r2_request() -> OracleRequest {
+    let mut r = request(&[
+        "wan5b-oracle",
+        "wan5b-oracle-diff",
+        "wan5b-oracle-exact",
+        "wan5b-oracle-exact-diff",
+    ]);
+    r.tier = "wan-oracle-r2".into();
+    r.via = Via::R2;
+    r
+}
+
+fn r2_plan() -> OraclePlan {
+    let (lab, stacks) = lab();
+    plan_oracle(&lab, &stacks, &r2_request()).expect("plan")
+}
+
+/// The oracle references' bucket (owner 2026-12-02): unset, both sides use the
+/// default `fv-oracle-refs` and no bucket is passed; set, it rides to both
+/// sides as a plain env var; the weights bucket and a bad name are refused;
+/// the live flow passes none.
+#[test]
+fn the_r2_plan_passes_a_configured_oracle_bucket_to_both_sides_and_refuses_the_weights_bucket() {
+    let (lab, stacks) = lab();
+    let default = r2_plan();
+    assert!(!default
+        .extra_env
+        .iter()
+        .any(|e| e.contains("ORACLE_R2_BUCKET")));
+    assert!(!default.upstream[0]
+        .start
+        .extra_env
+        .iter()
+        .any(|e| e.contains("ORACLE_R2_BUCKET")));
+    let mut r = r2_request();
+    r.oracle_bucket = Some("fv-oracle-test".into());
+    let p = plan_oracle(&lab, &stacks, &r).expect("plan");
+    assert!(p.upstream[0]
+        .start
+        .extra_env
+        .contains(&"FV_ORACLE_R2_BUCKET=fv-oracle-test".to_owned()));
+    let a = runtime_args(&p, &[], &p.cells);
+    assert!(
+        a.contains(&"FV_ORACLE_R2_BUCKET=fv-oracle-test".to_owned()),
+        "{a:?}"
+    );
+    assert!(!upstream_start_command(&p.upstream[0].start)
+        .expect("command")
+        .contains("fv-weights"));
+    for bad in ["fv-weights", "Bad_Name", "-x-", "ab"] {
+        let mut r = r2_request();
+        r.oracle_bucket = Some(bad.into());
+        assert!(plan_oracle(&lab, &stacks, &r).is_err(), "{bad}");
+    }
+    let mut live = r2_request();
+    live.via = Via::Live;
+    live.oracle_bucket = Some("fv-oracle-test".into());
+    let p = plan_oracle(&lab, &stacks, &live).expect("plan");
+    assert!(!p.upstream[0]
+        .start
+        .extra_env
+        .iter()
+        .any(|e| e.contains("ORACLE_R2_BUCKET")));
+}
+
+/// The r2 plan: the upstream pod's steps end with the publish step, its env
+/// names the image reference.json records, the runtime side gets
+/// `FV_ORACLE_R2=<up7>` and no `FV_ORACLE_URL`; a volume tier (no R2 key on
+/// its pod) and `--hold-upstream` are refused.
+#[test]
+fn the_r2_plan_publishes_upstream_and_points_the_runtime_side_at_r2() {
+    let (lab, stacks) = lab();
+    let p = r2_plan();
+    assert_eq!(p.via, Via::R2);
+    assert_eq!(p.up7, "1234567");
+    let u = &p.upstream[0];
+    assert_eq!(u.stack, "fastvideo-wan22");
+    assert_eq!(
+        u.start.up_steps,
+        "info:box r2:wan22-ti2v-5b oracle:wan22-ti2v r2up:wan22-ti2v@1234567"
+    );
+    assert!(
+        u.start
+            .extra_env
+            .iter()
+            .any(|e| e
+                == "FV_UPSTREAM_IMAGE=ghcr.io/zaitrarrio/fastvideo-rs-upstream-fastvideo:latest"),
+        "{:?}",
+        u.start.extra_env
+    );
+    // The publish step's key: the references' own, beside the weights'.
+    let mut want = r2_env_refs();
+    want.extend(oracle_r2_env_refs());
+    assert_eq!(u.launch.env, want);
+    let cmd = upstream_start_command(&u.start).expect("command");
+    assert!(cmd.contains("r2up:wan22-ti2v@1234567"));
+    assert!(cmd.contains("FV_UPSTREAM_IMAGE="));
+    let a = runtime_args(&p, &[], &p.cells);
+    assert!(
+        a.windows(2)
+            .any(|w| w == ["--extra-env", "FV_ORACLE_R2=1234567"]),
+        "{a:?}"
+    );
+    assert!(!a.iter().any(|x| x.starts_with("FV_ORACLE_URL=")), "{a:?}");
+    assert!(a.windows(2).any(|w| w == ["--family", "wan-oracle-r2"]));
+    // The live plan is untouched: no publish step, FV_ORACLE_URL.
+    let mut live = r2_request();
+    live.via = Via::Live;
+    let p = plan_oracle(&lab, &stacks, &live).expect("plan");
+    assert_eq!(
+        p.upstream[0].start.up_steps,
+        "info:box r2:wan22-ti2v-5b oracle:wan22-ti2v"
+    );
+    assert!(p.upstream[0]
+        .start
+        .extra_env
+        .iter()
+        .all(|e| !e.starts_with("FV_UPSTREAM_IMAGE")));
+    let a = runtime_args(&p, &["https://a/upstream/t".into()], &p.cells);
+    assert!(
+        a.iter().any(|x| x == "FV_ORACLE_URL=https://a/upstream/t"),
+        "{a:?}"
+    );
+    // Refusals.
+    let mut vol = request(&VSA);
+    vol.via = Via::R2;
+    let e = plan_oracle(&lab, &stacks, &vol).unwrap_err();
+    assert!(e.contains("no R2 setup on its pod"), "{e}");
+    let mut hold = r2_request();
+    hold.hold = true;
+    let e = plan_oracle(&lab, &stacks, &hold).unwrap_err();
+    assert!(e.contains("--hold-upstream"), "{e}");
+    assert_eq!(Via::parse("r2"), Ok(Via::R2));
+    assert_eq!(Via::parse("live"), Ok(Via::Live));
+    assert!(Via::parse("http").is_err());
+}
+
+/// Not yet published: the upstream pod comes up, serves and publishes its
+/// reference, is fetched and deleted before the runtime side starts, with
+/// no keepalive; the runtime side then runs on R2.
+#[test]
+fn the_r2_driver_publishes_releases_then_runs_the_runtime_side() {
+    let p = r2_plan();
+    let mut f = Fake {
+        published: [("wan22-ti2v", false)].into(),
+        served_at: [("wan22-ti2v", 600.0)].into(),
+        upload_at: [("wan22-ti2v", 700.0)].into(),
+        finished_at: [("fastvideo-wan22", 720.0)].into(),
+        pod_after: Some(300.0),
+        exit_after: Some((1500.0, true)),
+        ..Fake::default()
+    };
+    let r = drive(&mut f, &p);
+    assert!(r.ok(), "{:?}", r.problems);
+    assert_eq!(r.served, ["wan22-ti2v"]);
+    assert_eq!(r.runtime_ok, Some(true));
+    assert_eq!(f.keepalives, 0, "no keepalive in the r2 flow");
+    assert_eq!(f.events[0], "ask-r2 wan22-ti2v 1234567");
+    assert_eq!(f.events[1], "up fastvideo-wan22");
+    let fetch = f.index("fetch pod1");
+    let down = f.index("down pod1");
+    let start = f
+        .events
+        .iter()
+        .position(|e| e.starts_with("start "))
+        .expect("started");
+    assert!(fetch < down && down < start, "{:?}", f.events);
+    assert!(f.events[start].contains("--extra-env FV_ORACLE_R2=1234567"));
+    assert!(!f.events[start].contains("FV_ORACLE_URL"));
+    assert!(
+        !f.events.iter().any(|e| e.starts_with("urls ")),
+        "no URL file"
+    );
+    assert_eq!(r.upstream.len(), 1);
+    assert!(
+        r.upstream[0].released.contains("published"),
+        "{}",
+        r.upstream[0].released
+    );
+    all_deleted(&f);
+    // The driver cannot ask R2 (no key here): the pod is created all the same.
+    let mut f = Fake {
+        served_at: [("wan22-ti2v", 600.0)].into(),
+        finished_at: [("fastvideo-wan22", 720.0)].into(),
+        pod_after: Some(300.0),
+        exit_after: Some((1500.0, true)),
+        ..Fake::default()
+    };
+    let r = drive(&mut f, &p);
+    assert!(r.ok(), "{:?}", r.problems);
+    assert_eq!(f.events[1], "up fastvideo-wan22");
+}
+
+/// Already published: no upstream pod; the runtime side runs on the
+/// published reference. With --refresh-reference it is refused instead.
+#[test]
+fn the_r2_driver_reuses_a_published_reference_and_refuses_to_refresh_it() {
+    let p = r2_plan();
+    let mut f = Fake {
+        published: [("wan22-ti2v", true)].into(),
+        pod_after: Some(300.0),
+        exit_after: Some((900.0, true)),
+        ..Fake::default()
+    };
+    let r = drive(&mut f, &p);
+    assert!(r.ok(), "{:?}", r.problems);
+    assert_eq!(r.served, ["wan22-ti2v"]);
+    assert!(
+        !f.events.iter().any(|e| e.starts_with("up ")),
+        "{:?}",
+        f.events
+    );
+    assert_eq!(f.ups, 0);
+    assert!(f
+        .events
+        .iter()
+        .any(|e| e.starts_with("start ") && e.contains("FV_ORACLE_R2=1234567")));
+    let (lab, stacks) = lab();
+    let mut req = r2_request();
+    req.refresh_reference = true;
+    let p = plan_oracle(&lab, &stacks, &req).expect("plan");
+    let mut f = Fake {
+        published: [("wan22-ti2v", true)].into(),
+        ..Fake::default()
+    };
+    let r = drive(&mut f, &p);
+    assert!(!r.ok());
+    assert_eq!(f.ups, 0);
+    assert!(!f.events.iter().any(|e| e.starts_with("start ")));
+    assert!(
+        r.problems.iter().any(|p| p.contains("never overwritten")),
+        "{:?}",
+        r.problems
+    );
+}
+
+/// The upload refused (the pod's key is read-only): the pod is released,
+/// nothing runs, and the refusal is in the problems.
+#[test]
+fn the_r2_driver_stops_when_the_upload_is_refused() {
+    let p = r2_plan();
+    let mut f = Fake {
+        published: [("wan22-ti2v", false)].into(),
+        served_at: [("wan22-ti2v", 600.0)].into(),
+        upload_fails: [(
+            "wan22-ti2v",
+            "R2 write refused (HTTP 403): the oracle key (Runpod secrets fv_oracle_r2_*) cannot write bucket fv-oracle-refs",
+        )]
+        .into(),
+        finished_at: [("fastvideo-wan22", 720.0)].into(),
+        pod_after: Some(300.0),
+        exit_after: Some((1500.0, true)),
+        ..Fake::default()
+    };
+    let r = drive(&mut f, &p);
+    assert!(!r.ok());
+    assert!(r.served.is_empty());
+    assert_eq!(r.missing, ["wan22-ti2v"]);
+    assert!(!r.runtime_started);
+    assert!(!f.events.iter().any(|e| e.starts_with("start ")));
+    all_deleted(&f);
+    assert!(
+        r.problems
+            .iter()
+            .any(|p| p.contains("upload failed: R2 write refused (HTTP 403)")),
+        "{:?}",
+        r.problems
+    );
 }

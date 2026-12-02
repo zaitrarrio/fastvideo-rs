@@ -12,6 +12,15 @@
 #     tree not in the table, a bad name, a tree already there;
 #   - pod.sh dispatches r2:<tree>, writes r2_key=<source> to box.txt and reads
 #     the key nowhere else;
+#   - the oracle references' own key (FV_ORACLE_R2_ACCESS_KEY_ID /
+#     _SECRET_ACCESS_KEY, bucket fv-oracle-refs; ADR-0019 §24, owner
+#     2026-12-02), read by r2_key_init the same way and used by
+#     oracle_r2_publish alone (the r2up:<target>@<up7> step): the key
+#     containment guard on pod.sh, checked on the script and on mutated
+#     copies of it (each mutation must be caught), and oracle_r2_publish run
+#     with a fake python: the oracle key (never the weights') in the publish
+#     command's environment only, `--key-prefix FV_ORACLE_R2`, never in an
+#     argv, an output or a file; no key, a 403;
 #   - runpod-http.sh plan-upstream: the two Runpod secret references (never
 #     values) for an r2:<tree> step whatever whitespace separates the steps,
 #     none without one, beside the Hub token's;
@@ -33,28 +42,82 @@ fail=0
 ok() { printf 'ok   %s\n' "$1"; }
 bad() { printf 'FAIL %s\n' "$1" >&2; fail=1; }
 
-for fn in r2_key_init weights_r2; do
+for fn in r2_key_init weights_r2 oracle_r2_publish; do
   sed -n "/^$fn() {\$/,/^}\$/p" "$POD" >>"$TMP/fn.sh"
   grep -q "^$fn() {\$" "$TMP/fn.sh" || { echo "upstream-r2: no $fn in pod.sh" >&2; exit 2; }
 done
-# r2_key_init is the script's first command: after `set -uo pipefail` only
-# comments, its definition, then its call (a command substitution or a child
-# before it would inherit the key).
-first="$(awk '/^#/ || /^$/ { next } { print NR": "$0; if (++n == 2) exit }' "$POD")"
-def_end="$(awk '/^r2_key_init\(\) \{$/ { f = 1 } f && /^}$/ { print NR; exit }' "$POD")"
-call="$(grep -nx 'r2_key_init' "$POD" | cut -d: -f1)"
-[[ "$(sed -n 1p <<<"$first")" == *": set -uo pipefail" && "$(sed -n 2p <<<"$first")" == *": r2_key_init() {" \
-  && "$call" == "$((def_end + 1))" ]] && ok "pod.sh runs r2_key_init first, before any other command" \
-  || bad "pod.sh: r2_key_init is not its first command ($first; def ends $def_end, call $call)"
-# Cleared once the steps are done (the background steps awaited first).
-grep -A1 -x '\[\[ -n "\$bg" \]\] && wait "\$bg"' "$POD" | grep -qx 'unset R2_KEY_ID R2_KEY_SECRET' \
-  && ok "pod.sh clears the key after the steps" || bad "pod.sh does not clear the key after the steps"
+
+# The key containment guard on a copy of pod.sh: prints one line per problem.
+#  1. r2_key_init is the script's first command: after `set -uo pipefail` only
+#     comments, its definition, then its call (a command substitution or a
+#     child before it would inherit a key);
+#  2. r2_key_init removes all four names from the environment before any
+#     command substitution or child (no `$(` or backtick before its unset);
+#  3. the key variables are cleared once the steps are done (the background
+#     steps awaited first), all four;
+#  4. the weights' key (FV_WEIGHTS_R2_*, R2_KEY_*) is read in r2_key_init and
+#     weights_r2 only, the oracle key (FV_ORACLE_R2_*, O2_KEY_*) in
+#     r2_key_init and oracle_r2_publish only;
+#  5. in those functions a key's value is used on the guard line and in the
+#     one command's assignment prefix, never in an argv, an echo or a file.
+key_guard() { # <pod.sh>
+  local f="$1" first def_end call
+  first="$(awk '/^#/ || /^$/ { next } { print NR": "$0; if (++n == 2) exit }' "$f")"
+  def_end="$(awk '/^r2_key_init\(\) \{$/ { d = 1 } d && /^}$/ { print NR; exit }' "$f")"
+  call="$(grep -nx 'r2_key_init' "$f" | cut -d: -f1)"
+  [[ "$(sed -n 1p <<<"$first")" == *": set -uo pipefail" && "$(sed -n 2p <<<"$first")" == *": r2_key_init() {" \
+    && -n "$def_end" && "$call" == "$((def_end + 1))" ]] || echo "r2_key_init is not the first command ($first; def ends $def_end, call $call)"
+  local body unset_line
+  body="$(sed -n '/^r2_key_init() {$/,/^}$/p' "$f")"
+  unset_line="$(grep -n '^  unset ' <<<"$body" | head -1)"
+  if [[ "$unset_line" != *FV_WEIGHTS_R2_ACCESS_KEY_ID*FV_WEIGHTS_R2_SECRET_ACCESS_KEY*FV_ORACLE_R2_ACCESS_KEY_ID*FV_ORACLE_R2_SECRET_ACCESS_KEY* ]]; then
+    echo "r2_key_init does not unset all four key variables in one line ($unset_line)"
+  elif head -n "$(( ${unset_line%%:*} - 1 ))" <<<"$body" | grep -vE '^ *#' | grep -qE '\$\(|`'; then
+    echo "r2_key_init substitutes a command before it unsets the keys"
+  fi
+  grep -A1 -x '\[\[ -n "\$bg" \]\] && wait "\$bg"' "$f" | grep -qx 'unset R2_KEY_ID R2_KEY_SECRET O2_KEY_ID O2_KEY_SECRET' \
+    || echo "the key is not cleared after the steps"
+  awk '/^r2_key_init\(\) \{$/,/^}$/ { next } /^weights_r2\(\) \{$/,/^}$/ { next } /^unset R2_KEY_ID R2_KEY_SECRET O2_KEY_ID O2_KEY_SECRET$/ { next } /FV_WEIGHTS_R2_|R2_KEY_ID|R2_KEY_SECRET/ && !/^ *#/ { print "the weights key outside r2_key_init / weights_r2: " $0 }' "$f"
+  awk '/^r2_key_init\(\) \{$/,/^}$/ { next } /^oracle_r2_publish\(\) \{$/,/^}$/ { next } /^unset R2_KEY_ID R2_KEY_SECRET O2_KEY_ID O2_KEY_SECRET$/ { next } /FV_ORACLE_R2_|O2_KEY_ID|O2_KEY_SECRET/ && !/^ *#/ { print "the oracle key outside r2_key_init / oracle_r2_publish: " $0 }' "$f"
+  # 5. Values only on the guard line and the command's assignment prefix.
+  local fn pat ok
+  for fn in "weights_r2:R2_KEY_ID|R2_KEY_SECRET" "oracle_r2_publish:O2_KEY_ID|O2_KEY_SECRET"; do
+    pat="${fn#*:}"
+    sed -n "/^${fn%%:*}() {\$/,/^}\$/p" "$f" | grep -E "$pat" | grep -vE '^ *#' \
+      | grep -vE '^ *\[\[ -n "\$\{(R2|O2)_KEY_ID:-\}" && -n "\$\{(R2|O2)_KEY_SECRET:-\}" \]\] \\$' \
+      | grep -vE '^ *FV_(WEIGHTS|ORACLE)_R2_ACCESS_KEY_ID="\$(R2|O2)_KEY_ID" FV_(WEIGHTS|ORACLE)_R2_SECRET_ACCESS_KEY="\$(R2|O2)_KEY_SECRET" \\$' \
+      | sed "s/^/${fn%%:*} uses a key value outside its guard and its command's environment: /"
+  done
+  return 0
+}
+problems="$(key_guard "$POD")"
+[[ -z "$problems" ]] && ok "pod.sh: the key containment guard (both key pairs) holds" || bad "pod.sh key containment: $problems"
+# Mutations of a copy: each must be caught by the guard (a guard that passes a
+# broken script guards nothing).
+mutate() { # <name> <sed script> <expected fragment of the problem>
+  local name="$1" script="$2" want="$3" m out
+  m="$TMP/mutant.sh"
+  sed -e "$script" "$POD" >"$m"
+  cmp -s "$m" "$POD" && { bad "mutation '$name' changed nothing"; return; }
+  out="$(key_guard "$m")"
+  [[ "$out" == *"$want"* ]] && ok "mutation '$name' is caught" || bad "mutation '$name' is not caught (wanted '$want'): $out"
+}
+mutate "a command substitution before the call" 's/^r2_key_init$/_early="$(true)"\nr2_key_init/' "r2_key_init is not the first command"
+mutate "the oracle names left in the environment" 's/ FV_ORACLE_R2_ACCESS_KEY_ID FV_ORACLE_R2_SECRET_ACCESS_KEY$//' "does not unset all four"
+mutate "the weights names left in the environment" 's/^  unset FV_WEIGHTS_R2_ACCESS_KEY_ID FV_WEIGHTS_R2_SECRET_ACCESS_KEY /  unset /' "does not unset all four"
+mutate "a command substitution before the unset" 's/^  unset FV_WEIGHTS_R2_ACCESS_KEY_ID/  _x="$(date)"\n&/' "substitutes a command before it unsets"
+mutate "the oracle key not cleared after the steps" 's/^unset R2_KEY_ID R2_KEY_SECRET O2_KEY_ID O2_KEY_SECRET$/unset R2_KEY_ID R2_KEY_SECRET/' "not cleared after the steps"
+mutate "the oracle key read in a step" 's/^    echo "oracle_r2_key=\$O2_KEY_SRC"$/    echo "oracle_r2_key=$O2_KEY_SRC id=${O2_KEY_ID}"/' "the oracle key outside"
+mutate "the weights key read in the publish step" 's/--key-prefix FV_ORACLE_R2 publish-dir/--key-prefix FV_ORACLE_R2 publish-dir --note "$R2_KEY_ID"/' "the weights key outside"
+mutate "the oracle key in the publish argv" 's/--key-prefix FV_ORACLE_R2 publish-dir/--key-prefix FV_ORACLE_R2 --access "$O2_KEY_ID" publish-dir/' "uses a key value outside its guard"
+mutate "the oracle key echoed by the publish step" 's/^  rm -rf "\$dir" \&\& mkdir -p "\$dir" || return 1$/  echo "key $O2_KEY_SECRET"\n&/' "uses a key value outside its guard"
+mutate "the weights key in the plan argv" 's/"\$py" "\$root\/scripts\/gpu\/r2-weights.py" plan/"$py" "$root\/scripts\/gpu\/r2-weights.py" --x "$R2_KEY_SECRET" plan/' "uses a key value outside its guard"
 grep -qE '^ +r2:\*\) weights_r2 "\$\{s#r2:\}" ;;$' "$POD" && ok "pod.sh dispatches r2:<tree> to weights_r2" \
   || bad "pod.sh dispatches r2:<tree>"
+grep -qE '^ +r2up:\*\) oracle_r2_publish "\$\{s#r2up:\}" ;;' "$POD" && ok "pod.sh dispatches r2up:<spec> to oracle_r2_publish" \
+  || bad "pod.sh dispatches r2up:<spec>"
 grep -qE '^ +echo "r2_key=\$R2_KEY_SRC"$' "$POD" && ok "info_box writes r2_key=\$R2_KEY_SRC" || bad "info_box writes r2_key="
-# The key's values are read in r2_key_init and handed over in weights_r2 only.
-uses="$(awk '/^r2_key_init\(\) \{$/,/^}$/ { next } /^weights_r2\(\) \{$/,/^}$/ { next } /^unset R2_KEY_ID R2_KEY_SECRET$/ { next } /FV_WEIGHTS_R2_|R2_KEY_ID|R2_KEY_SECRET/ && !/^ *#/' "$POD")"
-[[ -z "$uses" ]] && ok "pod.sh reads the R2 key only in r2_key_init / weights_r2" || bad "pod.sh uses the key elsewhere: $uses"
+grep -qE '^ +echo "oracle_r2_key=\$O2_KEY_SRC"$' "$POD" && ok "info_box writes oracle_r2_key=\$O2_KEY_SRC" || bad "info_box writes oracle_r2_key="
 
 # The plan's default directory (UP_R2_STATE unset): absolute, off the volume,
 # outside both runs directories runpod-http.sh's upstream start command serves
@@ -88,10 +151,15 @@ cat >"$UP/tools/bin/python" <<EOF
 log="$TMP/calls.log"
 printf 'argv:' >>"\$log"; printf ' %s' "\$@" >>"\$log"; echo >>"\$log"
 echo "env: id=\${FV_WEIGHTS_R2_ACCESS_KEY_ID:+set} secret=\${FV_WEIGHTS_R2_SECRET_ACCESS_KEY:+set} skip=\${FV_R2_SKIP_TREES-unset}" >>"\$log"
+echo "oenv: oid=\${FV_ORACLE_R2_ACCESS_KEY_ID:+set} osecret=\${FV_ORACLE_R2_SECRET_ACCESS_KEY:+set} wid=\${FV_WEIGHTS_R2_ACCESS_KEY_ID:+set} bucket=\${FV_ORACLE_R2_BUCKET-unset}" >>"$TMP/oenv.log"
 env >"$TMP/env.\$(basename "\$1")"
 case "\$(basename "\$1")" in
   r2-weights.py)
     out=""; prev=""; for a in "\$@"; do [[ "\$prev" == --out ]] && out="\$a"; prev="\$a"; done
+    if [[ " \$* " == *" publish-dir "* ]]; then
+      [[ -e "$TMP/fail-publish" ]] && { echo "publish-dir: PUT oracle/t/1234567/reference.json: HTTP 403 AccessDenied"; exit 1; }
+      echo "published oracle/t/1234567"; exit 0
+    fi
     echo '{"url":"https://r2.example/x?$MARK"}' >"\$out"
     if [[ -e "$TMP/slow-plan" ]]; then sleep 30; fi ;;
   r2-fetch.py)
@@ -119,7 +187,9 @@ run() {
     HERE="$2/scripts/gpu/upstream" UP="$3" UW="$4" OUT="$5" UP_R2_STATE="${UP_R2_STATE:-$6}" UP_CELL_TIMEOUT_S=60
     r2_key_init
     echo "src=$R2_KEY_SRC"
+    echo "osrc=$O2_KEY_SRC"
     bash -c "echo child: id=\${FV_WEIGHTS_R2_ACCESS_KEY_ID-unset} secret=\${FV_WEIGHTS_R2_SECRET_ACCESS_KEY-unset}"
+    bash -c "echo ochild: id=\${FV_ORACLE_R2_ACCESS_KEY_ID-unset} secret=\${FV_ORACLE_R2_SECRET_ACCESS_KEY-unset}"
     weights_r2 "$7"
   ' _ "$TMP/fn.sh" "$REPO" "$UP" "$uw" "$O" "$TMP/state" "$tree" 2>&1)"
   RC=$?
@@ -138,6 +208,7 @@ run "fetch" "$TMP/uw" sfwan21-1.3b "${KEY[@]}"
 [[ "$RC" == 0 ]] && ok "fetch: exit 0" || bad "fetch: exit $RC: $OUTPUT"
 grep -qx 'src=env' <<<"$OUTPUT" && ok "fetch: r2_key=env" || bad "fetch: $OUTPUT"
 grep -qx 'child: id=unset secret=unset' <<<"$OUTPUT" && ok "fetch: no child sees the key" || bad "fetch: a child sees the key: $OUTPUT"
+grep -qx 'osrc=none' <<<"$OUTPUT" && grep -qx 'ochild: id=unset secret=unset' <<<"$OUTPUT" && ok "fetch: no oracle key given, none seen" || bad "fetch: oracle key state: $OUTPUT"
 grep -qx "argv: $REPO/scripts/gpu/upstream/../../../scripts/gpu/r2-weights.py plan sfwan21-1.3b@$REV --pin $REPO/scripts/gpu/upstream/../../../scripts/gpu/weights-r2.tsv --ttl 660 --out $TMP/state/plan-sfwan21-1.3b.json" "$TMP/calls.log" \
   && ok "fetch: the plan pins weights-r2.tsv's revision" || bad "fetch: plan argv: $(cat "$TMP/calls.log")"
 [[ "$(sed -n 2p "$TMP/calls.log")" == "env: id=set secret=set skip=unset" ]] && ok "fetch: the plan step has the key" \
@@ -217,6 +288,81 @@ for st in "$RUNS/r2" "$O/.r2" /workspace/r2-state; do
     && ok "state $st: refused, nothing made" || bad "state $st: rc $RC, $OUTPUT"
 done
 
+# The oracle references' key (ADR-0019 §24, owner 2026-12-02): r2_key_init
+# reads it beside the weights' and unsets both at once.
+OID=ORACLEid0123 OSECRET=oraclesecret4567
+OKEY=(FV_ORACLE_R2_ACCESS_KEY_ID="$OID" FV_ORACLE_R2_SECRET_ACCESS_KEY="$OSECRET")
+run "both keys" "$TMP/uw" sfwan21-1.3b "${KEY[@]}" "${OKEY[@]}"
+[[ "$RC" == 0 ]] && grep -qx 'src=env' <<<"$OUTPUT" && grep -qx 'osrc=env' <<<"$OUTPUT" \
+  && grep -qx 'child: id=unset secret=unset' <<<"$OUTPUT" && grep -qx 'ochild: id=unset secret=unset' <<<"$OUTPUT" \
+  && [[ "$OUTPUT" != *"$OID"* && "$OUTPUT" != *"$OSECRET"* ]] \
+  && ok "both keys: each read, neither seen by a child or printed" || bad "both keys: rc $RC, $OUTPUT"
+[[ "$(sed -n 2p "$TMP/calls.log")" == "env: id=set secret=set skip=unset" && "$(sed -n 1p "$TMP/oenv.log")" == "oenv: oid= osecret= wid=set bucket=unset" ]] \
+  && ok "both keys: the weights' plan step has the weights' key alone" || bad "both keys: plan env: $(sed -n 2p "$TMP/calls.log") / $(cat "$TMP/oenv.log")"
+for c in "oracle unfilled references:none (env: unfilled secret reference)" "oracle id only:none (env: incomplete)" "oracle blank:none (env: incomplete)"; do
+  name="${c%%:*}" want="${c#*:}"
+  case "$name" in
+    "oracle unfilled references") args=(FV_ORACLE_R2_ACCESS_KEY_ID='{{ RUNPOD_SECRET_fv_oracle_r2_access_key_id }}' FV_ORACLE_R2_SECRET_ACCESS_KEY='{{ RUNPOD_SECRET_fv_oracle_r2_secret_access_key }}') ;;
+    "oracle id only") args=(FV_ORACLE_R2_ACCESS_KEY_ID="$OID") ;;
+    *) args=(FV_ORACLE_R2_ACCESS_KEY_ID= FV_ORACLE_R2_SECRET_ACCESS_KEY=" ") ;;
+  esac
+  run "$name" "$TMP/uw" sfwan21-1.3b "${KEY[@]}" "${args[@]}"
+  grep -qx "osrc=$want" <<<"$OUTPUT" && grep -qx 'src=env' <<<"$OUTPUT" && ok "$name: oracle_r2_key=$want, the weights' key unaffected" || bad "$name: $OUTPUT"
+done
+# The weights' key alone is not the oracle key.
+run "weights key only" "$TMP/uw" sfwan21-1.3b "${KEY[@]}"
+grep -qx 'osrc=none' <<<"$OUTPUT" && ok "weights key only: no oracle key" || bad "weights key only: $OUTPUT"
+
+# oracle_r2_publish (the r2up:<target>@<up7> step), cut from the script and run
+# with the fake python standing for r2-weights.py: the oracle key in its
+# environment alone, `--key-prefix FV_ORACLE_R2`, never an argv, an output or
+# a file; no oracle key, a 403.
+pub() { # <name> <spec> [K=V …]: r2_key_init then oracle_r2_publish
+  local name="$1" spec="$2"
+  shift 2
+  rm -rf "$RUNS" "$TMP/calls.log" "$TMP/oenv.log" "$TMP"/env.*
+  mkdir -p "$O/oracle-t"
+  printf 'dump' >"$O/oracle-t/oracle-dump.tar"
+  set +e
+  OUTPUT="$(env -i PATH="$PATH" HOME="$TMP" "$@" bash -c '
+    . "$1"
+    HERE="$2/scripts/gpu/upstream" UP="$3" OUT="$4" UP_CELL_TIMEOUT_S=60 FV_UPSTREAM_IMAGE=img:test
+    r2_key_init
+    oracle_r2_publish "$5"
+  ' _ "$TMP/fn.sh" "$REPO" "$UP" "$O" "$spec" 2>&1)"
+  RC=$?
+  set -e
+  local leak
+  leak="$(grep -rlF -e "$ID" -e "$SECRET" -e "$OID" -e "$OSECRET" "$RUNS" "$TMP/calls.log" "$TMP/oenv.log" 2>/dev/null || true)"
+  [[ "$OUTPUT" != *"$ID"* && "$OUTPUT" != *"$SECRET"* && "$OUTPUT" != *"$OID"* && "$OUTPUT" != *"$OSECRET"* && -z "$leak" ]] \
+    && ok "$name: neither key's values in any output, argv or file" || bad "$name: a key leaked ($leak)"
+}
+PUBSPEC=t@1234567
+pub "publish" "$PUBSPEC" "${KEY[@]}" "${OKEY[@]}" FV_ORACLE_R2_BUCKET=fv-oracle-test
+[[ "$RC" == 0 ]] && grep -q 'published' <<<"$OUTPUT" && jq -e '.ok == true and .tree == "oracle/t/1234567" and .rev == "1234567"' "$O/oracle-t/r2up.json" >/dev/null \
+  && ok "publish: exit 0, r2up.json ok for oracle/t/1234567" || bad "publish: rc $RC, $OUTPUT"
+grep -qx "argv: $REPO/scripts/gpu/upstream/../r2-weights.py --key-prefix FV_ORACLE_R2 publish-dir oracle/t/1234567 $O/oracle-t/r2 --rev 1234567" "$TMP/calls.log" \
+  && ok "publish: r2-weights.py --key-prefix FV_ORACLE_R2 publish-dir, the revision the up_sha" || bad "publish: argv: $(cat "$TMP/calls.log")"
+[[ "$(sed -n 1p "$TMP/oenv.log")" == "oenv: oid=set osecret=set wid= bucket=fv-oracle-test" ]] \
+  && ok "publish: the oracle key (and the configured bucket) in the command's environment, the weights' key not" || bad "publish: env: $(cat "$TMP/oenv.log")"
+jq -e '.target == "t" and .up_sha7 == "1234567" and .image == "img:test"' "$O/oracle-t/r2/reference.json" >/dev/null \
+  && ok "publish: reference.json names the target, the up_sha and the image" || bad "publish: reference.json"
+# Only the weights' key in the env: refused, saying which secrets.
+pub "publish without the oracle key" "$PUBSPEC" "${KEY[@]}"
+[[ "$RC" != 0 && ! -s "$TMP/calls.log" ]] && grep -q 'oracle_r2_key=none' <<<"$OUTPUT" && grep -q 'fv_oracle_r2_access_key_id' "$O/oracle-t/r2up.json" \
+  && jq -e '.ok == false' "$O/oracle-t/r2up.json" >/dev/null \
+  && ok "publish without the oracle key: refused before anything, the weights' key not used, the secrets named" || bad "publish without: rc $RC, $OUTPUT"
+# A 403: the step fails saying the oracle key cannot write the bucket.
+: >"$TMP/fail-publish"
+pub "publish refused" "$PUBSPEC" "${KEY[@]}" "${OKEY[@]}"
+rm -f "$TMP/fail-publish"
+[[ "$RC" != 0 ]] && jq -e '.ok == false and (.error | contains("R2 write refused (HTTP 403)") and contains("fv_oracle_r2_") and contains("fv-oracle-refs"))' "$O/oracle-t/r2up.json" >/dev/null \
+  && ok "publish refused: HTTP 403 names the oracle secrets and the bucket" || bad "publish refused: rc $RC, $(cat "$O/oracle-t/r2up.json")"
+for bad_spec in "t@123" "t" "../x@1234567" "t@ZZZZZZZ"; do
+  pub "spec $bad_spec" "$bad_spec" "${KEY[@]}" "${OKEY[@]}"
+  [[ "$RC" != 0 && ! -s "$TMP/calls.log" ]] && ok "spec '$bad_spec': refused" || bad "spec '$bad_spec': rc $RC, $OUTPUT"
+done
+
 # runpod-http.sh plan-upstream: the body's env.
 plan() { # <K=V …>: the body's env as compact JSON
   env -i PATH="$PATH" HOME="$TMP" LC_ALL=C RUNPOD_API_KEY=test FV_PLAN_VOLUME="vol0 EU-RO-1" \
@@ -235,6 +381,11 @@ check_plan "r2 step after a tab" "{$R2}" "UP_STEPS=info:box"$'\t'"r2:sfwan21-1.3
 check_plan "r2 step in UP_STEPS_BG" "{$R2}" "UP_STEPS=info:box" "UP_STEPS_BG=r2:sfwan21-1.3b"
 check_plan "no r2 step" "{}" "UP_STEPS=info:box weights:h3-diffusers oracle:fasth3-4step-vsa"
 check_plan "a word holding r2:" "{}" "UP_STEPS=info:box xr2:y oracle:sfwan13"
+OR2='"FV_ORACLE_R2_ACCESS_KEY_ID":"{{ RUNPOD_SECRET_fv_oracle_r2_access_key_id }}","FV_ORACLE_R2_SECRET_ACCESS_KEY":"{{ RUNPOD_SECRET_fv_oracle_r2_secret_access_key }}"'
+check_plan "r2up step: the oracle key beside the weights'" "{$R2,$OR2}" "UP_STEPS=info:box r2:sfwan21-1.3b oracle:sfwan13 r2up:sfwan13@1234567"
+check_plan "r2up step alone: the oracle key only" "{$OR2}" "UP_STEPS=info:box oracle:t r2up:t@1234567"
+check_plan "r2up step in UP_STEPS_BG after a tab" "{$OR2}" "UP_STEPS=info:box" "UP_STEPS_BG=oracle:t"$'\t'"r2up:t@1234567"
+check_plan "a word holding r2up:" "{}" "UP_STEPS=info:box xr2up:y oracle:sfwan13"
 check_plan "with the Hub token" "{\"HF_TOKEN\":\"{{ RUNPOD_SECRET_fv_hf_token }}\",$R2}" "UP_STEPS=info:box weights:ltx25 r2:x oracle:t"
 # The start command: with an r2 step the key leaves its environment on its
 # first line (before the watchdogs, the file server, the clone) and goes back
@@ -256,8 +407,24 @@ out="$(env -i PATH="$PATH" FV_WEIGHTS_R2_ACCESS_KEY_ID=AKIDtest0123 FV_WEIGHTS_R
   bash -c "$(head -1 <<<"$C"); env; echo \"held=\${#_fvr2_id}/\${#_fvr2_secret}\"")"
 ! grep -qE 'AKIDtest0123|secretvalue4567' <<<"$out" && grep -qx 'held=12/15' <<<"$out" \
   && ok "upstream start command: the shell holds the key, no child's environment does" || bad "upstream first line leaks: $out"
+# An r2up step: the oracle key out of the environment on a line of its own and
+# back to pod.sh alone, beside the weights' pair when there is an r2: step.
+OCAPTURE='_fvor2_id="${FV_ORACLE_R2_ACCESS_KEY_ID:-}" _fvor2_secret="${FV_ORACLE_R2_SECRET_ACCESS_KEY:-}"; unset FV_ORACLE_R2_ACCESS_KEY_ID FV_ORACLE_R2_SECRET_ACCESS_KEY'
+OHANDOFF='FV_ORACLE_R2_ACCESS_KEY_ID="$_fvor2_id" FV_ORACLE_R2_SECRET_ACCESS_KEY="$_fvor2_secret" '
+C="$(cmd "UP_STEPS=info:box oracle:t r2up:t@1234567")"
+[[ "$(head -1 <<<"$C")" == "$OCAPTURE" && "$(grep -c '_fvor2_' <<<"$C")" == 2 && "$(grep -c '_fvr2_' <<<"$C")" == 0 ]] \
+  && [[ "$(grep -F "$OHANDOFF" <<<"$C")" == "${OHANDOFF}env "*'bash $RUNNER/scripts/gpu/upstream/pod.sh "$OUT" >"$OUT/pod.out" 2>&1' ]] \
+  && ok "r2up start command: the oracle key out of its environment on its first line, back to pod.sh alone" || bad "r2up start command: $(grep -n _fvor2_ <<<"$C")"
+C="$(cmd "UP_STEPS=info:box r2:sfwan21-1.3b oracle:t r2up:t@1234567")"
+[[ "$(sed -n 1p <<<"$C")" == "$CAPTURE" && "$(sed -n 2p <<<"$C")" == "$OCAPTURE" ]] \
+  && [[ "$(grep -F "${HANDOFF% env }" <<<"$C")" == "${HANDOFF% env } ${OHANDOFF}env "* ]] \
+  && ok "r2 + r2up start command: the weights' pair, then the oracle pair, one handoff" || bad "r2 + r2up start command: $(sed -n 1,2p <<<"$C")"
+out="$(env -i PATH="$PATH" FV_WEIGHTS_R2_ACCESS_KEY_ID=AKIDtest0123 FV_WEIGHTS_R2_SECRET_ACCESS_KEY=secretvalue4567 FV_ORACLE_R2_ACCESS_KEY_ID=ORACLEid0123 FV_ORACLE_R2_SECRET_ACCESS_KEY=oraclesecret4567 \
+  bash -c "$(sed -n 1,2p <<<"$C"); env; echo \"held=\${#_fvr2_id}/\${#_fvor2_id}/\${#_fvor2_secret}\"")"
+! grep -qE 'AKIDtest0123|secretvalue4567|ORACLEid0123|oraclesecret4567' <<<"$out" && grep -qx 'held=12/12/16' <<<"$out" \
+  && ok "r2 + r2up start command: the shell holds both keys, no child's environment does" || bad "r2 + r2up first lines leak: $out"
 C="$(cmd "UP_STEPS=info:box weights:h3-diffusers oracle:fasth3-4step-vsa")"
-! grep -qE '_fvr2_|FV_WEIGHTS_R2' <<<"$C" && ok "upstream start command without an r2 step: no R2 line" || bad "upstream: R2 lines without r2 step"
+! grep -qE '_fvr2_|_fvor2_|FV_WEIGHTS_R2|FV_ORACLE_R2' <<<"$C" && ok "upstream start command without an r2 step: no R2 line" || bad "upstream: R2 lines without r2 step"
 
 # sfwan13's r2 step and disk in lab/upstream.toml (scripts/gpu/oracle.sh's
 # copy of them went with it, ADR-0019 §22.20).

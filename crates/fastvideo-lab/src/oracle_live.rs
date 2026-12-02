@@ -192,6 +192,7 @@ impl OracleOps for LiveOps<'_> {
                     run_key: None,
                     smoke: None,
                     keep: true,
+                    capacity_wait_s: 0,
                 },
             )
             .map_err(|e| e.to_string())?;
@@ -276,6 +277,57 @@ impl OracleOps for LiveOps<'_> {
             },
         };
         RefState::NoDump(format!("ORACLE_DONE without {ORACLE_DUMP_TAR}; {exit}"))
+    }
+
+    fn reference_published(&mut self, target: &str, up7: &str) -> Option<bool> {
+        // Only with the oracle references' key in this process's environment
+        // (the driver's host; FV_ORACLE_R2_ACCESS_KEY_ID / _SECRET_ACCESS_KEY,
+        // never the weights store's): `r2-weights.py plan` on the tree, in the
+        // references' bucket, answers 0 when its manifest exists; the key never
+        // reaches an argument.
+        let key = crate::weights::R2Key::oracle_from_env(|k| std::env::var(k).ok())?;
+        let tree = crate::oracle::reference_tree(target, up7);
+        let mut c = std::process::Command::new("python3");
+        for (k, _) in crate::weights::R2_KEY_ENV {
+            c.env_remove(k);
+        }
+        let out = c
+            .arg(self.root.join("scripts/gpu/r2-weights.py"))
+            .args(["--key-prefix", "FV_ORACLE_R2"])
+            .arg("plan")
+            .arg(format!("{tree}@{up7}"))
+            .arg("--ttl")
+            .arg("60")
+            .envs(key.oracle_env())
+            .stdin(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        if out.status.success() {
+            return Some(true);
+        }
+        let err = String::from_utf8_lossy(&out.stderr);
+        if err.contains("no manifest") || err.contains("not published") || err.contains("NoSuchKey")
+        {
+            return Some(false);
+        }
+        self.log.line(&format!(
+            "[fv-lab oracle] cannot tell whether {tree} is published: r2-weights.py plan: {}",
+            err.lines().last().unwrap_or("").trim()
+        ));
+        None
+    }
+
+    fn upload_result(&mut self, pod: &UpPod, target: &str) -> Option<Result<(), String>> {
+        let (s, b) = self.get(&format!("{}/oracle-{target}/r2up.json", pod.base()), 30)?;
+        if s != 200 {
+            return None;
+        }
+        let v: serde_json::Value = serde_json::from_slice(&b).ok()?;
+        match v["ok"].as_bool() {
+            Some(true) => Some(Ok(())),
+            Some(false) => Some(Err(v["error"].as_str().unwrap_or("unknown").to_owned())),
+            None => None,
+        }
     }
 
     fn upstream_state(&mut self, pod: &UpPod) -> UpState {

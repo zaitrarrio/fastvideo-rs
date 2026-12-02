@@ -845,6 +845,42 @@ preflight = ["fasth3-8step", "fasth3-4step-vsa", "fasth3-4step-dense", "sol-h3",
 tae = true
 cells = ["wan-fastwan21-1.3b", "wan-wan21-t2v-14b", "wan-wan22-ti2v-oracle", "wan-wan22-ti2v-5b", "wan-fastwan22-ti2v-oracle", "wan-fastwan22-ti2v-5b"]
 
+# fv-lab's own tier (FV_LAB_OWN): the `wan` tier's two Wan 2.2 module-parity
+# oracle cells alone on a pod with no volume (weights "r2", docs/adr/0019-fv-lab.md
+# §16.11, §24; owner 2026-12-01: "for the wan oracle use a dedicated tier as
+# proposed"). Their trees (wan22-ti2v-5b 34.20 GB, fastwan22-ti2v-5b 24.20 GB,
+# fetched in turn: at most 34.20 GB on the container disk at once) are
+# R2-only, and the 5B arms need neither the `wan` tier's 256 GB host-RAM floor
+# (its 14B arms') nor the EU volume, which pinned the oracle run to EU-RO-1,
+# where no PRO 6000 host with that much RAM had stock for a day
+# (2026-11-30 / 12-01). region "any": no dataCenterIds, so Runpod places the
+# pod where a PRO 6000 is in stock; its upstream pod is the `fastvideo-wan22`
+# stack (lab/upstream.toml), placed the same way. min_ram_gb = 64: our runtime's
+# peak is 36 GiB host RSS (docs/perf/2026-11-25-conv-routes.md, B2). 120 GB:
+# the 34.20 GB tree, the fetched reference dump and our dumps. No preflight
+# (no volume to check); `tae = true`: the pod's fetch-tae.sh puts taew2_2 on
+# the container disk at $SCRATCH/tae, where the arms' `{tae}` reads it. The
+# second tier besides `convgate-r2` to share cells with another
+# (tests/lab_files.rs). `fv-lab oracle --family wan-oracle-r2 --cells …`.
+[[tier]]
+name = "wan-oracle-r2"
+description = "The Wan 2.2 module-parity oracle cells alone, in any data centre with stock, their trees from R2: Wan2.2 TI2V-5B and FastWan2.2 TI2V-5B against the Diffusers references (needs FV_ORACLE_URL; fv-lab oracle)"
+provider = "runpod-pod"
+gpu = "NVIDIA RTX PRO 6000 Blackwell Server Edition"
+gpu_count = 1
+cloud = "SECURE"
+region = "any"
+image = "runtime"
+max_usd_per_hr = 3.0
+wall_cap_s = 7200
+cell_timeout_s = 3600
+container_disk_gb = 120
+min_ram_gb = 64
+weights = "r2"
+preflight = []
+tae = true
+cells = ["wan-wan22-ti2v-oracle", "wan-fastwan22-ti2v-oracle"]
+
 # ---- sol-bench as fv-lab experiment tiers (docs/adr/0019-fv-lab.md §23; owner decisions
 # 2026-10-28; docs/perf/sol-bench.md): one tier per FV_SOL_SET of scripts/gpu/sol-bench-pod.sh (was:
 # deleted after these tiers' GPU check on 21d70f6, ADR-0019 §23.7, §23.10), named

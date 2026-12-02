@@ -1,0 +1,1 @@
+{"state": "done", "bytes_done": 34201418400, "bytes_total": 34201418400, "elapsed_s": 59.8, "mb_per_s": 572.4, "trees": {"wan22-ti2v-5b": "ready"}, "error": null, "stream": false, "ready": false, "retries": 0, "corrupt_parts": 0, "refreshes": 0, "resumed_parts": 0, "slow_restarts": 188, "boosts": 0}

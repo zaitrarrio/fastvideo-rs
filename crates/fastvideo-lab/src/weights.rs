@@ -77,6 +77,58 @@ pub const R2_KEY_ENV: [(&str, &str); 2] = [
     ("FV_WEIGHTS_R2_SECRET_ACCESS_KEY", "fv_r2_secret_access_key"),
 ];
 
+/// The oracle references' own R2 key (ADR-0019 §24, owner 2026-12-02): the
+/// bucket `fv-oracle-refs` is not the weights store's, so the weights' read
+/// key does not reach it. The env names it goes by on the pod (what
+/// `r2-weights.py --key-prefix FV_ORACLE_R2` reads) and the Runpod secret each
+/// is filled from (`docs/ops/runpod-secrets.md`).
+pub const ORACLE_R2_KEY_ENV: [(&str, &str); 2] = [
+    ("FV_ORACLE_R2_ACCESS_KEY_ID", "fv_oracle_r2_access_key_id"),
+    (
+        "FV_ORACLE_R2_SECRET_ACCESS_KEY",
+        "fv_oracle_r2_secret_access_key",
+    ),
+];
+
+/// The oracle references' bucket: `FV_ORACLE_R2_BUCKET` (not a secret),
+/// default [`DEFAULT_ORACLE_BUCKET`]; never the weights bucket.
+pub const ORACLE_R2_BUCKET_ENV: &str = "FV_ORACLE_R2_BUCKET";
+pub const DEFAULT_ORACLE_BUCKET: &str = "fv-oracle-refs";
+/// The weights store's bucket, which the oracle references never go to.
+pub const WEIGHTS_BUCKET: &str = "fv-weights";
+
+/// `FV_ORACLE_R2_BUCKET`'s value: an R2 bucket name (3-63 of lowercase
+/// letters, digits and hyphens, not starting or ending with a hyphen) that is
+/// not the weights bucket.
+pub fn check_oracle_bucket(b: &str) -> Result<(), String> {
+    let ok = (3..=63).contains(&b.len())
+        && b.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        && !b.starts_with('-')
+        && !b.ends_with('-');
+    if !ok {
+        return Err(format!(
+            "{ORACLE_R2_BUCKET_ENV} `{b}` is not an R2 bucket name (3-63 of a-z, 0-9, -)"
+        ));
+    }
+    if b == WEIGHTS_BUCKET {
+        return Err(format!(
+            "{ORACLE_R2_BUCKET_ENV} `{b}` is the weights bucket: oracle references go to their own ({DEFAULT_ORACLE_BUCKET})"
+        ));
+    }
+    Ok(())
+}
+
+/// The oracle references' key as Runpod secret references, never values: the
+/// env of an upstream pod that publishes a reference (`r2up:` step) and of a
+/// runtime pod that fetches one (`FV_ORACLE_R2`).
+pub fn oracle_r2_env_refs() -> BTreeMap<String, String> {
+    ORACLE_R2_KEY_ENV
+        .iter()
+        .map(|(k, s)| ((*k).to_owned(), format!("{{{{ RUNPOD_SECRET_{s} }}}}")))
+        .collect()
+}
+
 /// A `volume+r2` pod's env: the R2 key as Runpod secret references (the
 /// mechanism of the serve templates and `segments-pod.sh`'s R2 mode), never
 /// values. The endpoint and bucket are `r2-weights.py`'s defaults (the
@@ -115,6 +167,28 @@ impl R2Key {
             id: read(R2_KEY_ENV[0].0)?,
             secret: read(R2_KEY_ENV[1].0)?,
         })
+    }
+
+    /// The oracle references' key from `get` ([`ORACLE_R2_KEY_ENV`]), with the
+    /// same rules as [`R2Key::from_env`].
+    pub fn oracle_from_env(get: impl Fn(&str) -> Option<String>) -> Option<R2Key> {
+        let read = |k: &str| {
+            get(k)
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty() && !v.contains("{{"))
+        };
+        Some(R2Key {
+            id: read(ORACLE_R2_KEY_ENV[0].0)?,
+            secret: read(ORACLE_R2_KEY_ENV[1].0)?,
+        })
+    }
+
+    /// `(name, value)` for the oracle key's step ([`ORACLE_R2_KEY_ENV`]).
+    pub fn oracle_env(&self) -> [(&'static str, &str); 2] {
+        [
+            (ORACLE_R2_KEY_ENV[0].0, self.id.as_str()),
+            (ORACLE_R2_KEY_ENV[1].0, self.secret.as_str()),
+        ]
     }
 
     /// `(name, value)` for the plan step's environment.

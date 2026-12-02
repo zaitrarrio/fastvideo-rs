@@ -63,6 +63,20 @@ verified/<dest>/<rev>/<stamp>.json a verification record (`verify --deep --recor
 - **The record pins the manifest.** `weights-r2.tsv` holds each published tree's manifest SHA-256. fv-control
   refuses a manifest whose bytes differ (`r2weights.ts r2Manifest`), so pods load what the repo recorded.
 
+### 2.1 The oracle references (fv-lab oracle `--via r2`, ADR-0019 §24): not in this bucket
+
+`oracle/<target>/<up7>` at revision `<up7>`: a two-file tree (`oracle-dump.tar`, `reference.json`) holding the
+upstream reference dump of one oracle target made by `scripts/gpu/upstream` at commit `<up7>`
+(`docs/oracle.md` "Two flows"). It lives in its **own bucket**, `fv-oracle-refs` (owner decision 2026-12-02,
+FVID-2026-12-02-oracle-refs-bucket), not in `fv-weights`: `fv-weights` holds weights alone and gets no write key
+on any pod. Published by the upstream pod's `r2up:` step through `r2-weights.py --key-prefix FV_ORACLE_R2
+publish-dir` under its own key (the Runpod secrets `fv_oracle_r2_access_key_id` /
+`fv_oracle_r2_secret_access_key`, an Object Read & Write token scoped to `fv-oracle-refs`:
+`docs/ops/runpod-secrets.md`), so the add-only rule above holds there as it is: never overwritten, never deleted;
+the same `up_sha` is the same reference, a changed reference is a new `<up7>`. Not a weights tree: not in
+`weights-r2.tsv`, not in `verify-weights.sh`, read by `fv-lab run` alone (`FV_ORACLE_R2`). `r2-weights.py` refuses
+`fv-weights` under `--key-prefix`.
+
 ## 3. Publish and verify (`scripts/gpu/r2-weights.py`)
 
 Credentials are never printed and never put on a pod's command line. The tool takes
