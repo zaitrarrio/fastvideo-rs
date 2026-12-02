@@ -1,0 +1,111 @@
+# Builds and publishes the base images (docker/gpucheck.Dockerfile, scripts/ci/base-images.sh, docs/serve/images.md
+# "Base images") to ghcr.io/<owner>/fastvideo-rs-runtime:<stage>-<content hash>, once per hash:
+#   base-build            Rust + CUDA nvcc + compilers + dev packages: what every compile stage needs
+#   base-os, base-cuda    Ubuntu + codec libraries + ffmpeg (+ the CUDA 13.4 runtime libraries)
+#   base-serve-cuda       base-cuda + python3 + curl (the serve image that fetches weights from R2)
+#   runtime-base          base-cuda + sshd/rsync/curl + CUPTI + cuDNN (fv-gpucheck's runtime image)
+#   llama-server          the prompt upsampler's llama.cpp sidecar, compiled once per pin
+# This is the one place the image build talks to the Ubuntu / NVIDIA package archives: serve-image.yml and
+# gpucheck-runtime-image.yml only consume the bases (FV_BASE_REQUIRE=1) and fail with a message pointing here when a
+# tag is missing. Apt retries inside the build (scripts/ci/fv-apt.sh) and the whole publish step retries; a mirror
+# switch is the repository variable FV_UBUNTU_MIRROR (or the dispatch input), the Dockerfile's default is unchanged.
+#
+# Ordering. Both image workflows start with a `bases` job that calls this workflow (workflow_call) on the same push,
+# and their `image` job `needs: bases`: a push that changes a base's inputs builds the base first, then the image.
+# A push that changes none finds every tag in seconds and builds nothing. Dispatch it by hand to (re)build one
+# group, or with `force` to rebuild a tag that exists (the tag moves; images built before keep their layers).
+name: base-images
+
+on:
+  workflow_dispatch:
+    inputs:
+      group:
+        description: "which bases: all, runtime (base-os/-cuda/-serve-*/-runtime), build (base-build) or llama (llama-server)"
+        required: false
+        default: "all"
+      force:
+        description: "rebuild even when the tag for the current inputs exists"
+        type: boolean
+        required: false
+        default: false
+      ubuntu_mirror:
+        description: "Ubuntu archive for this run (empty: repository variable FV_UBUNTU_MIRROR, else the Dockerfile's default)"
+        required: false
+        default: ""
+  workflow_call:
+    inputs:
+      group:
+        type: string
+        required: false
+        default: "all"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        env:
+          GROUP: ${{ inputs.group || 'all' }}
+        run: |
+          jq -nc --arg g "$GROUP" '
+            [ {name: "runtime", stages: "base-os base-cuda base-serve-cuda runtime-base", timeout: 90},
+              {name: "build",   stages: "base-build",                                                    timeout: 90},
+              {name: "llama",   stages: "llama-server",                                                 timeout: 150} ]
+            | map(select($g == "all" or $g == .name))' > groups.json
+          test "$(jq length groups.json)" -gt 0 || { echo "::error::group '$GROUP': expected all, runtime, build or llama"; exit 1; }
+          echo "matrix={\"include\":$(cat groups.json)}" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: plan
+    name: bases (${{ matrix.name }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/share/swift /usr/local/.ghcup
+          docker image prune -af >/dev/null
+          df -h /
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # `ensure` publishes what is missing, built on the published parent of each stage, and is idempotent: a
+      # retry resumes after the stages that already went out (and the registry cache of the rest). The apt steps
+      # retry inside the build (scripts/ci/fv-apt.sh); this loop covers the rest of a flaky runner network (the
+      # NVIDIA repository, the rustup / GitHub downloads, a registry push).
+      - name: Publish the bases (${{ matrix.stages }})
+        env:
+          UBUNTU_MIRROR: ${{ inputs.ubuntu_mirror || vars.FV_UBUNTU_MIRROR || '' }}
+          UBUNTU_SECURITY_MIRROR: ${{ vars.FV_UBUNTU_SECURITY_MIRROR || '' }}
+          FV_BASE_FORCE: ${{ inputs.force && '1' || '0' }}
+          STAGES: ${{ matrix.stages }}
+        run: |
+          for attempt in 1 2 3; do
+            if bash scripts/ci/base-images.sh ensure $STAGES; then ok=1; break; fi
+            echo "::warning title=Base images::attempt $attempt failed (package archive or network?); retrying in $((attempt * 60)) s"
+            FV_BASE_FORCE=0   # the stages that did publish are not rebuilt
+            export FV_BASE_FORCE
+            sleep $((attempt * 60))
+          done
+          test "${ok:-0}" = 1 || { echo "::error title=Base images::could not publish $STAGES after 3 attempts"; exit 1; }
+          { echo "### Base images (${{ matrix.name }})"; bash scripts/ci/base-images.sh tags $STAGES | sed 's/^\(\S*\) \(.*\)$/- `\1`: `\2`/'; } >> "$GITHUB_STEP_SUMMARY"

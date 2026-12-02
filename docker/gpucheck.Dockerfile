@@ -1,10 +1,17 @@
 # syntax=docker/dockerfile:1.7
 # fv-gpucheck images. Built locally by scripts/gpu/docker.sh and in CI by
-# .github/workflows/gpucheck-runtime-image.yml; see scripts/gpu/README.md.
+# .github/workflows/gpucheck-runtime-image.yml and serve-image.yml; see scripts/gpu/README.md.
 #
-# builder  Ubuntu 22.04 + Rust + CUDA 13.4 nvcc/NVRTC/tileiras. Builds `fv-gpucheck
-#          --features cuda,cudnn-ref` with per-SM cubins compiled ahead of time by
-#          build.rs (cudarc still loads the CUDA *libraries* at run time), and
+# Package installs happen in ONE place: the base stages below, built and published once per content hash by
+# .github/workflows/base-images.yml (scripts/ci/base-images.sh, docs/serve/images.md "Base images"), with
+# retries (scripts/ci/fv-apt.sh) and one mirror setting (ARG UBUNTU_MIRROR). The per-commit image jobs pass the
+# published bases back as named build contexts (`--build-context base-build=docker-image://...`), so every
+# stage after them is `FROM <base>` + COPY / cargo build and runs no apt-get and downloads no toolchain.
+#
+# base-build  Ubuntu 22.04 + the compilers, Rust (rust-toolchain.toml), CUDA 13.4 nvcc / NVRTC / tileiras and the
+#          toolkit's dev packages every compile stage needs. `builder` is its name for the compile stages.
+# builder  = base-build. Builds `fv-gpucheck --features cuda,cudnn-ref` with per-SM cubins compiled ahead of
+#          time by build.rs (cudarc still loads the CUDA *libraries* at run time), and
 #          runs everything that needs no GPU: unit tests, the compile gates,
 #          CPU-path reference dumps.
 # hf-fm    Builds the Rust HuggingFace downloader (hf-fetch-model --features cli).
@@ -13,8 +20,8 @@
 # binary   The binary + build id. Locally overridden with
 #          `--build-context binary=artifacts/gpucheck/dist` to reuse `docker.sh dist`.
 # runtime  What a GPU box runs (ghcr.io/zaitrarrio/fastvideo-rs-runtime): the
-#          shared base-cuda stack (pinned CUDA 13.4 libraries,
-#          scripts/gpu/cuda-13.pins) + CUPTI + ssh/rsync/curl/hf-fm + the
+#          runtime-base stack (base-cuda: pinned CUDA 13.4 libraries,
+#          scripts/gpu/cuda-13.pins; + ssh/rsync/curl, CUPTI, cuDNN) + hf-fm + the
 #          binary and scripts, in thin layers. Layout: "Runtime images" below.
 #          (fv-gpucheck is built with `cudnn-ref`, ADR-0024 step 3d: cuDNN as the
 #          reference of its compare rows; it is the only image with cuDNN.)
@@ -36,27 +43,39 @@
 #   --build-context lab-build=<dir>      <dir>/out/fv-lab (lab-build; prebuilt.sh passes it when the
 #                                        release's gpucheck set carries fv-lab and the release is this
 #                                        commit's or a pin, ADR-0019 §20; else it compiles)
-# Without them (no usable tools release) the stages compile here.
+# Without them (no usable tools release) the stages compile here, on base-build.
 
-# The base of every runtime image, pinned so the shared layers only change
+# The base of every image, pinned so the shared layers only change
 # when this line does (scripts/ci/base-images.sh hashes it).
 ARG UBUNTU=ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401
+# The Ubuntu archive every base build installs from (scripts/ci/fv-apt.sh). A mirror switch is this one setting
+# (--build-arg UBUNTU_MIRROR=..., or the repository variable FV_UBUNTU_MIRROR of base-images.yml); the security
+# pocket follows it unless UBUNTU_SECURITY_MIRROR says otherwise. Not part of any content hash.
+ARG UBUNTU_MIRROR=http://archive.ubuntu.com/ubuntu
 
-FROM ubuntu:22.04 AS builder
-ARG DEBIAN_FRONTEND=noninteractive
-COPY scripts/gpu/cuda-13.pins /etc/fastvideo/cuda-13.pins
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-      build-essential pkg-config libssl-dev clang curl wget ca-certificates git \
- && wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb \
- && dpkg -i cuda-keyring_1.1-1_all.deb && rm cuda-keyring_1.1-1_all.deb \
- && apt-get update \
- && . /etc/fastvideo/cuda-13.pins \
- && apt-get install -y --no-install-recommends --allow-downgrades \
-      "$CUDA_NVCC_PKG" "$CUDA_NVRTC_PKG" "$CUDA_NVRTC_DEV_PKG" \
-      "$CUDA_TILEIRAS_PKG" \
- && apt-mark hold cuda-nvcc-13-4 cuda-nvrtc-13-4 cuda-nvrtc-dev-13-4 cuda-tileiras-13-4 \
- && rm -rf /var/lib/apt/lists/*
+# >>> build base: everything from here to "<<< build base", the UBUNTU ARG, scripts/gpu/cuda-13.pins,
+# cuda-13-runtime.pins and rust-toolchain.toml are hashed into the fastvideo-rs-runtime:base-build-<hash> tag
+# (scripts/ci/base-images.sh). Bump FV_BASE_BUILD_REV to rebuild it on purpose (the toolchain file says `stable`).
+#
+# Everything a compile stage needs besides the repository's own sources, so builder, hf-fm, oxide, build,
+# lab-build, boot-build, serve-build and cpu-build run no apt-get and download no toolchain:
+# build-essential, cmake (audiopus_sys builds libopus), nasm (openh264), clang / libclang (bindgen),
+# libssl-dev, git; Rust exactly as rust-toolchain.toml asks (channel, components, targets); CUDA 13.4 nvcc,
+# NVRTC (+ dev), tileiras (oxide), cudart / driver / cuRAND dev packages (oxide's bindgen needs cuda.h and curand.h).
+# No compile stage links the codec dev libraries (ffmpeg's are the shared base's own, ffmpeg-build); none is
+# installed here.
+FROM ${UBUNTU} AS base-build
+ARG UBUNTU_MIRROR
+ARG UBUNTU_SECURITY_MIRROR
+ARG FV_BASE_BUILD_REV=1
+COPY scripts/gpu/cuda-13.pins scripts/gpu/cuda-13-runtime.pins /etc/fastvideo/
+RUN --mount=type=bind,source=scripts/ci/fv-apt.sh,target=/dev/shm/fv-apt.sh \
+    . /etc/fastvideo/cuda-13.pins && . /etc/fastvideo/cuda-13-runtime.pins \
+ && sh /dev/shm/fv-apt.sh --cuda --allow-downgrades \
+      build-essential pkg-config libssl-dev clang libclang-dev cmake nasm curl wget ca-certificates git xz-utils \
+      "$CUDA_NVCC_PKG" "$CUDA_NVRTC_PKG" "$CUDA_NVRTC_DEV_PKG" "$CUDA_TILEIRAS_PKG" \
+      "$(echo "$CUDA_CUDART_PKG" | sed 's/^cuda-cudart-/cuda-cudart-dev-/')" cuda-driver-dev-13-4 libcurand-dev-13-4
+RUN apt-mark hold cuda-nvcc-13-4 cuda-nvrtc-13-4 cuda-nvrtc-dev-13-4 cuda-tileiras-13-4
 # Rust: install exactly what rust-toolchain.toml asks for (channel, components,
 # targets) in this one layer, then pin later layers to that toolchain. Without
 # this, the first `cargo` in a later layer sees a target the toolchain file
@@ -70,9 +89,11 @@ ENV RUSTUP_HOME=/usr/local/rustup \
     PATH=/usr/local/cargo/bin:$PATH \
     RUSTUP_PERMIT_COPY_RENAME=1
 COPY rust-toolchain.toml /etc/fastvideo/rust/rust-toolchain.toml
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+RUN echo "base-build revision $FV_BASE_BUILD_REV" \
+ && curl --proto '=https' --tlsv1.2 -sSf --retry 5 --retry-all-errors --connect-timeout 30 https://sh.rustup.rs \
       | sh -s -- -y --profile minimal --default-toolchain none \
- && cd /etc/fastvideo/rust && rustup toolchain install \
+ && cd /etc/fastvideo/rust \
+ && { for i in 1 2 3 4 5; do RUSTUP_MAX_RETRIES=8 rustup toolchain install && break; [ "$i" -lt 5 ] || exit 1; sleep $((i * 15)); done; } \
  && rustup default stable \
  && rustc --version && cargo --version && rustup target list --installed
 ENV RUSTUP_TOOLCHAIN=stable
@@ -85,6 +106,10 @@ ENV CUDARC_CUDA_VERSION=13000 \
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
     CARGO_PROFILE_RELEASE_PANIC=unwind
 WORKDIR /src
+# <<< build base
+
+# The compile stages' name for it (scripts/gpu/docker.sh builds `--target builder`).
+FROM base-build AS builder
 
 FROM builder AS hf-fm
 RUN mkdir -p /out \
@@ -96,13 +121,9 @@ RUN mkdir -p /out \
 # with no GPU: fv-oxide-aot (crates/fastvideo-oxide-kernels) runs cutile-rs's
 # compile-only KernelCompiler, then tileiras. Only the kernel crate and the
 # vendored cutile-rs are copied in, so the registry cache keeps this layer
-# until one of them changes. cutile's bindgen needs cuda.h and curand.h.
+# until one of them changes. cutile's bindgen needs cuda.h and curand.h (base-build has them).
 # Any failure fails the image build (build.rs also checks FV_REQUIRE_OXIDE).
 FROM builder AS oxide
-RUN apt-get update \
- && apt-get install -y --no-install-recommends libclang-dev \
-      cuda-driver-dev-13-4 cuda-cudart-dev-13-4 libcurand-dev-13-4 \
- && rm -rf /var/lib/apt/lists/*
 ENV CUDA_TOOLKIT_PATH=/usr/local/cuda-13.4
 COPY third_party/cutile-rs /oxide/third_party/cutile-rs
 COPY crates/fastvideo-oxide-kernels /oxide/crates/fastvideo-oxide-kernels
@@ -141,9 +162,6 @@ COPY --from=build /out/ /
 # before fv-lab does not, and only this stage compiles (as boot-build did before releases carried fv-boot); nor
 # does a stale release (main's FV_PREBUILT_STALE=latest): its fv-lab may refuse this commit's lab/ (ADR-0019 §20).
 FROM builder AS lab-build
-RUN apt-get update \
- && apt-get install -y --no-install-recommends cmake \
- && rm -rf /var/lib/apt/lists/*
 COPY . /src
 # Cache mounts of its own: BuildKit runs this stage beside `build`, and two cargos unpacking into one shared
 # registry mount race ("failed to unpack package … .cargo-ok: File exists", run 40088147003).
@@ -161,16 +179,19 @@ RUN --mount=type=cache,id=fv-lab-cargo-registry,target=/usr/local/cargo/registry
 #            + the minimal ffmpeg/ffprobe build below (1 layer; TLS + libsrt)
 #   base-cuda: CUDA 13.4 runtime libraries, two stable layers, largest first:
 #            cuBLASLt | cuBLAS + NVRTC + cudart (no cuDNN: ADR-0024 step 3d)
-#   ── base-os / base-cuda end here. CI publishes them as
-#      fastvideo-rs-runtime:base-{os,cuda}-<hash> (scripts/ci/base-images.sh)
+#   base-serve-cuda: base-cuda + python3 + curl (1 layer: the R2 weights fetcher's runtime,
+#            scripts/gpu/r2-fetch.py), for the serve-cuda image that fetches weights at boot
+#   runtime-base: base-cuda + sshd / rsync / curl + CUPTI + cuDNN (the cudnn-ref reference), for fv-gpucheck
+#   ── every base ends here. CI publishes each as
+#      fastvideo-rs-runtime:<stage>-<hash> (scripts/ci/base-images.sh, .github/workflows/base-images.yml)
 #      and passes them back as named build contexts, so every image below,
 #      from any workflow, sits on the SAME layer digests and a host that
-#      pulled one image already has ~95 % of the next.
+#      pulled one image already has ~95 % of the next. Each image stage is
+#      FROM <base> + COPY (+ checks): no package manager runs in it.
 #   serve-cuda: fv-serve (one layer): THE CUDA image, every preset (no baked
 #            config: every launch sends one; owner decision 2026-10-25)
 #   serve-cpu: base-os + fv-serve without CUDA
-#   runtime (fv-gpucheck, benchmarks): base-cuda + debug tools (sshd, rsync,
-#            curl) + CUPTI + cuDNN (the cudnn-ref reference, two layers) + hf-fm
+#   runtime (fv-gpucheck, benchmarks): runtime-base + hf-fm
 #            + scripts/gpu + oxide + fv-gpucheck
 #   serve (`debug` flavour, fastvideo-rs-serve:latest/:sha-…): runtime +
 #            fv-serve + every config + deploy/vast/worker.py
@@ -185,7 +206,7 @@ RUN --mount=type=cache,id=fv-lab-cargo-registry,target=/usr/local/cargo/registry
 # checkpoint / PC-sampling libraries; Python; compilers.
 #
 # >>> shared base: everything from here to "<<< shared base", the UBUNTU
-# ARG, scripts/gpu/cuda-13.pins and cuda-13-runtime.pins are hashed into the base image tag
+# ARG, scripts/gpu/cuda-13.pins and cuda-13-runtime.pins are hashed into the base-os / base-cuda image tags
 # (scripts/ci/base-images.sh hash). Keep image-specific steps out of it.
 
 # ---- ffmpeg: FFmpeg 4.4 (the release Ubuntu 22.04 ships, so the CLI behaves
@@ -203,20 +224,21 @@ RUN --mount=type=cache,id=fv-lab-cargo-registry,target=/usr/local/cargo/registry
 # compressed on the ffmpeg layer). Nothing autodetected, so no
 # X11/SDL/VA-API/Pulse/... dependencies.
 FROM ${UBUNTU} AS ffmpeg-build
-ARG DEBIAN_FRONTEND=noninteractive
+ARG UBUNTU_MIRROR
+ARG UBUNTU_SECURITY_MIRROR
 ARG FFMPEG_VERSION=4.4.5
 ARG FFMPEG_SHA256=f9514e0d3515aee5a271283df71636e1d1ff7274b15853bcd84e144be416ab07
 # Haivision SRT (MPL-2.0): the v1.5.4 tag archive; Ubuntu's pool carries the
 # same file as srt_1.5.4.orig.tar.gz (the fallback).
 ARG SRT_VERSION=1.5.4
 ARG SRT_SHA256=d0a8b600fe1b4eaaf6277530e3cfc8f15b8ce4035f16af4a5eb5d4b123640cdd
-RUN apt-get update \
- && apt-get install -y --no-install-recommends build-essential pkg-config nasm curl ca-certificates xz-utils cmake \
-      libx264-dev libvpx-dev libdav1d-dev zlib1g-dev libffmpeg-nvenc-dev libssl-dev \
- && rm -rf /var/lib/apt/lists/*
-RUN { curl -fsSL -o /tmp/srt.tar.gz "https://github.com/Haivision/srt/archive/refs/tags/v${SRT_VERSION}.tar.gz" \
+RUN --mount=type=bind,source=scripts/ci/fv-apt.sh,target=/dev/shm/fv-apt.sh \
+    sh /dev/shm/fv-apt.sh \
+      build-essential pkg-config nasm curl ca-certificates xz-utils cmake \
+      libx264-dev libvpx-dev libdav1d-dev zlib1g-dev libffmpeg-nvenc-dev libssl-dev
+RUN { curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o /tmp/srt.tar.gz "https://github.com/Haivision/srt/archive/refs/tags/v${SRT_VERSION}.tar.gz" \
         && echo "${SRT_SHA256}  /tmp/srt.tar.gz" | sha256sum -c - ; } \
-    || { curl -fsSL -o /tmp/srt.tar.gz "http://archive.ubuntu.com/ubuntu/pool/universe/s/srt/srt_${SRT_VERSION}.orig.tar.gz" \
+    || { curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o /tmp/srt.tar.gz "${UBUNTU_MIRROR%/}/pool/universe/s/srt/srt_${SRT_VERSION}.orig.tar.gz" \
         && echo "${SRT_SHA256}  /tmp/srt.tar.gz" | sha256sum -c - ; } \
  && mkdir /tmp/srt && tar -xzf /tmp/srt.tar.gz -C /tmp/srt --strip-components=1 \
  && cmake -S /tmp/srt -B /tmp/srt/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/srt \
@@ -225,7 +247,7 @@ RUN { curl -fsSL -o /tmp/srt.tar.gz "https://github.com/Haivision/srt/archive/re
  && cmake --build /tmp/srt/build -j"$(nproc)" && cmake --install /tmp/srt/build \
  && test -f /opt/srt/lib/libsrt.a && test ! -e /opt/srt/lib/libsrt.so \
  && rm -rf /tmp/srt /tmp/srt.tar.gz
-RUN curl -fsSL -o /tmp/ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
+RUN curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o /tmp/ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
  && echo "${FFMPEG_SHA256}  /tmp/ffmpeg.tar.xz" | sha256sum -c - \
  && mkdir /tmp/ffmpeg && tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1 \
  && cd /tmp/ffmpeg \
@@ -255,17 +277,12 @@ RUN curl -fsSL -o /tmp/ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPE
 # (Ubuntu base) and each other; the driver (libcuda) comes from the host.
 # base-cuda checks this with ldd. (CUPTI: the cupti-libs stage, outside the shared base.)
 FROM ${UBUNTU} AS cuda-libs
-ARG DEBIAN_FRONTEND=noninteractive
+ARG UBUNTU_MIRROR
+ARG UBUNTU_SECURITY_MIRROR
 COPY scripts/gpu/cuda-13.pins scripts/gpu/cuda-13-runtime.pins /etc/fastvideo/
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates wget \
- && wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb \
- && dpkg -i cuda-keyring_1.1-1_all.deb && rm cuda-keyring_1.1-1_all.deb \
- && apt-get update \
- && . /etc/fastvideo/cuda-13.pins && . /etc/fastvideo/cuda-13-runtime.pins \
- && apt-get install -y --no-install-recommends --allow-downgrades \
-      "$CUDA_NVRTC_PKG" "$CUDA_CUBLAS_PKG" "$CUDA_CUDART_PKG" \
- && rm -rf /var/lib/apt/lists/* \
+RUN --mount=type=bind,source=scripts/ci/fv-apt.sh,target=/dev/shm/fv-apt.sh \
+    . /etc/fastvideo/cuda-13.pins && . /etc/fastvideo/cuda-13-runtime.pins \
+ && sh /dev/shm/fv-apt.sh --cuda --allow-downgrades "$CUDA_NVRTC_PKG" "$CUDA_CUBLAS_PKG" "$CUDA_CUDART_PKG" \
  && L=/usr/local/cuda-13.4/targets/x86_64-linux/lib \
  && mkdir -p /out/cublaslt /out/cublas-nvrtc \
  && cp -a "$L"/libcublasLt.so.* /out/cublaslt/ \
@@ -279,15 +296,14 @@ RUN apt-get update \
 
 # ---- base-os: what every runtime image (CUDA or not) runs on.
 FROM ${UBUNTU} AS base-os
-ARG DEBIAN_FRONTEND=noninteractive
+ARG UBUNTU_MIRROR
+ARG UBUNTU_SECURITY_MIRROR
 # libssl3: ffmpeg's TLS (https:// inputs), shared by ffmpeg and ffprobe.
 # ca-certificates: the trust store fv-serve verifies RTMPS servers against
 # (its own rustls TLS relay; ffmpeg publishes plain RTMP to it on loopback,
 # docs/serve/stream-outputs.md "RTMPS TLS").
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates libssl3 libx264-163 libvpx7 libdav1d5 \
- && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/cache/debconf/*-old /var/lib/dpkg/*-old \
-      /var/log/dpkg.log /var/log/apt /var/log/alternatives.log \
+RUN --mount=type=bind,source=scripts/ci/fv-apt.sh,target=/dev/shm/fv-apt.sh \
+    sh /dev/shm/fv-apt.sh ca-certificates libssl3 libx264-163 libvpx7 libdav1d5 \
  && mkdir -p /fvstate /var/log
 COPY --from=ffmpeg-build /out/ffmpeg /out/ffprobe /usr/local/bin/
 # Every shared library resolves (the ldd audit), and the stream outputs'
@@ -339,21 +355,37 @@ ENV NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility,video
 # <<< shared base
 
+# >>> serve base: everything from here to "<<< serve base", the shared base section above, the UBUNTU ARG,
+# scripts/gpu/cuda-13.pins and cuda-13-runtime.pins are hashed into the fastvideo-rs-runtime:base-serve-cuda-<hash> tag
+# (scripts/ci/base-images.sh).
+#
+# What the serve image that fetches weights at boot adds to base-cuda (weights_source r2,
+# docs/ops/r2-weights.md §4): python3 and curl, for scripts/gpu/r2-fetch.py, so a boot neither runs apt-get (up to
+# ~70 s on a slow mirror, docs/ops/r2-bench-2026-10-12.md finding 3) nor downloads python. A thin layer of its own and
+# not part of base-cuda: the cpu image (no weights) and fv-gpucheck's runtime image (Python-free by
+# design, its CI smoke fails on a python3) go without it.
+FROM base-cuda AS base-serve-cuda
+ARG UBUNTU_MIRROR
+ARG UBUNTU_SECURITY_MIRROR
+RUN --mount=type=bind,source=scripts/ci/fv-apt.sh,target=/dev/shm/fv-apt.sh \
+    sh /dev/shm/fv-apt.sh python3 curl
+# <<< serve base
+
+# >>> runtime base: everything from here to "<<< runtime base", the shared base section above, the UBUNTU ARG,
+# scripts/gpu/cuda-13.pins and cuda-13-runtime.pins are hashed into the fastvideo-rs-runtime:runtime-base-<hash> tag
+# (scripts/ci/base-images.sh).
+#
 # ---- CUPTI (runtime image only), from its own small package, so building the
 # runtime on a published base-cuda does not fetch the CUDA library packages.
 # libcupti + the nvperf libraries it dlopens for the profiling APIs; not the
 # static libraries, libcheckpoint or libpcsamplingutil.
 FROM ${UBUNTU} AS cupti-libs
-ARG DEBIAN_FRONTEND=noninteractive
+ARG UBUNTU_MIRROR
+ARG UBUNTU_SECURITY_MIRROR
 COPY scripts/gpu/cuda-13.pins /etc/fastvideo/cuda-13.pins
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates wget \
- && wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb \
- && dpkg -i cuda-keyring_1.1-1_all.deb && rm cuda-keyring_1.1-1_all.deb \
- && apt-get update \
- && . /etc/fastvideo/cuda-13.pins \
- && apt-get install -y --no-install-recommends --allow-downgrades "$CUDA_CUPTI_PKG" \
- && rm -rf /var/lib/apt/lists/* \
+RUN --mount=type=bind,source=scripts/ci/fv-apt.sh,target=/dev/shm/fv-apt.sh \
+    . /etc/fastvideo/cuda-13.pins \
+ && sh /dev/shm/fv-apt.sh --cuda --allow-downgrades "$CUDA_CUPTI_PKG" \
  && L=/usr/local/cuda-13.4/targets/x86_64-linux/lib \
  && mkdir -p /out \
  && cp -a "$L"/libcupti.so* "$L"/libnvperf_host.so "$L"/libnvperf_target.so /out/ \
@@ -364,16 +396,12 @@ RUN apt-get update \
 # and the graph / ops / cnn / heuristic / runtime-compiled / tensor-IR libraries it dlopens. Outside the shared
 # base: the pin stays in cuda-13.pins for fv-gpucheck's pods (scripts/gpu/remote.sh, runpod.sh, fv-lab).
 FROM ${UBUNTU} AS cudnn-libs
-ARG DEBIAN_FRONTEND=noninteractive
+ARG UBUNTU_MIRROR
+ARG UBUNTU_SECURITY_MIRROR
 COPY scripts/gpu/cuda-13.pins /etc/fastvideo/cuda-13.pins
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates wget \
- && wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb \
- && dpkg -i cuda-keyring_1.1-1_all.deb && rm cuda-keyring_1.1-1_all.deb \
- && apt-get update \
- && . /etc/fastvideo/cuda-13.pins \
- && apt-get install -y --no-install-recommends --allow-downgrades "$CUDA_CUDNN_PKG" \
- && rm -rf /var/lib/apt/lists/* \
+RUN --mount=type=bind,source=scripts/ci/fv-apt.sh,target=/dev/shm/fv-apt.sh \
+    . /etc/fastvideo/cuda-13.pins \
+ && sh /dev/shm/fv-apt.sh --cuda --allow-downgrades "$CUDA_CUDNN_PKG" \
  && G=/usr/lib/x86_64-linux-gnu \
  && mkdir -p /out/cudnn-engines /out/cudnn \
  && cp -a "$G"/libcudnn_engines_precompiled.so.* /out/cudnn-engines/ \
@@ -385,17 +413,14 @@ RUN apt-get update \
  && ls -la /out/* \
  && du -sh /out/*
 
-# ---- runtime: what a GPU box runs for fv-gpucheck, benchmarks and remote
-# debugging (ghcr.io/zaitrarrio/fastvideo-rs-runtime). base-cuda + thin layers,
-# most stable first. No Python, no PyTorch, no toolkit: hosts boot quickly.
-# scripts/gpu/remote.sh needs ssh/rsync (Vast boxes), curl (fetch-baseline);
-# `ldd`, tar and gzip come with Ubuntu. NVENC needs the driver's `video`
-# capability (base-cuda sets it).
-FROM base-cuda AS runtime
-ARG DEBIAN_FRONTEND=noninteractive
-RUN apt-get update \
- && apt-get install -y --no-install-recommends openssh-server rsync curl \
- && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/dpkg.log /var/log/apt \
+# ---- runtime-base: what fv-gpucheck's runtime image (and the debug serve image on it) stands on:
+# base-cuda + thin layers, most stable first. scripts/gpu/remote.sh needs ssh/rsync (Vast boxes), curl
+# (fetch-baseline); `ldd`, tar and gzip come with Ubuntu. No Python, no PyTorch, no toolkit: hosts boot quickly.
+FROM base-cuda AS runtime-base
+ARG UBUNTU_MIRROR
+ARG UBUNTU_SECURITY_MIRROR
+RUN --mount=type=bind,source=scripts/ci/fv-apt.sh,target=/dev/shm/fv-apt.sh \
+    sh /dev/shm/fv-apt.sh openssh-server rsync curl \
  && mkdir -p /run/sshd
 # CUPTI for FASTVIDEO_GPU_TRACE (cudarc `cupti`, loaded lazily; fv-serve's
 # variant images go without it).
@@ -408,6 +433,13 @@ RUN ldconfig && ldconfig -p | grep -q 'libcupti\.so\.13 ' && ldconfig -p | grep 
  && for f in /usr/lib/x86_64-linux-gnu/libcudnn*.so.*; do \
       if ldd "$f" | grep 'not found'; then echo "unresolved dependency of $f"; exit 1; fi; \
     done
+# <<< runtime base
+
+# ---- runtime: what a GPU box runs for fv-gpucheck, benchmarks and remote
+# debugging (ghcr.io/zaitrarrio/fastvideo-rs-runtime): runtime-base + the tools and binaries below, thin
+# layers. No Python, no PyTorch, no toolkit: hosts boot quickly. NVENC needs the driver's `video`
+# capability (base-cuda sets it).
+FROM runtime-base AS runtime
 COPY --from=hf-fm /out/hf-fm /out/hf-fetch-model /usr/local/bin/
 COPY scripts/gpu /opt/fastvideo-rs/scripts/gpu
 # Provenance only: the cubins are already embedded in fv-gpucheck.
@@ -435,10 +467,7 @@ ARG BUILD_ID=unknown
 ARG FV_GIT_SHA=unknown
 ARG FV_BUILD_TIME=
 # The Reactor adapter (a default feature) encodes Opus: audiopus_sys builds
-# libopus statically with CMake.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends cmake \
- && rm -rf /var/lib/apt/lists/*
+# libopus statically with CMake (base-build has it).
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/target \
     cargo build --release -p fastvideo-serve --features "$FV_SERVE_FEATURES" \
@@ -451,9 +480,6 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # cpu images. Its own stage, so a tools release that carries it replaces only this (prebuilt.sh boot-build=…), and
 # one from before fv-boot leaves this stage compiling it while serve-build / cpu-build stay prebuilt.
 FROM builder AS boot-build
-RUN apt-get update \
- && apt-get install -y --no-install-recommends cmake \
- && rm -rf /var/lib/apt/lists/*
 COPY . /src
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/target \
@@ -503,29 +529,26 @@ ENTRYPOINT ["/opt/fastvideo-rs/bin/fv-boot"]
 # The multimodal library (mtmd: Qwen3-VL's vision projector, --mmproj) is
 # linked in. The output stage holds the stripped binary only.
 FROM ${UBUNTU} AS llama-build
-ARG DEBIAN_FRONTEND=noninteractive
+ARG UBUNTU_MIRROR
+ARG UBUNTU_SECURITY_MIRROR
 ARG LLAMA_CPP_TAG=b11195
 ARG LLAMA_CPP_COMMIT=d834d44e643681f7b046a22d357335f6f4ff6107
 ARG LLAMA_CUDA_ARCHS="80-real;90-real;100-real;120a-real"
 COPY scripts/gpu/cuda-13.pins scripts/gpu/cuda-13-runtime.pins /etc/fastvideo/
 # CMake 3.31.6 from PyPI (hash-pinned): CUDA 13 and the 120a architecture
 # want a newer CMake than Ubuntu 22.04's 3.22.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends build-essential git ca-certificates wget python3-pip libssl-dev \
- && wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb \
- && dpkg -i cuda-keyring_1.1-1_all.deb && rm cuda-keyring_1.1-1_all.deb \
- && apt-get update \
- && . /etc/fastvideo/cuda-13.pins && . /etc/fastvideo/cuda-13-runtime.pins \
- && apt-get install -y --no-install-recommends --allow-downgrades \
+RUN --mount=type=bind,source=scripts/ci/fv-apt.sh,target=/dev/shm/fv-apt.sh \
+    . /etc/fastvideo/cuda-13.pins && . /etc/fastvideo/cuda-13-runtime.pins \
+ && sh /dev/shm/fv-apt.sh --cuda --allow-downgrades \
+      build-essential git ca-certificates wget python3-pip libssl-dev \
       "$CUDA_NVCC_PKG" "$(echo "$CUDA_CUDART_PKG" | sed 's/^cuda-cudart-/cuda-cudart-dev-/')" \
       "$CUDA_CUBLAS_PKG" "$(echo "$CUDA_CUBLAS_PKG" | sed 's/^libcublas-/libcublas-dev-/')" \
- && rm -rf /var/lib/apt/lists/* \
  && printf '%s\n' 'cmake==3.31.6 \' \
       '  --hash=sha256:1c8b05df0602365da91ee6a3336fe57525b137706c4ab5675498f662ae1dbcec \' \
       '  --hash=sha256:2297e9591307d9c61e557efe737bcf4d7c13a30f1f860732f684a204fee24dca' > /tmp/cmake.req \
- && pip3 install --no-cache-dir --require-hashes -r /tmp/cmake.req \
+ && pip3 install --no-cache-dir --retries 8 --timeout 60 --require-hashes -r /tmp/cmake.req \
  && cmake --version
-RUN git clone --depth 1 --branch "$LLAMA_CPP_TAG" https://github.com/ggml-org/llama.cpp /src/llama.cpp \
+RUN { for i in 1 2 3 4 5; do git clone --depth 1 --branch "$LLAMA_CPP_TAG" https://github.com/ggml-org/llama.cpp /src/llama.cpp && break; [ "$i" -lt 5 ] || exit 1; rm -rf /src/llama.cpp; sleep $((i * 10)); done; } \
  && test "$(git -C /src/llama.cpp rev-parse HEAD)" = "$LLAMA_CPP_COMMIT" \
  && cd /src/llama.cpp \
  && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
@@ -549,17 +572,15 @@ COPY --from=llama-build /out/ /
 # <<< llama-server
 
 # ---- serve-cuda: THE CUDA serve image (one image for every preset; owner decision 2026-10-25,
-# docs/adr/0011-deploy-section.md): the CUDA fv-serve (serve-build above) on base-cuda. It bakes no worker config:
+# docs/adr/0011-deploy-section.md): the CUDA fv-serve (serve-build above) on base-serve-cuda (base-cuda + python3 + curl). It bakes no worker config:
 # every launch sends one (FV_WORKER_TOML_B64, or FV_WORKER_CONFIG naming /etc/fv/runpod-fake.toml, the fake-engine
 # config CI's no-GPU smoke check boots), and fv-boot refuses to boot without one. deploy/deploy.toml [[images]] cuda;
 # control/gen-configs.mjs --check holds this stage to it.
-FROM base-cuda AS serve-cuda
-# weights_source r2 (docs/ops/r2-weights.md §4): python3 + curl and the fetcher in the image, so a boot neither runs
-# apt-get (up to ~70 s on a slow mirror, docs/ops/r2-bench-2026-10-12.md finding 3) nor downloads r2-fetch.py; the
-# boot uses this copy only when its SHA-256 is the one fv-control pins (R2_FETCH_SHA256), else fetches fv-control's.
-RUN apt-get update \
- && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 curl \
- && rm -rf /var/lib/apt/lists/*
+FROM base-serve-cuda AS serve-cuda
+# weights_source r2 (docs/ops/r2-weights.md §4): python3 + curl (base-serve-cuda) and the fetcher in the image, so a
+# boot neither runs apt-get (up to ~70 s on a slow mirror, docs/ops/r2-bench-2026-10-12.md finding 3) nor downloads
+# r2-fetch.py; the boot uses this copy only when its SHA-256 is the one fv-control pins (R2_FETCH_SHA256), else
+# fetches fv-control's.
 COPY scripts/gpu/r2-fetch.py /opt/fastvideo-rs/bin/r2-fetch.py
 # The prompt upsampler's local sidecar (docs/serve/upsampler-local.md): llama-server (the llama-server stage above,
 # or its published fastvideo-rs-runtime:llama-server-<hash> image) and its launcher, which fv-boot (and fv-control's
@@ -588,9 +609,6 @@ ARG FV_CPU_FEATURES=http-client
 ARG BUILD_ID=unknown
 ARG FV_GIT_SHA=unknown
 ARG FV_BUILD_TIME=
-RUN apt-get update \
- && apt-get install -y --no-install-recommends cmake \
- && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/target \
     cargo build --release -p fastvideo-serve --features "$FV_CPU_FEATURES" \

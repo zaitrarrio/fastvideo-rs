@@ -49,6 +49,7 @@ on:
       - "rust-toolchain.toml"
       - "docker/gpucheck.Dockerfile"
       - "scripts/ci/base-images.sh"
+      - "scripts/ci/fv-apt.sh"
       - ".dockerignore"
       - "scripts/gpu/**"
       - "scripts/serve/ci-images.sh"
@@ -59,6 +60,7 @@ on:
       - "scripts/ci/prebuilt.sh"
       - "scripts/ci/tools-release.sh"
       - ".github/workflows/serve-image.yml"
+      - ".github/workflows/base-images.yml"
 
 permissions:
   contents: read
@@ -71,7 +73,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The base images (docker/gpucheck.Dockerfile: base-build, base-os, base-serve-*, runtime-base, llama-server*),
+  # published once per content hash by base-images.yml. This push builds the ones whose inputs it changed, here, before
+  # the image job needs them; for every other push this job only finds the tags (seconds). It is the only place a
+  # package archive is touched: the image job below builds nothing from apt.
+  bases:
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/base-images.yml
+
   image:
+    needs: bases
     runs-on: ubuntu-22.04
     timeout-minutes: 180
     steps:
@@ -123,17 +136,17 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # The shared lower layers (Ubuntu + ffmpeg, + CUDA libraries) as
-      # published images, one per content hash, built here only when missing.
-      # Passing them as named contexts puts this image on the same layer
-      # digests as fastvideo-rs-runtime and the serve images (docs/serve/images.md "Layers").
-      # Plus llama-server (the prompt upsampler's sidecar, docs/serve/upsampler-local.md), compiled
-      # once per llama.cpp pin and published the same way.
-      - name: Shared base images
+      # The bases as published images, one per content hash, built by the `bases` job above and never here: this
+      # job runs no apt-get. Passing them as named contexts puts every image on the same layer digests
+      # (docs/serve/images.md "Layers", "Base images"): base-os (cpu), base-serve-cuda
+      # (cuda), runtime-base (the debug image's runtime), llama-server (the prompt upsampler's sidecar,
+      # docs/serve/upsampler-local.md), and base-build for the stages that compile when a tools
+      # release does not cover them. A missing tag fails here with a message naming the base-images workflow.
+      - name: Base images (resolve, never build)
         id: base
         env:
-          FV_BASE_DISABLE: ${{ vars.FV_BASE_DISABLE || '0' }}
-        run: bash scripts/ci/base-images.sh ensure llama-server
+          FV_BASE_REQUIRE: "1"
+        run: bash scripts/ci/base-images.sh ensure base-os base-serve-cuda runtime-base llama-server base-build
 
       - name: Build and push (debug / legacy all-in-one)
         id: push
@@ -186,6 +199,10 @@ jobs:
             ffmpeg -hide_banner -encoders | grep " h264_nvenc "
             cat /opt/fastvideo-rs/bin/fv-serve.features
             test -f /opt/fastvideo-rs/deploy/vast/worker.py
+            # on its bases (docs/serve/images.md "Base images"): no package-manager residue, no build tools
+            test "$(find /var/lib/apt/lists -type f | wc -l)" = 0
+            test -z "$(ls -A /var/cache/apt 2>/dev/null)"
+            test -z "$(for x in gcc cc make nasm cmake rustc cargo; do command -v "$x" || true; done)"
             for c in /etc/fv/*.toml; do FV_ENGINE=fake /opt/fastvideo-rs/bin/fv-serve --config "$c" --print-config >/dev/null; echo "config ok: $c"; done'
           # HTTP mode on the fake engine: /healthz turns 200.
           cid=$(timeout 120 docker run -d -p 18000:8000 -e FV_ENGINE=fake -e FV_AUTH_MODE=none "$img" --config /etc/fv/runpod-fake.toml)

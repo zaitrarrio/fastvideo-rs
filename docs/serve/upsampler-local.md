@@ -46,8 +46,8 @@ tree. It can still be served with `FV_UPSAMPLER_TREE=qwen3-4b-instruct-gguf FV_U
   or `libnccl` is linked, and `serve-cuda-bin` fails if `ldd` finds anything unresolved (the image's dependency audit).
 - **Built once per pin**: the section between `# >>> llama-server` and `# <<< llama-server` (plus the Ubuntu digest
   and the CUDA pins) is hashed by `scripts/ci/base-images.sh` into `fastvideo-rs-runtime:llama-server-<hash>`, a
-  scratch image with the stripped binary, built and pushed by serve-image only when that tag is missing (the same
-  mechanism as base-os / base-cuda) and passed back as the `llama-server` named context. Later builds copy it; the
+  scratch image with the stripped binary, built and pushed by the base-images workflow only when that tag is missing (the same
+  mechanism as base-os / base-cuda; serve-image only resolves it, docs/serve/images.md "Base images") and passed back as the `llama-server` named context. Later builds copy it; the
   nvcc compile does not repeat until the pin changes. (The tools-release pattern is for our Rust binaries; a C++
   dependency compiled once per pin fits the base-image pattern better.)
 - **In the image** (`serve-cuda-bin`, i.e. every CUDA variant): `/opt/fastvideo-rs/bin/llama-server`,
@@ -254,7 +254,7 @@ is dropped again.
 ## 7. Files
 
 `deploy/runpod/fv-upsampler.sh` (launcher), `crates/fastvideo-deploy/src/boot/sidecar.rs` (fv-boot's start / wait), `docker/gpucheck.Dockerfile` (llama-build,
-llama-server, serve-cuda-bin), `scripts/ci/base-images.sh` (`ensure llama-server`), `.github/workflows/serve-image.yml`,
+llama-server, serve-cuda-bin), `scripts/ci/base-images.sh` (`ensure llama-server`), `.github/workflows/base-images.yml`, `.github/workflows/serve-image.yml`,
 `control/src/upsampler.ts` (env, boot snippets, checks), `control/src/weights-plan.ts` (`?set=upsampler`),
 `control/test/unit/upsampler.test.ts`, `scripts/serve/upsampler-bench.py` (the measurement), the weights records in
 `scripts/gpu/`.

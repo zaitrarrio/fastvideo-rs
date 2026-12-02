@@ -7,7 +7,7 @@ CI built seven variant images, one per baked config); the statically
 linked `cuda-static` image 2026-11-24 to 2026-12-02, retired by the owner ([below](#retired-the-statically-linked-image-cuda-static-2026-11-24-to-2026-12-02)). Build:
 `docker/gpucheck.Dockerfile` (stages `base-os`, `base-cuda` … `serve-cuda`,
 `serve-cpu`, `runtime`, `serve`), CI: `.github/workflows/serve-image.yml` +
-`scripts/serve/ci-images.sh` + `scripts/ci/base-images.sh`, Runpod
+`scripts/serve/ci-images.sh` + `scripts/ci/base-images.sh` (the bases: `.github/workflows/base-images.yml`), Runpod
 publishing: `scripts/serve/runpod-templates.sh`, image table:
 `scripts/serve/variants.sh` (generated from `deploy/deploy.toml` `[[images]]`).
 
@@ -43,9 +43,11 @@ Releases page shows each cluster pod's build against its channel.
 
 ### Layers
 
-Every runtime image is one stack; the two lower parts are published once per
-content hash and reused by every build (see [Lean runtime
-images](#lean-runtime-images-2026-10-06)):
+Every runtime image is one stack; the lower parts are *bases*, published once
+per content hash and reused by every build (see [Base images](#base-images-2026-12-01)
+and [Lean runtime images](#lean-runtime-images-2026-10-06)). Every image
+stage above a base is `FROM <base>` plus `COPY` of binaries and scripts: no
+`apt-get`, no package download, no toolchain, no compiler.
 
 ```
 ubuntu:22.04 (pinned by digest)                     every image
@@ -56,13 +58,18 @@ base-cuda: cuBLASLt                                  every CUDA image
            ld.so config                               unchanged until a CUDA pin
                                                       or the ffmpeg build changes;
                                                       no cuDNN since ADR-0024 step 3d)
- ├─ serve-cuda: fv-serve --features cuda,http-client, python3 + curl + scripts/gpu/r2-fetch.py (weights_source r2), runpod-fake.toml, FV_VARIANT=cuda
- │    + llama-server (llama.cpp, CUDA; fastvideo-rs-runtime:llama-server-<hash>, 82 MB) + fv-upsampler: the local
- │      prompt upsampler sidecar, docs/serve/upsampler-local.md
- ├─ runtime: sshd/rsync/curl, CUPTI, cuDNN (the `cudnn-ref` fv-gpucheck's reference, 2 layers), hf-fm, scripts/gpu, oxide, fv-gpucheck
- │   └─ serve (debug): + configs, deploy/vast/worker.py, fv-serve
-base-os ─ serve-cpu: fv-serve --features http-client (no CUDA library)
+ ├─ base-serve-cuda: + python3 + curl (1 layer: scripts/gpu/r2-fetch.py's runtime, weights_source r2)
+ │   └─ serve-cuda: fv-serve --features cuda,http-client, scripts/gpu/r2-fetch.py, runpod-fake.toml, FV_VARIANT=cuda
+ │        + llama-server (llama.cpp, CUDA; fastvideo-rs-runtime:llama-server-<hash>, 82 MB) + fv-upsampler: the local
+ │          prompt upsampler sidecar, docs/serve/upsampler-local.md
+ └─ runtime-base: + sshd/rsync/curl, CUPTI, cuDNN (the `cudnn-ref` fv-gpucheck's reference, 3 layers)
+     └─ runtime: hf-fm, scripts/gpu, oxide, fv-gpucheck, fv-lab
+         └─ serve (debug): + configs, deploy/vast/worker.py, fv-serve
+base-os ─ serve-cpu: fv-serve --features http-client (no CUDA library, no python3)
 ```
+
+The compile stages (`builder`, `build`, `serve-build`, `boot-build`, `cpu-build`, `lab-build`,
+`hf-fm`, `oxide`) sit on the one build base, `base-build`; `llama-server` is a scratch image holding one binary.
 
 One CUDA image serves every preset, so Runpod's host image cache covers
 every family at once (before 2026-10-25 six CUDA variants differed only in
@@ -562,6 +569,107 @@ come out larger), on top of the base image and the CUDA libraries we keep:
   its glibc and the NVIDIA apt pins target it; a distroless/Debian-slim base
   would save ~0-10 MB compressed for a glibc mismatch risk.
 
+## Base images (2026-12-01)
+
+Owner instruction 2026-12-01: "we need to build a base image through CI that has all of the base packages and
+dependencies already embedded. The build and runtime layers for the deployed images should be as minimal as
+possible." The trigger was the Ubuntu archive: the GitHub runner could not reach `archive.ubuntu.com` for hours, and
+every `image` job failed in an `apt-get` step unrelated to its diff (`builder`, `base-os`, `cuda-libs`, `cupti-libs`,
+`cudnn-libs`, `llama-build*` and, per image, `serve-cuda`).
+
+**The rule.** Everything that installs a package, downloads a toolchain or compiles llama.cpp lives in a *base stage*
+of `docker/gpucheck.Dockerfile`, built and published once per content hash by the `base-images` workflow
+(`.github/workflows/base-images.yml`). The per-commit image jobs (`serve-image`, `gpucheck-runtime-image`) resolve the
+published bases and pass them back as build contexts with `FV_BASE_REQUIRE=1`; they never build one. A test
+(`scripts/ci/test_base_images.sh`, run by `serve-boot.yml` on a PR) holds the Dockerfile to it: no `apt-get`, `dpkg`,
+`rustup`, `pip` or `wget` in `builder`, `hf-fm`, `oxide`, `build`, `lab-build`, `serve-build`,
+`boot-build`, `cpu-build`, `runtime`, `serve`, `serve-cuda` or `serve-cpu`, and every apt call
+goes through `scripts/ci/fv-apt.sh`.
+
+### What each base holds
+
+Tag: `ghcr.io/zaitrarrio/fastvideo-rs-runtime:<stage>-<hash>`, `<hash>` the first 16 hex digits of a sha256
+(`scripts/ci/base-images.sh hash <stage>`, `tags` lists them) over the `ARG UBUNTU=` line (the pinned Ubuntu digest),
+the stage's marked Dockerfile section(s) (`# >>> <name>` ... `# <<< <name>`) and the pins it uses.
+
+| base | holds | `FROM` | hash input besides the Ubuntu pin |
+|---|---|---|---|
+| `base-build` | what every compile stage needs besides the repository: build-essential, cmake, nasm, clang / libclang, libssl-dev, git, curl; Rust as `rust-toolchain.toml` asks (channel, rustfmt, clippy, wasm32); CUDA 13.4 nvcc, NVRTC (+ dev), tileiras; the cudart, driver and cuRAND dev packages (oxide's bindgen). Compile stages only (a tools release replaces most of them); never shipped | Ubuntu | `build base` section, `cuda-13.pins`, `cuda-13-runtime.pins`, `rust-toolchain.toml` |
+| `base-os` | ca-certificates, libssl3, libx264 / libvpx / libdav1d runtime libraries, the minimal ffmpeg + ffprobe | Ubuntu | `shared base` section, both CUDA pins |
+| `base-cuda` | `base-os` + the CUDA 13.4 runtime libraries (cuBLASLt; cuBLAS + NVRTC + cudart) | `base-os` | same |
+| `base-serve-cuda` | `base-cuda` + python3 + curl | `base-cuda` | same |
+| `runtime-base` | `base-cuda` + openssh-server, rsync, curl + CUPTI + cuDNN (3 layers) | `base-cuda` | `runtime base` + `shared base` sections, pins |
+| `llama-server` | the CUDA llama-server binary (scratch image, one layer) | Ubuntu (it compiles) | `llama-server` section, pins |
+
+`base-os` and `base-cuda` stay the two runtime bases (no CUDA layer under `base-os`: `cpu` runs on it).
+The serve-only packages went into **a thin layer of its own** (`base-serve-cuda`) rather than into
+`base-os` / `base-cuda`: fv-gpucheck's `runtime` image is Python-free by design (its CI smoke fails on a `python3`, and
+`crates/fastvideo-lab/tests/lab_files.rs` holds the stage to it) and the cpu image has no weights to fetch, so putting
+python3 into the shared base would have added ~30 MB to both for nothing, and any change to it would have moved the
+digest of every image. The thin layer costs one published image (a one-layer delta over the base) and is the
+only difference between `serve-cuda` and the old `FROM base-cuda` + `apt-get`. The same reasoning put sshd / rsync /
+curl, CUPTI and cuDNN into `runtime-base`, so the `runtime` stage is `FROM runtime-base` + `COPY`. (The stage is named
+`runtime-base`, not `base-runtime`, because `lab_files.rs` finds the python-free runtime stage by the text
+`FROM base-cuda AS runtime`.)
+
+`base-build` carries no codec dev library: no Rust compile stage links one (the openh264 crate builds its own with nasm,
+which is there), and the ffmpeg build that does link them is part of `base-os`'s own section, where its `apt-get` belongs.
+
+**Minimal.** No deployed image holds a compiler, dev headers, apt lists, the apt cache, `dpkg` `*-old` files, apt or dpkg
+logs, a pip cache, a Rust toolchain or anything in `/tmp`: `scripts/serve/ci-images.sh smoke` asserts each on every
+serve image, and `gpucheck-runtime-image.yml` / `serve-image.yml` on the runtime and debug images. `fv-apt.sh` removes
+the lists, the cache and the logs in the same layer it installs in, and is mounted (`RUN --mount=type=bind` at
+`/dev/shm/fv-apt.sh`, which is not part of a layer), never copied.
+
+### How a PR that changes a base gets its bases before its image job needs them
+
+Both image workflows start with a job `bases` that calls `base-images.yml` as a reusable workflow (`workflow_call`), and
+their `image` job `needs: bases`. A push that changes a base's inputs (a `# >>> ... <<<` section of the Dockerfile,
+`scripts/gpu/cuda-13*.pins`, `rust-toolchain.toml`, `scripts/ci/base-images.sh`, `scripts/ci/fv-apt.sh`) therefore
+builds the changed bases in that run, then builds the image on them; a push that changes none finds every tag in a
+few seconds (`base-images.sh ensure` resolves, builds only what is missing) and the image job starts. The image job's
+own step is `FV_BASE_REQUIRE=1 base-images.sh ensure <stages>`: it builds nothing, and a missing tag fails it with
+`::error title=Base image missing::` naming the `base-images` workflow (it happens when someone dispatches an image
+workflow on a commit whose bases failed to build). `workflow_run` was not used: a `workflow_run` workflow runs from the
+default branch's definition, so a PR could not test its own change to it, where the reusable call runs the PR's file.
+Two runs that both find a new hash missing at the same moment (a push to `main` that merges a branch whose bases are
+already published finds them; one that changes them again builds twice) both build it, and the later push wins the tag;
+images of the earlier one keep their own, still valid, layers.
+
+`base-images.yml` also runs by hand (**Actions > base-images > Run workflow**, or `gh workflow run base-images.yml
+--ref <branch> -f group=all|runtime|build|llama -f force=true`). It builds three groups in parallel jobs (`runtime`:
+`base-os`, `base-cuda`, `base-serve-cuda`, `runtime-base`; `build`: `base-build`; `llama`: `llama-server`), each with a
+free-disk step, and retries `ensure` up to three times (60 s, 120 s apart; it is idempotent, so a retry resumes after the
+stages that went out) on top of fv-apt's own retries.
+
+### Apt retries and the mirror
+
+`scripts/ci/fv-apt.sh` is the only apt caller. It runs `apt-get update` + `install` as one unit with
+`Acquire::Retries=5`, `Acquire::http::Timeout=30` and `Acquire::https::Timeout=30`, repeats the whole unit up to five
+times (20 s, 40 s, ... apart; `FV_APT_ATTEMPTS`) and fetches NVIDIA's keyring with `wget --tries=5`. The archive is the
+Dockerfile build arg `UBUNTU_MIRROR` (default `http://archive.ubuntu.com/ubuntu`, unchanged), the security pocket
+follows it unless `UBUNTU_SECURITY_MIRROR` says otherwise: **a mirror switch is one setting**, the repository variable
+`FV_UBUNTU_MIRROR` (or the dispatch input `ubuntu_mirror` for one run). It rewrites `/etc/apt/sources.list` for that one
+`RUN` and restores it, so no image records the mirror, and the mirror is not part of any hash (the same packages from
+another archive are the same base). The ffmpeg stage's SRT fallback download follows it too.
+
+### Rebuilding a base, and how a bump works
+
+- A base is **never edited in place**: its tag is its content hash. Changing a base is changing its inputs (the
+  section in the Dockerfile, a pin, the Ubuntu digest, `rust-toolchain.toml`) and pushing: the new tag is built before the
+  image job. Old tags stay (images built on them keep working); nothing deletes them.
+- A CUDA pin bump (`scripts/gpu/cuda-13*.pins`) moves every base; the Ubuntu digest likewise; an ffmpeg bump moves
+  `base-os` and everything on it (`base-cuda`, `base-serve-cuda`, `runtime-base`) but not `base-build` or `llama-server`; a
+  `python3` / `curl` change moves `base-serve-cuda` only; a Rust toolchain file change moves `base-build` only;
+  a llama.cpp pin moves `llama-server`. `scripts/ci/test_base_images.sh` holds these dependencies.
+- `rust-toolchain.toml` says `channel = "stable"`, so `base-build` holds the stable release of the day it was built. To
+  take a newer one, bump `ARG FV_BASE_BUILD_REV` in the `build base` section (it changes the hash and invalidates the
+  rustup layer), push, and the next run publishes the new base-build.
+- Rebuild one by hand: `gh workflow run base-images.yml --ref <branch> -f group=<group> -f force=true` (the tag moves to
+  the new image), or locally `FV_BASE_REQUIRE=0 bash scripts/ci/base-images.sh ensure <stage>` with a GHCR login.
+  Without the workflow, `scripts/gpu/docker.sh` and a plain `docker build --target <stage>` build any of them inline.
+- Not CI-verifiable here and pending the first run: sizes (the base-build image is large: nvcc and tileiras; it is never pulled by a deployed image).
+
 ## Lean runtime images (2026-10-06)
 
 Owner decision: make the runtime images multi-layer and lean, and remove
@@ -605,20 +713,14 @@ These are two samples on hosts Runpod chose, not a controlled measurement.
 
 BuildKit only reuses a layer blob when it gets a cache hit, and the two
 image workflows run on different runners with different caches, so before
-this change the runtime image and the variants each had their own CUDA
-layers. Now `scripts/ci/base-images.sh ensure` (a step in both workflows)
-hashes the `ARG UBUNTU=` line, the Dockerfile between `# >>> shared base`
-and `# <<< shared base`, `scripts/gpu/cuda-13.pins` and `cuda-13-runtime.pins`, and publishes
-`fastvideo-rs-runtime:base-os-<hash>` and `:base-cuda-<hash>` once (7 min,
-first run only; later runs resolve the tags in 1 s). The digests go back
-into the build as named build contexts (`base-os=docker-image://…@sha256:…`,
-the same mechanism the prebuilt binaries use), which replace those stages.
-gzip pushes keep the base blobs as they are (`force-compression` is only
-set for zstd). Ubuntu is pinned by digest, so the base changes only when
-that line, a CUDA pin or the ffmpeg build changes. `FV_BASE_DISABLE=1`
-(repository variable) builds the stages inline instead. If both workflows
-build a new hash at the same moment, the later push wins the tag and the
-earlier images keep their own (valid) base until their next build.
+the bases existed the runtime image and the variants each had their own CUDA
+layers. Since 2026-10-06 the lower layers are published images, one per content
+hash, passed back into every build as named build contexts (`base-os=docker-image://…@sha256:…`,
+the same mechanism the prebuilt binaries use), which replace those stages; since
+2026-12-01 they are built by a workflow of their own and the image jobs only resolve
+them ([Base images](#base-images-2026-12-01)). gzip pushes keep the base blobs
+as they are (`force-compression` is only set for zstd). Ubuntu is pinned by
+digest, so a base changes only when its inputs do.
 
 ### What was removed, and how it was checked
 
