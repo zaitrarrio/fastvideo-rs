@@ -10,7 +10,7 @@ Project code: FVID
 - Reversibility: medium (the removal is one change set, recoverable from git history: commits `1866b6dd` to `582a83bb` of PR #275 carry the static llama-server, the CUPTI split and nvprune; `link-dynamic` stays the only cudarc link mode)
 - Executed by: this session (branch `claude/adr24-step3d`)
 - ADR: docs/adr/0024-driver-only-runtime.md (step 4, D4, D5)
-- Verification: gen-configs --check, deploy-gen and payloads tests, the shell test suites, `cargo test -p fastvideo-manifest -p fastvideo-deploy` and `cargo check` of fastvideo-serve `cuda,http-client` and `http-client`; the `cuda` image smoke (serve-image `images=cuda`, `debug=false`) on the new head: see the PR
+- Verification: gen-configs --check, deploy-gen and payloads tests, the shell test suites, `cargo test -p fastvideo-manifest -p fastvideo-deploy` and `cargo check` of fastvideo-serve `cuda,http-client` and `http-client`; serve-image run 46793010681 (`images=cuda`, `debug=false`, head `62133861`): `smoke ok: cuda`, 684.4 MB compressed, base-os / base-cuda / llama-server tags reused (llama-server hash unchanged)
 - Measured static sizes, kept as history: serve-cuda-static 1108.3 MB compressed with the static llama-server (serve-image run 46688768312), 1098.4 MB with CUPTI out of the static link (46709973000), 1030.1 MB with nvprune of the static cuBLAS / cuBLASLt archives to `75 80 86 89 90 90a 100 100a 103 120` (46725944887), 997.1 MB with zstd layers (46739323283); `cuda` 684.4 MB (46726388666). Offline: the +whole-archive link costs about 55 MB compressed over a plain static link of cuBLAS + cuBLASLt on a test program
 
 ### FVID · 2026-12-01 · FVID-2026-12-01-static-image-size
