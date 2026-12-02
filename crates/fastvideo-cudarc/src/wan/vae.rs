@@ -8,8 +8,9 @@ use super::weights::{self, WeightMap};
 
 pub(super) const CACHE_T: usize = 2;
 
-/// The channels-last bf16 decoder pass (WO-3b-iv B2): `FASTVIDEO_WAN_VAE_FAST=1`
-/// with `FASTVIDEO_CONV3D=igemm`. A child module so it reads the decoder's
+/// The channels-last bf16 decoder pass (WO-3b-iv B2): the default where the
+/// implicit GEMM is the served conv route, `FASTVIDEO_WAN_VAE_FAST=0` turns it
+/// off. A child module so it reads the decoder's
 /// weights in place.
 #[path = "vae_fast.rs"]
 pub mod fast;
@@ -163,7 +164,7 @@ impl CausalConv3d {
     fn igemm(&self, x: &CudaTensor) -> Result<Option<CudaTensor>> {
         // The kernel wants C_in a multiple of 8 (every Wan VAE conv but the
         // encoder's 3-channel input: the Tensor route and `conv3d`'s `auto`
-        // keep cuDNN for that one).
+        // send that one to the direct f32 kernel).
         if !crate::rt::conv::igemm_served_here() || self.weight.shape[1] % 8 != 0 {
             return Ok(None);
         }

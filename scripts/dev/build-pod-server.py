@@ -202,7 +202,7 @@ SEED_RECIPE = (
     ("cargo", "check", "--keep-going", "-p", "fastvideo-cudarc", "-p", "fastvideo-gpucheck", "-p", "fastvideo-cli",
      "--features", "fastvideo-cudarc/cuda,fastvideo-gpucheck/cuda"),
     ("cargo", "build", "--release", "--keep-going", "-p", "fastvideo-serve", "--features", "cuda,http-client"),
-    ("cargo", "build", "--release", "--keep-going", "-p", "fastvideo-gpucheck", "--features", "cuda"),
+    ("cargo", "build", "--release", "--keep-going", "-p", "fastvideo-gpucheck", "--features", "cuda,cudnn-ref"),
 )
 # Where snapshots, target dirs and CARGO_HOME live (see the docstring).
 TARGETS_ON = os.environ.get("FV_BUILD_TARGETS", "local")

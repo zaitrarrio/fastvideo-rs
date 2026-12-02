@@ -39,8 +39,10 @@
 //! boundaries and prints, per shape, the faster kernel, the margin and what
 //! [`pick`] says (docs/perf/determinism.md). `FASTVIDEO_SDPA_AUTO=timed`
 //! restores the old per-process timing (not reproducible across processes;
-//! for diagnosis only), and `FASTVIDEO_FLASH_KERNEL=v2|cudnn` still fixes the
-//! kernel outright.
+//! for diagnosis only; without `cudnn-ref` there is no cuDNN to time and it
+//! runs fwd2), and `FASTVIDEO_FLASH_KERNEL=v2` (`cudnn` in a `cudnn-ref`
+//! build, fv-gpucheck's; any other build refuses it) fixes the kernel
+//! outright.
 //!
 //! SageAttention2 (`rt::attn_sage`) is decided before this rule, per recipe
 //! and shape ([`dense_route`]): when it is on (default for `ltx-pro` on
@@ -51,6 +53,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DensePick {
     /// cuDNN's unified SDPA node (heuristic mode A, first deterministic config).
+    #[cfg(feature = "cudnn-ref")]
     Cudnn,
     /// `flash_mma_fwd2` (the 128-query double-buffered kernel).
     V2,
@@ -59,6 +62,7 @@ pub enum DensePick {
 impl DensePick {
     pub fn name(self) -> &'static str {
         match self {
+            #[cfg(feature = "cudnn-ref")]
             DensePick::Cudnn => "cudnn",
             DensePick::V2 => "flash_mma_fwd2",
         }
@@ -234,6 +238,7 @@ pub fn parse_kernel_override(v: &str) -> Option<FlashKernel> {
         "v2" => Some(FlashKernel::V2),
         "v3" => Some(FlashKernel::V3),
         "v3s" => Some(FlashKernel::V3s),
+        #[cfg(feature = "cudnn-ref")]
         "cudnn" => Some(FlashKernel::Cudnn),
         _ => None,
     }
@@ -260,6 +265,8 @@ pub enum FlashKernel {
     V3s,
     /// cuDNN's fused attention engine (`cudnn_sdpa`), bf16 output only;
     /// V2 whenever cuDNN offers no engine or the caller wants f32 out.
+    /// Only in a `cudnn-ref` build (fv-gpucheck's reference).
+    #[cfg(feature = "cudnn-ref")]
     Cudnn,
     /// `attn_dc.cu` (d = 128 on 9.0 / 10.0): tcgen05 + TMEM on B200, wgmma
     /// on H100 / H200, TMA-fed and warp-specialised; V2 anywhere else.
@@ -332,6 +339,7 @@ pub trait Probe {
     /// `FASTVIDEO_SDPA_AUTO` ([`auto_mode`]).
     fn auto_mode(&self) -> AutoMode;
     /// Whether cuDNN has an engine for a bf16 `[bh, sq, d] x [bh, sk, d]` SDPA.
+    #[cfg(feature = "cudnn-ref")]
     fn cudnn_has_plan(&self, bh: usize, sq: usize, sk: usize, d: usize) -> bool;
 }
 
@@ -465,6 +473,7 @@ pub fn flash_kernel_for(sq: usize, bh: usize, sms: usize, p: &dyn Probe) -> Flas
         "v2" => FlashKernel::V2,
         "v3" => FlashKernel::V3,
         "v3s" => FlashKernel::V3s,
+        #[cfg(feature = "cudnn-ref")]
         "cudnn" => FlashKernel::Cudnn,
         "dc" => FlashKernel::Dc,
         // auto on a 9.0 / 10.0 device: the datacenter kernel (sm_120 and
@@ -483,7 +492,10 @@ pub fn mma_kernel(dims: Option<Dims>, out_bf16: bool, p: &dyn Probe) -> MmaKerne
         return MmaKernel::Fixed(flash_kernel_for(usize::MAX, 1, 1, p));
     };
     let sms = p.sms();
+    #[cfg(not(feature = "cudnn-ref"))]
+    let _ = (sm_major, out_bf16);
     match flash_kernel_for(d.sq, d.b * d.h, sms, p) {
+        #[cfg(feature = "cudnn-ref")]
         FlashKernel::V2 if out_bf16 && cudnn_default(sm_major) && p.kernel_choice() == "auto" => {
             if p.auto_mode() == AutoMode::Timed {
                 return MmaKernel::Timed;
@@ -597,7 +609,12 @@ mod tests {
     #[test]
     fn the_h3_vae_override_parses() {
         assert_eq!(parse_kernel_override("v3s"), Some(FlashKernel::V3s));
+        #[cfg(feature = "cudnn-ref")]
         assert_eq!(parse_kernel_override("cudnn"), Some(FlashKernel::Cudnn));
+        // A build without `cudnn-ref` has no such kernel: `cudnn` is no
+        // override there (the device context refuses the knob).
+        #[cfg(not(feature = "cudnn-ref"))]
+        assert_eq!(parse_kernel_override("cudnn"), None);
         for v in ["auto", "dc", "", "V2"] {
             assert_eq!(parse_kernel_override(v), None, "{v:?}");
         }

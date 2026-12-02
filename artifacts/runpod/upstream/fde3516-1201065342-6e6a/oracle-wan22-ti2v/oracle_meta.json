@@ -1,0 +1,29 @@
+{
+  "model": "/root/upstream-weights/wan22-ti2v-5b",
+  "args": {
+    "model": "/root/upstream-weights/wan22-ti2v-5b",
+    "out": "/root/runs/upstream/fde3516-1201065342-6e6a/oracle-wan22-ti2v/dump",
+    "image": "/opt/fvrs-live/scripts/gpu/upstream/../fixtures/ti2v-beach-832x480.jpg",
+    "height": 704,
+    "width": 1280,
+    "vae_frames": 9,
+    "dit_frames": 121,
+    "timestep": 781.0,
+    "seed": 0,
+    "skip_dit": false
+  },
+  "torch": "2.12.0+cu130",
+  "diffusers": "0.42.1",
+  "vae_encode_s": 0.5465437059756368,
+  "vae_decode_s": 1.3148619830608368,
+  "vae_latent_shape": [
+    1,
+    48,
+    3,
+    44,
+    80
+  ],
+  "vae_recon_psnr_db": 41.70883560180664,
+  "t2v_dit_s": 1.9547482840716839,
+  "i2v_dit_s": 2.1194089769851416
+}

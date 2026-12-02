@@ -1,0 +1,402 @@
+{
+  "checks": [
+    {
+      "limits": {},
+      "name": "warmup",
+      "ok": true,
+      "values": {
+        "seconds": 6.315226268
+      }
+    },
+    {
+      "limits": {
+        "has_audio": true,
+        "r_frame_rate": "24/1",
+        "video_frames": 49
+      },
+      "name": "gen.mp4_frames_and_rate",
+      "ok": true,
+      "values": {
+        "audio": {
+          "channels": 2,
+          "codec_name": "aac",
+          "duration": "2.010000",
+          "sample_rate": "48000"
+        },
+        "avg_frame_rate": "24/1",
+        "ffprobe": true,
+        "has_audio": true,
+        "height": 512,
+        "path": "/fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-ltx-igemm/frames/output.mp4",
+        "r_frame_rate": "24/1",
+        "video_duration_s": 2.041667,
+        "video_frames": 49,
+        "width": 768
+      }
+    },
+    {
+      "limits": {
+        "non_finite": 0,
+        "steps": 11
+      },
+      "name": "gen.latents_finite",
+      "ok": true,
+      "values": {
+        "steps": 11
+      }
+    },
+    {
+      "limits": {
+        "frames": 49
+      },
+      "name": "gen.frames",
+      "ok": true,
+      "values": {
+        "frames": 49
+      }
+    },
+    {
+      "limits": {
+        "channels": 2,
+        "sample_rate": 48000,
+        "samples_per_channel": 96480
+      },
+      "name": "gen.wav",
+      "ok": true,
+      "values": {
+        "bytes": 385964
+      }
+    },
+    {
+      "limits": {
+        "bytes_min": 1
+      },
+      "name": "gen.mp4",
+      "ok": true,
+      "values": {
+        "bytes": 206722,
+        "path": "/fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-ltx-igemm/frames/output.mp4"
+      }
+    }
+  ],
+  "context": {
+    "benchmark_json": "/fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-ltx-igemm/benchmark.json",
+    "cuda_feature": true,
+    "device": {
+      "compute_capability": [
+        12,
+        0
+      ],
+      "free_mib": 96543,
+      "name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "spec": "cuda",
+      "total_mib": 97251
+    },
+    "diff_vae": false,
+    "guided": null,
+    "hq": null,
+    "memory_plan": {
+      "peak_gib": 44.26482981443405,
+      "phases": [
+        {
+          "gib": 44.26482981443405,
+          "phase": "text"
+        },
+        {
+          "gib": 39.14765423536301,
+          "phase": "stage1"
+        },
+        {
+          "gib": 40.86074322462082,
+          "phase": "upsample"
+        },
+        {
+          "gib": 40.71554058790207,
+          "phase": "stage2"
+        },
+        {
+          "gib": 4.869790256023407,
+          "phase": "decode"
+        }
+      ],
+      "streamed": {
+        "peak_gib": 9.636526584625244,
+        "phases": [
+          {
+            "gib": 9.636526584625244,
+            "phase": "text"
+          },
+          {
+            "gib": 4.519351005554199,
+            "phase": "stage1"
+          },
+          {
+            "gib": 7.749263942241669,
+            "phase": "upsample"
+          },
+          {
+            "gib": 6.087237358093262,
+            "phase": "stage2"
+          },
+          {
+            "gib": 4.869790256023407,
+            "phase": "decode"
+          }
+        ]
+      }
+    },
+    "mode": "fast",
+    "model_version": "2.5",
+    "mp4_probe": {
+      "audio": {
+        "channels": 2,
+        "codec_name": "aac",
+        "duration": "2.010000",
+        "sample_rate": "48000"
+      },
+      "avg_frame_rate": "24/1",
+      "ffprobe": true,
+      "has_audio": true,
+      "height": 512,
+      "path": "/fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-ltx-igemm/frames/output.mp4",
+      "r_frame_rate": "24/1",
+      "video_duration_s": 2.041667,
+      "video_frames": 49,
+      "width": 768
+    },
+    "outputs": {
+      "first_frame": "/fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-ltx-igemm/frames/frame-000.png",
+      "frames": 49,
+      "mp4": "/fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-ltx-igemm/frames/output.mp4",
+      "wav": "/fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-ltx-igemm/frames/audio.wav"
+    },
+    "peak_vram_mib": 45316,
+    "phase_memory": {
+      "dit_residency": "resident",
+      "load_used_gib": 37.4951391145587,
+      "offload": "none",
+      "phases": [
+        {
+          "end_used_gib": 38.47364220675081,
+          "peak_reserved_gib": 38.6875,
+          "peak_used_gib": 38.47364220675081,
+          "phase": "text"
+        },
+        {
+          "end_used_gib": 38.47398696001619,
+          "peak_reserved_gib": 38.71875,
+          "peak_used_gib": 38.56133399065584,
+          "phase": "stage1"
+        },
+        {
+          "end_used_gib": 38.47494826372713,
+          "peak_reserved_gib": 40.71875,
+          "peak_used_gib": 40.523559431545436,
+          "phase": "upsample"
+        },
+        {
+          "end_used_gib": 38.47494826372713,
+          "peak_reserved_gib": 39.03125,
+          "peak_used_gib": 38.80516753252596,
+          "phase": "stage2"
+        },
+        {
+          "end_used_gib": 38.45020470675081,
+          "peak_reserved_gib": 39.8125,
+          "peak_used_gib": 39.425453706644475,
+          "phase": "decode"
+        }
+      ]
+    },
+    "request": {
+      "cond_images": [],
+      "diff_vae": false,
+      "frame_rate": 24.0,
+      "height": 512,
+      "image": null,
+      "num_frames": 49,
+      "pisa_stage2": false,
+      "prompt": "A man in his thirties talking to the camera in a bright living room, medium close-up, natural expressions and hand gestures, soft window light. He says: <d>Hello, this was generated entirely in Rust.</d>",
+      "prompt_set": null,
+      "seed": 1024,
+      "sol_stage2": false,
+      "two_stage": true,
+      "width": 768
+    },
+    "sink_check": false,
+    "skip_audio_decode": false,
+    "steps": [
+      {
+        "audio_mean": -0.015445312083351845,
+        "audio_std": 1.0064783287434078,
+        "non_finite": 0,
+        "seconds": 0.11067579,
+        "step": 0,
+        "video_mean": -0.0024139078696818962,
+        "video_std": 0.9964509968265803
+      },
+      {
+        "audio_mean": -0.015826184193001074,
+        "audio_std": 0.9880812547153203,
+        "non_finite": 0,
+        "seconds": 0.107890612,
+        "step": 1,
+        "video_mean": -0.0020654245509788218,
+        "video_std": 0.9897086548065703
+      },
+      {
+        "audio_mean": -0.0033430781434564028,
+        "audio_std": 0.9872125151542976,
+        "non_finite": 0,
+        "seconds": 0.107927757,
+        "step": 2,
+        "video_mean": -0.0006057679091186618,
+        "video_std": 0.9824711847044035
+      },
+      {
+        "audio_mean": -0.006089276451544434,
+        "audio_std": 0.9728043466923993,
+        "non_finite": 0,
+        "seconds": 0.108065813,
+        "step": 3,
+        "video_mean": 0.003583360824406901,
+        "video_std": 0.9737238751523208
+      },
+      {
+        "audio_mean": 0.002976696938276291,
+        "audio_std": 0.8976003613032093,
+        "non_finite": 0,
+        "seconds": 0.108098753,
+        "step": 4,
+        "video_mean": -0.0006299628571252383,
+        "video_std": 0.9191159721338087
+      },
+      {
+        "audio_mean": 0.03789968994519144,
+        "audio_std": 0.7471569097940489,
+        "non_finite": 0,
+        "seconds": 0.107848268,
+        "step": 5,
+        "video_mean": -0.008758827290009884,
+        "video_std": 0.7787977265073415
+      },
+      {
+        "audio_mean": 0.06824844286722295,
+        "audio_std": 0.7796897818972437,
+        "non_finite": 0,
+        "seconds": 0.108140655,
+        "step": 6,
+        "video_mean": -0.016478793655724508,
+        "video_std": 0.6997544959942885
+      },
+      {
+        "audio_mean": 0.11678143342336018,
+        "audio_std": 1.1187799921708572,
+        "non_finite": 0,
+        "seconds": 0.108069639,
+        "step": 7,
+        "video_mean": -0.025509341198596217,
+        "video_std": 0.948529101966394
+      },
+      {
+        "audio_mean": 0.0177626223577296,
+        "audio_std": 0.7647418669324026,
+        "non_finite": 0,
+        "seconds": 0.282803594,
+        "step": 8,
+        "video_mean": -0.008013445950339138,
+        "video_std": 0.784859453733135
+      },
+      {
+        "audio_mean": 0.045164937591728044,
+        "audio_std": 0.8569378571677339,
+        "non_finite": 0,
+        "seconds": 0.278959861,
+        "step": 9,
+        "video_mean": -0.014655619732214594,
+        "video_std": 0.7027499256534588
+      },
+      {
+        "audio_mean": 0.07980770223280963,
+        "audio_std": 1.2502358098039847,
+        "non_finite": 0,
+        "seconds": 0.27893263,
+        "step": 10,
+        "video_mean": -0.023062285864614836,
+        "video_std": 0.9130625218553087
+      }
+    ],
+    "text": {
+      "cache": "hit",
+      "cache_dir": "/root/.cache/fastvideo/ltx2-text",
+      "key": "8bb1bfa464c3c0352081dadc5e728d724c95ea92353eaa9b74a0672b448c878d",
+      "mode": "cache",
+      "seconds": 0.054787381,
+      "text_weights": null,
+      "tokens": 48
+    },
+    "timings": {
+      "decode_audio_s": 0.143521203,
+      "decode_video_s": 0.256259419,
+      "denoise_s": 2.1538412630000003,
+      "generate_s": 2.635198346,
+      "image_s": 0.0,
+      "load_s": 5.770362495,
+      "stage1_s": 0.873946925,
+      "stage2_s": 0.845939292,
+      "step_s": [
+        0.11067579,
+        0.107890612,
+        0.107927757,
+        0.108065813,
+        0.108098753,
+        0.107848268,
+        0.108140655,
+        0.108069639,
+        0.282803594,
+        0.278959861,
+        0.27893263
+      ],
+      "text_s": 0.054787381,
+      "upsample_s": 0.433955046,
+      "video_encode_s": 0.055869119,
+      "video_push_s": 0.051542643,
+      "video_rgb_s": 0.0033155730021480023,
+      "video_vae_s": 0.14725542270392175,
+      "video_wait_s": 0.196172518,
+      "wall_s": 14.721051114,
+      "warm": true,
+      "write_s": 0.015202782,
+      "writer": {
+        "active_at_spawn": 0,
+        "buffer_budget_gib": 87.09075546264648,
+        "buffered_peak_gib": 0.0538330078125,
+        "ffmpeg_feed_s": 0.07355424799999999,
+        "frames": 49,
+        "png_deferred": 49,
+        "png_gib": 0.019498182460665703,
+        "png_inline": 0,
+        "png_mode": "deferred",
+        "png_s": 0.015130744,
+        "video_tail_s": 0.055867167
+      }
+    },
+    "tokens": {
+      "audio": 51,
+      "prompt": 48,
+      "video": 2688
+    },
+    "two_stage": true,
+    "video_vae": {
+      "decoder": "conv_vae"
+    }
+  },
+  "elapsed_s": 15.057800749,
+  "env": {
+    "FASTVIDEO_CONV1D": "igemm"
+  },
+  "error": null,
+  "git_sha": null,
+  "stage": "ltx2",
+  "status": "pass"
+}

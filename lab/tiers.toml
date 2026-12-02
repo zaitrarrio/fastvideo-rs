@@ -211,7 +211,7 @@ container_disk_gb = 120
 weights = "volume+r2"
 preflight = ["fasth3-8step", "fasth3-4step-vsa", "fasth3-4step-dense", "sol-h3", "sol-h3-spark", "ltx25-two-stage"]
 tae = true
-cells = ["convgate-ltx-1080p20s", "convgate-wan22-704p"]
+cells = ["convgate-ltx-1080p20s", "convgate-audio", "convgate-wan22-704p"]
 
 # fv-lab's own tier (FV_LAB_OWN): the convgate Wan cell alone on a pod with no
 # volume (weights "r2", docs/adr/0019-fv-lab.md §16.11; owner 2026-11-30): its
@@ -232,11 +232,11 @@ image = "runtime"
 max_usd_per_hr = 3.0
 wall_cap_s = 7200
 cell_timeout_s = 3600
-container_disk_gb = 160
+container_disk_gb = 200
 weights = "r2"
 preflight = []
 tae = false
-cells = ["convgate-ltx-1080p20s", "convgate-wan22-704p"]
+cells = ["convgate-ltx-1080p20s", "convgate-audio", "convgate-wan22-704p"]
 
 # Was runpod-matrix.sh `precision`, its default mode (retired, ADR-0019 §10). Its FV_PRECISION_ARM=ltx-nvfp4 mode is the `precision-nvfp4` tier (§12).
 [[tier]]

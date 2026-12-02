@@ -807,7 +807,8 @@ at every store), each at the same distance from cuDNN.
 ### What B leaves open
 
 - **The oracle decision point** (the WO's B2 gate against the Wan 2.2
-  oracle, 65.7 dB / rel-L2 1.8e-3 with `--exact`): not run. The
+  oracle, 65.7 dB / rel-L2 1.8e-3 with `--exact`): run 2026-12-01, see
+  "The Wan 2.2 oracle" under WO-3c below: **63.97 dB** with the pass. The
   `wan-wan22-ti2v-oracle` cell needs the Diffusers reference dump served
   from an upstream pod (`FV_ORACLE_URL`) and the `wan` tier runs on the EU
   volume, which had no capacity all day; about an hour of two pods. The
@@ -1147,3 +1148,90 @@ the Wan pair 57.6214 dB), so the flip changes the default and nothing
 else. `FASTVIDEO_WAN_VAE_FAST` stays its own knob: `auto` does not turn on
 the channels-last pass (the `fast` arm's bytes differ from `auto`'s as they
 did from `igemm`'s in B2).
+
+## WO-3c: the small kernels and the GEMM-shaped convs (2026-12-01, PR #273)
+
+The remaining cuDNN conv call sites moved in-tree (worker, branch
+`claude/adr24-step3c`): `rt/kernels/conv_direct.cu` (a direct N-D
+cross-correlation, groups incl. depthwise, dilation, stride, zero pad, f32
+FMA in the host twins' sum order, one output per thread, one output
+channel's filter in shared memory when it fits; its transposed form as a
+gather per output sample, so no atomics), the k = s patch embeds as
+space-to-depth plus the shared-left cuBLAS GEMM, and the 1-D routing
+(`rt/conv_direct.rs`: pointwise → GEMM, dense C ≥ 256 → the implicit GEMM
+with D = H = 1 or the direct kernel per `FASTVIDEO_CONV1D`, the rest
+direct). `CudaTensor::{conv1d, conv_transpose1d, conv2d_groups,
+conv3d_groups}`, the patch embeds in `conv_nd`, ESRGAN's forced-FMA convs
+and LPIPS's convs name no `cudnn_*` route any more; `conv3d` under `igemm`
+sends a C_in not a multiple of 8 (an encoder's 3 → C) to the direct kernel.
+
+### The kernel rows (`rtx6000/69126fa-12010631`, exact mode, 126 / 126)
+
+Groups `gemm`, `conv`, `esrgan`, `determinism` on one RTX PRO 6000, every
+check passing against the host references at the `op` tolerance (1e-5):
+
+| row | rel-L2 vs host |
+|---|---|
+| `patch_conv_wan` ([3072, 48, 2, 2] on the Wan patch embed), `patch_conv_h3` | 1.5e-7, 7.0e-7 |
+| `conv_direct_2d_{s2_p1, dil2, groups4, depthwise_s2}` | 0.7-1.3e-7 |
+| `conv_direct_3d_{depthwise_t, groups2_s2}` | 0.5-1.8e-7 |
+| `conv1d_{resblock_d3, downsample_depthwise, grouped, pointwise_gemm}` | 0.7-3.7e-7 |
+| `conv1d_dense_c256_{k7_d3, k3_s2}` (the direct route in exact mode) | 5.0-7.6e-7 |
+| `conv_transpose1d_{upsample_x5, upsample_x2, upsample_depthwise, dilated}` | 0.5-2.9e-7 |
+| `determinism_conv_transpose1d` | 0 mismatches over 3 repeats |
+| `esrgan_tiny_x{4,3,2}_device_vs_host`, `esrgan_pack_*` | byte-exact (`esrgan_real_*` skipped: no weights on the kernels pod) |
+
+### The audio gate (`convgate-r2/69126fa-1201063231-7eba`, the `convgate-audio` cell)
+
+The work order routed the dense 1-D convs (the vocoders' residual stacks,
+1536 and 1024 channels, k 3 / 7 / 11, dilated) to the bf16 implicit GEMM
+and gated audio at SNR ≥ 60 dB "f32 FMA both sides": those two lines
+disagree, and the gate decides. The cell runs LTX-2.5 (768x512x49, two-stage,
+2 s of audio) and FastH3 4-step VSA (832x480, 5 s) once each under
+`FASTVIDEO_CONV1D=direct` and `=igemm`, in fast mode; the frames compared
+by fv-lab, the waveforms fetched from the pod and compared off it:
+
+| path | frames direct vs igemm | waveform SNR, igemm vs direct | max abs diff | audio decode, direct / igemm |
+|---|---|---|---|---|
+| LTX-2.5 vocoder (SnakeBeta + BWE) | 98 / 98 byte-identical | **31.0 dB** | 5.9e-2 (signal rms 0.23) | 0.24 s / 0.14 s (the clip's decode 0.51 / 0.40 s) |
+| H3 audio VAE | 248 / 248 byte-identical | **53.2 dB** | 9.4e-3 (signal rms 0.16) | 0.238 s / 0.144 s |
+
+The bf16 operands cost 29 dB on the LTX vocoder (its 1536-channel k = 11
+stacks run many convs in series, each rounding the activations to bf16)
+and 7 dB on H3; both land under the gate. The direct f32 kernel buys that
+back for about 0.1 s a clip (0.5 s on a 20 s LTX clip, about 1 % of its
+decode), and its result is the cuDNN f32 route's precision class (the
+device-vs-host rows above at 1e-7 rel-L2: sum order only). So
+`FASTVIDEO_CONV1D=auto` serves `direct` and `igemm` stays opt-in, until an
+audio gate that accepts bf16 operands says otherwise (owner's call; the
+cell is in both convgate tiers for it). The video paths read none of this:
+the frames are the same bytes under either arm.
+
+### The Wan 2.2 oracle (B2's decision point)
+
+The first live run of the `wan-oracle-r2` tier (two pods, PR #267's
+branch, image `571a476`, 2026-12-01) ran the arms under
+`FASTVIDEO_CONV3D=igemm` to reach the channels-last pass, and the oracle
+stage's encoder conv (C_in = 12 after patchify) refused the forced route
+(`C_in = 12 is not a multiple of 8`): under `auto` since the flip it falls
+to cuDNN (and to `conv_direct` under WO-3c). The rerun on the merged
+branch (`fde3516`: main's `auto` flip, `FASTVIDEO_WAN_VAE_FAST=1` alone;
+`wan-oracle-r2/fde3516-1201065342-a2ee`, upstream pod
+`upstream/fde3516-1201065342-6e6a`), the channels-last bf16 decoder pass
+confirmed in the log, against the Diffusers reference:
+
+| check | ours vs the reference | gate |
+|---|---|---|
+| `vae_decode` (the B2 pass: `auto` convs = igemm, bf16 residency) | **63.97 dB**, rel-L2 2.18e-3, cosine 0.9999976, 0.55 s | ≥ 40 dB |
+| `vae_encode` (cuDNN f32 for the 12-channel conv_in under `auto`) | rel-L2 5.46e-3 | ≤ 1e-2 |
+| `t2v_dit_out` / `i2v_dit_out` | rel-L2 2.65e-2 / 1.47e-2 | ≤ 5e-2 |
+| `taehv_vs_vae_decode` | 35.5 dB (TAE, informational) | |
+
+Against the cuDNN f32 `--exact` figure B carried (65.7 dB / rel-L2
+1.8e-3), the fast pass costs 1.7 dB at the oracle, 24 dB above the gate,
+with the decode at 0.45× cuDNN's time (B2). The tensor-diff arm
+(`wan5b-oracle-diff`, `compare-dumps`) passed with no common tensors to
+compare (the oracle arm's dump held none of the reference's names), so
+the module numbers above are the record. The residency decision
+(`FASTVIDEO_WAN_VAE_FAST` on by default) is the owner's; the numbers say
+the pass is within the oracle's gate by a wide margin.

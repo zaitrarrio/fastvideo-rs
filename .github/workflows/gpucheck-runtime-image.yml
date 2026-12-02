@@ -145,7 +145,7 @@ jobs:
             . /etc/fastvideo/cuda-13.pins; . /etc/fastvideo/cuda-13-runtime.pins
             bad() { echo "FAIL: $*"; exit 1; }
             # The pinned CUDA libraries (no dpkg metadata: they are copied in,
-            # docker/gpucheck.Dockerfile base-cuda), at the pinned versions.
+            # docker/gpucheck.Dockerfile base-cuda and cudnn-libs), at the pinned versions.
             for lib in "$CUDA_NVRTC_SONAME" "$CUDA_CUBLAS_SONAME" "$CUDA_CUBLASLT_SONAME" "$CUDA_CUDNN_SONAME" "$CUDA_CUPTI_SONAME" "$CUDA_CUDART_SONAME" \
                        libcudnn_graph.so.9 libcudnn_ops.so.9 libcudnn_cnn.so.9 libcudnn_heuristic.so.9 \
                        libcudnn_engines_precompiled.so.9 libcudnn_engines_runtime_compiled.so.9 libcudnn_engines_tensor_ir.so.9; do

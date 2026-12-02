@@ -540,13 +540,13 @@ fn every_cell_file_belongs_to_exactly_one_tier() {
     // (§22, S2) is FV_PROMPTS=scripts/gpu/prompts-hd5.json runpod-matrix.sh
     // hd, whose 10 s arms that setting does not reach: it shares exactly hd's
     // `hd-10s`. And `convgate-r2` (ADR-0019 §16.11) is the convgate tier's
-    // two cells on a pod with no volume (the Wan cell since 4f26e92, the LTX
-    // cell since WO-3b-v K0): it shares exactly `convgate-ltx-1080p20s` and
-    // `convgate-wan22-704p`. And `wan-oracle-r2` (ADR-0019 §24, owner
-    // 2026-12-01) is the wan tier's two module-parity oracle cells alone on
-    // a pod with no volume, in any data centre: it shares exactly
-    // `wan-wan22-ti2v-oracle` and `wan-fastwan22-ti2v-oracle`. No other tier
-    // shares any.
+    // cells on a pod with no volume (the Wan cell since 4f26e92, the LTX
+    // cell since WO-3b-v K0, the audio cell since WO-3c): it shares exactly
+    // `convgate-ltx-1080p20s`, `convgate-wan22-704p` and `convgate-audio`.
+    // And `wan-oracle-r2` (ADR-0019 §24, owner 2026-12-01) is the wan tier's
+    // two module-parity oracle cells alone on a pod with no volume, in any
+    // data centre: it shares exactly `wan-wan22-ti2v-oracle` and
+    // `wan-fastwan22-ti2v-oracle`. No other tier shares any.
     let lab = Lab::load(&repo_root()).expect("lab/ parses");
     let cells = |t: &str| -> Vec<&str> {
         lab.tier(t)
@@ -581,8 +581,12 @@ fn every_cell_file_belongs_to_exactly_one_tier() {
     let convgate_r2 = cells("convgate-r2");
     assert_eq!(
         convgate_r2,
-        ["convgate-ltx-1080p20s", "convgate-wan22-704p"],
-        "convgate-r2: convgate's two cells"
+        [
+            "convgate-ltx-1080p20s",
+            "convgate-audio",
+            "convgate-wan22-704p"
+        ],
+        "convgate-r2: convgate's three cells"
     );
     for c in &convgate_r2 {
         assert!(

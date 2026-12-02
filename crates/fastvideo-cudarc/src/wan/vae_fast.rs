@@ -27,9 +27,12 @@
 //! * the mid attention block (latent resolution) runs the existing f32
 //!   `AttentionBlock::forward` between two layout conversions.
 //!
-//! `FASTVIDEO_WAN_VAE_FAST=1` with `FASTVIDEO_CONV3D=igemm` takes this pass
-//! (default off until the gates pass; bf16 residency between convs is the
-//! work order's decision point). Everything else keeps the f32 decoder.
+//! The pass is the default wherever the implicit GEMM is the served conv
+//! route (`FASTVIDEO_CONV3D=auto` on sm_90+, or `igemm`); owner decision
+//! 2026-12-01 on the oracle gate (63.97 dB against the Diffusers reference,
+//! `docs/perf/2026-11-25-conv-routes.md` "The Wan 2.2 oracle").
+//! `FASTVIDEO_WAN_VAE_FAST=0` keeps the f32 NCDHW decoder; so does any conv
+//! route other than the implicit GEMM.
 
 use super::CACHE_T;
 
@@ -43,11 +46,11 @@ pub mod flags {
     pub const SILU: i32 = 32;
 }
 
-/// `FASTVIDEO_WAN_VAE_FAST=1`: the channels-last decoder pass (with
-/// `FASTVIDEO_CONV3D=igemm`); default off.
+/// `FASTVIDEO_WAN_VAE_FAST`: the channels-last decoder pass (where the
+/// implicit GEMM is the served conv route); default on, `0` turns it off.
 pub fn enabled() -> bool {
     static ON: crate::rt::envflag::CachedBool = crate::rt::envflag::CachedBool::new();
-    ON.get_or_init(|| crate::rt::envflag::bool_flag("FASTVIDEO_WAN_VAE_FAST", false))
+    ON.get_or_init(|| crate::rt::envflag::bool_flag("FASTVIDEO_WAN_VAE_FAST", true))
 }
 
 /// Plain-Rust twins of the `wan_*` kernels (what their checks compare them
@@ -972,9 +975,10 @@ mod device {
         None
     }
 
-    /// Whether the pass runs this decoder: the knob (`FASTVIDEO_WAN_VAE_FAST=1`
-    /// and `FASTVIDEO_CONV3D=igemm`), a device, and a supported graph; the
-    /// decision is logged once per process.
+    /// Whether the pass runs this decoder: the knob (on unless
+    /// `FASTVIDEO_WAN_VAE_FAST=0`), the implicit GEMM as the served conv
+    /// route, a device, and a supported graph; the decision is logged once
+    /// per process.
     pub(in crate::wan::vae) fn active(dec: &Decoder) -> bool {
         if !super::enabled() {
             return false;
@@ -992,7 +996,7 @@ mod device {
                 crate::rt::log::info_once(
                     &LOGGED,
                     format_args!(
-                        "wan vae: channels-last bf16 decoder pass (FASTVIDEO_WAN_VAE_FAST=1)"
+                        "wan vae: channels-last bf16 decoder pass (FASTVIDEO_WAN_VAE_FAST, on by default)"
                     ),
                 );
                 true
@@ -1001,7 +1005,7 @@ mod device {
                 crate::rt::log::info_once(
                     &LOGGED,
                     format_args!(
-                        "wan vae: f32 NCDHW decoder (FASTVIDEO_WAN_VAE_FAST=1 not taken: {w})"
+                        "wan vae: f32 NCDHW decoder (the channels-last pass is not taken: {w})"
                     ),
                 );
                 false
@@ -1550,10 +1554,7 @@ mod tests {
         for ch in 0..c {
             assert_eq!(nhwc[ch], bf16::from_f32(x[ch * t * p]));
         }
-        assert_eq!(
-            nhwc[(1 * p + 2) * c + 1],
-            bf16::from_f32(x[(1 * t + 1) * p + 2])
-        );
+        assert_eq!(nhwc[(p + 2) * c + 1], bf16::from_f32(x[(t + 1) * p + 2]));
         let back = host::nhwc_to_ncdhw(&nhwc, c, t, p);
         assert_eq!(back, tof(&bf(&x)));
     }
@@ -1595,8 +1596,8 @@ mod tests {
         let g1 = host::upsample(&x, None, t, h, w, c, 1);
         assert_eq!(g1.len(), t * 4 * p * c);
         assert_eq!(
-            g1[((1 * 2 * h + 3) * 2 * w + 5) * c + 2],
-            x[((1 * h + 1) * w + 2) * c + 2]
+            g1[((2 * h + 3) * 2 * w + 5) * c + 2],
+            x[((h + 1) * w + 2) * c + 2]
         );
     }
 

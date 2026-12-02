@@ -1,0 +1,39 @@
+[06:32:34] [convgate-r2] matrix start image=1e2fff0b0ddabeef
+GPU 0: NVIDIA RTX PRO 6000 Blackwell Server Edition (UUID: GPU-57223dac-3338-119e-226f-82a9d8eb2d5d)
+NVIDIA RTX PRO 6000 Blackwell Server Edition, 97887 MiB, 595.112.07
+[06:32:34] [convgate-r2] pod memory: cgroup v2 /sys/fs/cgroup, limit 179290 MiB, oom_kills 0
+[06:32:34] [convgate-r2] weights /fvscratch/weights: no volume (weights r2); 3 R2 trees (275.98 GB) fetched before the arms that read them, at most 150.86 GB on the container disk at once
+[06:32:34] [convgate-r2] skip convgate-ltx-1080p20s-cudnn (not in FV_CELLS)
+[06:32:34] [convgate-r2] skip convgate-ltx-1080p20s-igemm (not in FV_CELLS)
+[06:32:34] [convgate-r2] skip convgate-ltx-1080p20s-auto (not in FV_CELLS)
+[06:32:34] [convgate-r2] skip compare convgate-ltx-1080p20s-cudnn--convgate-ltx-1080p20s-igemm (frames missing)
+[06:32:34] [convgate-r2] skip compare convgate-ltx-1080p20s-cudnn--convgate-ltx-1080p20s-auto (frames missing)
+[06:32:34] [convgate-r2] r2: no python3 in the image: apt-get install python3 (r2-apt.log)
+[06:32:38] [convgate-r2] r2 convgate-audio-ltx-direct: fetch ltx25@426936f8b22dc28e4def61e515478b0b7e4a53cc (125.12 GB) into /fvscratch/weights
+[06:34:09] [convgate-r2] r2 convgate-audio-ltx-direct: weights ready: 1 tree(s), 125.12 GB fetched in 89.7s (1395 MB/s); retries 0, bad parts 3, resumed parts 0, slow restarts 78
+[06:34:10] [convgate-r2] ▶ convgate-audio-ltx-direct  env FASTVIDEO_CONV1D=direct /opt/fastvideo-rs/target/release/fv-gpucheck --mode fast ltx2 gen --model-version 2.5 --weights /fvscratch/weights/ltx25 --dit /fvscratch/weights/ltx25 --height 512 --width 768 --num-frames 49 --dense-stage2 --prompt A man in his thirties talking to the camera in a bright living room, medium close-up, natural expressions and hand gestures, soft window light. He says: <d>Hello, this was generated entirely in Rust.</d> --seed 1024 --two-stage --text streamed --warm --clip /fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-ltx-direct/frames  (wall cap 1400s; 0=none)
+[06:34:31] [convgate-r2] ok convgate-audio-ltx-direct  21s  
+[06:34:31] [convgate-r2] ram convgate-audio-ltx-direct: ram 34412 MiB of 179290 MiB, oom_kills 0
+[06:34:33] [convgate-r2] ▶ convgate-audio-ltx-igemm  env FASTVIDEO_CONV1D=igemm /opt/fastvideo-rs/target/release/fv-gpucheck --mode fast ltx2 gen --model-version 2.5 --weights /fvscratch/weights/ltx25 --dit /fvscratch/weights/ltx25 --height 512 --width 768 --num-frames 49 --dense-stage2 --prompt A man in his thirties talking to the camera in a bright living room, medium close-up, natural expressions and hand gestures, soft window light. He says: <d>Hello, this was generated entirely in Rust.</d> --seed 1024 --two-stage --text streamed --warm --clip /fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-ltx-igemm/frames  (wall cap 1377s; 0=none)
+[06:34:48] [convgate-r2] ok convgate-audio-ltx-igemm  15s  
+[06:34:48] [convgate-r2] ram convgate-audio-ltx-igemm: ram 32320 MiB of 179290 MiB, oom_kills 0
+[06:34:49] [convgate-r2] r2 convgate-audio-h3-direct: drop ltx25 (125.12 GB)
+[06:34:49] [convgate-r2] r2 convgate-audio-h3-direct: fetch FastH3-4-step-Preview-v1-LoRA@f509e629374cac104e7f62daecce6d1488a3041d h3-base@42ed227ee7df40d41602854ae760620d6eb651fe (150.86 GB) into /fvscratch/weights
+[06:37:50] [convgate-r2] r2 convgate-audio-h3-direct: weights ready: 2 tree(s), 150.86 GB fetched in 179.2s (842 MB/s); retries 0, bad parts 1, resumed parts 0, slow restarts 493
+[06:37:50] [convgate-r2] ▶ convgate-audio-h3-direct  env FASTVIDEO_CONV1D=direct /opt/fastvideo-rs/target/release/fv-gpucheck --mode fast h3 gen --weights /fvscratch/weights/h3-base --h3-recipe 4step-vsa --height 480 --width 832 --adaln-cache /fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-h3-adaln.cache --clip-dir /fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-h3-direct/frames --prompt A man in his thirties talking to the camera in a bright living room, medium close-up, natural expressions and hand gestures, soft window light. He says: <d>Hello, this was generated entirely in Rust.</d> --seconds 5 --seed 1024 --text-encoder streamed --text-cache /fvscratch/h3-text-cache --text-weights /fvscratch/weights/h3-base --warm  (wall cap 1180s; 0=none)
+[06:38:32] [convgate-r2] ok convgate-audio-h3-direct  41s  /fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-h3-direct/stderr.log:[INFO] h3/timings {"audio_decode_s":0.237611262,"decode_s":2.263985486,"denoise_s":6.242938347,"load_s":18.545732694,"peak_mib":38630,"refine_s":0.000453859,"step_s":[1.591732666015625,1.5484265136718751,1.550488525390625,1.5520543212890625],"text_cache":"hit","text_encoder":"cache","text_s":0.182294588,"total_s":8.767600503,"video_decode_s":2.026374224,"video_encode_s":0.049492968,"video_push_s":0.000032368,"video_rgb_s":0.04008905099761516,"video_vae_s":1.9690258148014546,"video_wait_s":0.159251543,"warm":true,"write_s":0.038537111}
+[06:38:32] [convgate-r2] ram convgate-audio-h3-direct: ram 85256 MiB of 179290 MiB, oom_kills 0
+[06:38:33] [convgate-r2] ▶ convgate-audio-h3-igemm  env FASTVIDEO_CONV1D=igemm /opt/fastvideo-rs/target/release/fv-gpucheck --mode fast h3 gen --weights /fvscratch/weights/h3-base --h3-recipe 4step-vsa --height 480 --width 832 --adaln-cache /fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-h3-adaln.cache --clip-dir /fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-h3-igemm/frames --prompt A man in his thirties talking to the camera in a bright living room, medium close-up, natural expressions and hand gestures, soft window light. He says: <d>Hello, this was generated entirely in Rust.</d> --seconds 5 --seed 1024 --text-encoder streamed --text-cache /fvscratch/h3-text-cache --text-weights /fvscratch/weights/h3-base --warm  (wall cap 1137s; 0=none)
+[06:39:08] [convgate-r2] ok convgate-audio-h3-igemm  35s  /fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-h3-igemm/stderr.log:[INFO] h3/timings {"audio_decode_s":0.143748985,"decode_s":2.189678755,"denoise_s":6.278599044,"load_s":16.830408985,"peak_mib":38628,"refine_s":0.000489382,"step_s":[1.5952381591796876,1.5602332763671876,1.5612877197265624,1.561572265625],"text_cache":"hit","text_encoder":"cache","text_s":0.18386535,"total_s":8.7352641,"video_decode_s":2.04592977,"video_encode_s":0.060714181,"video_push_s":0.000026461000000000003,"video_rgb_s":0.04219621899848181,"video_vae_s":1.9772965682446955,"video_wait_s":0.16063816,"warm":true,"write_s":0.042287264}
+[06:39:08] [convgate-r2] ram convgate-audio-h3-igemm: ram 84590 MiB of 179290 MiB, oom_kills 0
+[06:39:08] [convgate-r2] compare convgate-audio-ltx-direct--convgate-audio-ltx-igemm exit=0 "psnr_mean":null 
+[06:39:08] [convgate-r2] compare convgate-audio-h3-direct--convgate-audio-h3-igemm exit=0 "psnr_mean":null 
+[06:39:08] [convgate-r2] skip convgate-wan22-704p-cudnn (not in FV_CELLS)
+[06:39:08] [convgate-r2] skip convgate-wan22-704p-igemm (not in FV_CELLS)
+[06:39:08] [convgate-r2] skip convgate-wan22-704p-fast (not in FV_CELLS)
+[06:39:08] [convgate-r2] skip convgate-wan22-704p-auto (not in FV_CELLS)
+[06:39:08] [convgate-r2] skip compare convgate-wan22-704p-cudnn--convgate-wan22-704p-igemm (frames missing)
+[06:39:08] [convgate-r2] skip compare convgate-wan22-704p-cudnn--convgate-wan22-704p-fast (frames missing)
+[06:39:08] [convgate-r2] skip compare convgate-wan22-704p-cudnn--convgate-wan22-704p-auto (frames missing)
+[06:39:08] [convgate-r2] matrix done
+matrix_exit=0

@@ -1,0 +1,16 @@
+{
+  "id": "8avi7mtquuqicv",
+  "name": "fv-lab-wan-oracle-r2-fde3516-1201065342-a2ee",
+  "family": "wan-oracle-r2",
+  "tag": "fde3516-1201065342-a2ee",
+  "sha": "fde3516",
+  "image": "ghcr.io/zaitrarrio/fastvideo-rs-runtime@sha256:d370030597bbfaadca81844549ca16fed7efbd333b7c9aec5b726ed993f1fe7f",
+  "url": "https://8avi7mtquuqicv-8000.proxy.runpod.net",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "usd_per_hr": 2.69,
+  "created_at": 1796108352.6258738,
+  "cap_s": 2100,
+  "min_ram_gb": 64,
+  "memory_gb": 188.0,
+  "vcpus": 28.0
+}

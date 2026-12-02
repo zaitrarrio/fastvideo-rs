@@ -17,6 +17,7 @@
 
 use super::*;
 use fastvideo_cudarc::rt::attn::FlashKernel;
+#[cfg(feature = "cudnn-ref")]
 use fastvideo_cudarc::rt::cudnn_sdpa::{self, SdpaGraph};
 use half::bf16;
 
@@ -159,60 +160,63 @@ pub(super) fn parity(c: &mut Ctx<'_>) -> StageResult<()> {
                 c.cmp(&format!("flash3s_{tag}_vs_f32"), &v3s, &want, 1e-2)?;
             }
         }
-        // cuDNN, every graph: vs the f32 reference and vs fwd2's bf16 output.
-        let (q16, k16, v16) = (
-            qt.quantize_bf16()?,
-            kt.quantize_bf16()?,
-            vt.quantize_bf16()?,
-        );
-        let (qs, ks, vs) = (
-            q16.device_slice_bf16()
-                .ok_or_else(|| anyhow::anyhow!("bf16 q"))?,
-            k16.device_slice_bf16()
-                .ok_or_else(|| anyhow::anyhow!("bf16 k"))?,
-            v16.device_slice_bf16()
-                .ok_or_else(|| anyhow::anyhow!("bf16 v"))?,
-        );
-        let v2_16 = run(FlashKernel::V2, true)?;
-        for graph in SdpaGraph::ALL {
-            match cudnn_sdpa::plan_for_graph(graph, 0, bh, sq, sk, d) {
-                Ok(plan) => {
-                    let mut o16 = unsafe { dev.stream.alloc::<bf16>(bh * sq * d) }?;
-                    cudnn_sdpa::execute(&plan, qs, ks, vs, &mut o16, scale)?;
-                    let got: Vec<f32> = dev
-                        .stream
-                        .memcpy_dtov(&o16)?
-                        .iter()
-                        .map(|x| x.to_f32())
-                        .collect();
-                    let dd = diff(&got, &v2_16);
-                    if graph == SdpaGraph::Softmax {
-                        // Known broken on cuDNN 9.26 / sm_120 (inf / NaN output);
-                        // not in `auto`, recorded rather than gated.
-                        c.report.note(
-                            format!("cudnn_softmax_{tag}_vs_flash2_bf16"),
-                            json!({"diff": dd.to_json(), "vs_f32": diff(&got, &want).to_json(),
-                                   "plan": plan.info, "used_by_auto": false}),
-                        );
-                        continue;
+        #[cfg(feature = "cudnn-ref")]
+        {
+            // cuDNN, every graph: vs the f32 reference and vs fwd2's bf16 output.
+            let (q16, k16, v16) = (
+                qt.quantize_bf16()?,
+                kt.quantize_bf16()?,
+                vt.quantize_bf16()?,
+            );
+            let (qs, ks, vs) = (
+                q16.device_slice_bf16()
+                    .ok_or_else(|| anyhow::anyhow!("bf16 q"))?,
+                k16.device_slice_bf16()
+                    .ok_or_else(|| anyhow::anyhow!("bf16 k"))?,
+                v16.device_slice_bf16()
+                    .ok_or_else(|| anyhow::anyhow!("bf16 v"))?,
+            );
+            let v2_16 = run(FlashKernel::V2, true)?;
+            for graph in SdpaGraph::ALL {
+                match cudnn_sdpa::plan_for_graph(graph, 0, bh, sq, sk, d) {
+                    Ok(plan) => {
+                        let mut o16 = unsafe { dev.stream.alloc::<bf16>(bh * sq * d) }?;
+                        cudnn_sdpa::execute(&plan, qs, ks, vs, &mut o16, scale)?;
+                        let got: Vec<f32> = dev
+                            .stream
+                            .memcpy_dtov(&o16)?
+                            .iter()
+                            .map(|x| x.to_f32())
+                            .collect();
+                        let dd = diff(&got, &v2_16);
+                        if graph == SdpaGraph::Softmax {
+                            // Known broken on cuDNN 9.26 / sm_120 (inf / NaN output);
+                            // not in `auto`, recorded rather than gated.
+                            c.report.note(
+                                format!("cudnn_softmax_{tag}_vs_flash2_bf16"),
+                                json!({"diff": dd.to_json(), "vs_f32": diff(&got, &want).to_json(),
+                                       "plan": plan.info, "used_by_auto": false}),
+                            );
+                            continue;
+                        }
+                        c.cmp(
+                            &format!("cudnn_{}_{tag}_vs_f32", graph.name()),
+                            &got,
+                            &want,
+                            1e-2,
+                        )?;
+                        c.report.check(
+                            format!("cudnn_{}_{tag}_vs_flash2_bf16", graph.name()),
+                            dd.within(1e-2),
+                            json!({"diff": dd.to_json(), "plan": plan.info, "configs": plan.configs}),
+                            json!({"rel_l2": 1e-2}),
+                        )?;
                     }
-                    c.cmp(
-                        &format!("cudnn_{}_{tag}_vs_f32", graph.name()),
-                        &got,
-                        &want,
-                        1e-2,
-                    )?;
-                    c.report.check(
-                        format!("cudnn_{}_{tag}_vs_flash2_bf16", graph.name()),
-                        dd.within(1e-2),
-                        json!({"diff": dd.to_json(), "plan": plan.info, "configs": plan.configs}),
-                        json!({"rel_l2": 1e-2}),
-                    )?;
+                    Err(e) => c.report.note(
+                        format!("cudnn_{}_{tag}_no_plan", graph.name()),
+                        json!({"error": e}),
+                    ),
                 }
-                Err(e) => c.report.note(
-                    format!("cudnn_{}_{tag}_no_plan", graph.name()),
-                    json!({"error": e}),
-                ),
             }
         }
     }
@@ -237,6 +241,7 @@ pub(super) fn bench(c: &mut Ctx<'_>) -> StageResult<()> {
         return Ok(());
     }
     let only = std::env::var("FV_ATTN_BENCH_SHAPES").unwrap_or_default();
+    #[cfg(feature = "cudnn-ref")]
     let cfgs = std::env::var("FV_CUDNN_BENCH_CFGS")
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
@@ -289,36 +294,39 @@ pub(super) fn bench(c: &mut Ctx<'_>) -> StageResult<()> {
         let v3s_diff = diff(&to_f32(&bits["v3s"]), &to_f32(&bits["v2"]));
         row.insert("v3_bit_mismatches_first_heads".into(), json!(v3_bad));
         row.insert("v3s_vs_v2_first_heads".into(), v3s_diff.to_json());
-        let scale = 1.0 / (D as f32).sqrt();
-        let mut out16 = unsafe { dev.stream.alloc::<bf16>(n) }?;
-        for graph in SdpaGraph::ALL {
-            let mut g = serde_json::Map::new();
-            for cfg in 0..cfgs {
-                match cudnn_sdpa::plan_for_graph(graph, cfg, bh, tokens, tokens, D) {
-                    Ok(plan) => {
-                        let s = median3(&mut || {
-                            cudnn_sdpa::execute(&plan, &q, &k, &v, &mut out16, scale)?;
-                            Ok(())
-                        })?;
-                        let got = dev.stream.memcpy_dtov(&out16.slice(0..cmp_n))?;
-                        let got: Vec<f32> = got.iter().map(|x| x.to_f32()).collect();
-                        let dd = diff(&got, &to_f32(&bits["v2"]));
-                        g.insert(
-                            format!("cfg{cfg}"),
-                            json!({"ms": s * 1e3, "tflops": flops / s / 1e12, "plan": plan.info,
-                                   "configs": plan.configs, "vs_v2_first_heads": dd.to_json()}),
-                        );
-                    }
-                    Err(e) => {
-                        g.insert(format!("cfg{cfg}"), json!({"error": e}));
-                        break;
+        #[cfg(feature = "cudnn-ref")]
+        {
+            let scale = 1.0 / (D as f32).sqrt();
+            let mut out16 = unsafe { dev.stream.alloc::<bf16>(n) }?;
+            for graph in SdpaGraph::ALL {
+                let mut g = serde_json::Map::new();
+                for cfg in 0..cfgs {
+                    match cudnn_sdpa::plan_for_graph(graph, cfg, bh, tokens, tokens, D) {
+                        Ok(plan) => {
+                            let s = median3(&mut || {
+                                cudnn_sdpa::execute(&plan, &q, &k, &v, &mut out16, scale)?;
+                                Ok(())
+                            })?;
+                            let got = dev.stream.memcpy_dtov(&out16.slice(0..cmp_n))?;
+                            let got: Vec<f32> = got.iter().map(|x| x.to_f32()).collect();
+                            let dd = diff(&got, &to_f32(&bits["v2"]));
+                            g.insert(
+                                format!("cfg{cfg}"),
+                                json!({"ms": s * 1e3, "tflops": flops / s / 1e12, "plan": plan.info,
+                                       "configs": plan.configs, "vs_v2_first_heads": dd.to_json()}),
+                            );
+                        }
+                        Err(e) => {
+                            g.insert(format!("cfg{cfg}"), json!({"error": e}));
+                            break;
+                        }
                     }
                 }
+                row.insert(
+                    format!("cudnn_{}", graph.name()),
+                    serde_json::Value::Object(g),
+                );
             }
-            row.insert(
-                format!("cudnn_{}", graph.name()),
-                serde_json::Value::Object(g),
-            );
         }
         c.report.check(
             format!("attn3_bench_dense_{name}"),
@@ -345,6 +353,16 @@ pub(super) fn bench(c: &mut Ctx<'_>) -> StageResult<()> {
 /// the rule's pick is more than `FV_SDPA_RULE_TOL` (default 2 %) slower than
 /// the faster eligible kernel; `FV_SDPA_RULE_SHAPES` limits the run to named
 /// shapes.
+#[cfg(not(feature = "cudnn-ref"))]
+pub(super) fn sdpa_rule(c: &mut Ctx<'_>) -> StageResult<()> {
+    c.report.note(
+        "sdpa_rule_skipped",
+        json!({"needs": "the cudnn-ref build (cargo feature `cudnn-ref`): the group times cuDNN's SDPA against fwd2"}),
+    );
+    Ok(())
+}
+
+#[cfg(feature = "cudnn-ref")]
 pub(super) fn sdpa_rule(c: &mut Ctx<'_>) -> StageResult<()> {
     use fastvideo_cudarc::rt::sdpa_rule as rule;
     let dev = dev()?;

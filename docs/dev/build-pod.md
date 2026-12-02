@@ -38,7 +38,7 @@ $B run $A -- cargo check -p fastvideo-cudarc -p fastvideo-gpucheck -p fastvideo-
              --features fastvideo-cudarc/cuda,fastvideo-gpucheck/cuda   # CUDA type-check
 $B run $A -- cargo build --release -p fastvideo-serve --features cuda,http-client
 $B fetch $A release/fv-serve              # -> artifacts/build-pod/$A/release/fv-serve
-$B run $A -- cargo build --release -p fastvideo-gpucheck --features cuda
+$B run $A -- cargo build --release -p fastvideo-gpucheck --features cuda,cudnn-ref
 $B fetch $A release/fv-gpucheck
 $B run $A -- bash tests/compat/run.sh      # client-compat suites (Node + Chromium on the pod)
 $B status                                 # pod, $/hr, image, sccache hit rate, cache sizes, deps seeds, jobs, disk,
@@ -261,11 +261,10 @@ replaces (so GitHub uses the extracted directory as a named build context):
 | set | built as | replaces / used by |
 |---|---|---|
 | `oxide` | `fv-oxide-aot --sm 100,120` (cached on the volume by its inputs, like the image's layer cache) | stage `oxide` (gpucheck.Dockerfile) |
-| `gpucheck` | `cargo build --release -p fastvideo-gpucheck --features cuda`, oxide embedded (`FV_REQUIRE_OXIDE=100,120`); checked with `fv-gpucheck nvrtc` | stage `binary`; gpucheck-t0 nvrtc gates |
+| `gpucheck` | `cargo build --release -p fastvideo-gpucheck --features cuda,cudnn-ref`, oxide embedded (`FV_REQUIRE_OXIDE=100,120`); checked with `fv-gpucheck nvrtc` | stage `binary`; gpucheck-t0 nvrtc gates |
 | `gpucheck-vast` | the same without nvcc and oxide, exactly as `vast-pytorch.Dockerfile` builds it today (its builder's `NVCC=/usr/local/cuda-13.0/bin/nvcc` does not exist, so its binary NVRTC-compiles at run time) | stage `binary` (vast-pytorch.Dockerfile) |
 | `hf-fm` | `cargo install hf-fetch-model --features cli` (unpinned, as in the image; version in the manifest) | stage `hf-fm` (both Dockerfiles) |
 | `serve-cuda` | `cargo build --release -p fastvideo-serve --features cuda,http-client` | stage `serve-build` |
-| `serve-cuda-static` | `… --features cuda-static,http-client` (static cuBLAS / cuBLASLt / cudart / NVRTC / CUPTI from `$CUDA_HOME`'s `*_static.a`, cuDNN shared; `CUDA_TOOLKIT_ROOT_DIR` names a root with the `libstdc++.a` link and the empty `libcudnn.a`; `docs/serve/images.md` §"The statically linked image") | stage `static-build` |
 | `serve-cpu` | `… --features http-client` (CPU fake-engine worker; named `serve-gateway` before the gateway was retired) | stage `cpu-build` |
 | `serve-fake` | serve-compat's debug `--features fake,full` build, same `--config` opt-levels | serve-compat `build` job |
 | `gpucheck-tests` | `cargo test -p fastvideo-gpucheck -p fastvideo-cudarc --lib --bins --no-run` + `tests.tsv` | gpucheck-t0 `unit-tests` job |

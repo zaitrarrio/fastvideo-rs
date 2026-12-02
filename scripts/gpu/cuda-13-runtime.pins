@@ -9,3 +9,8 @@
 # finds it in base-cuda.
 CUDA_CUDART_PKG=cuda-cudart-13-4=13.4.92-1
 CUDA_CUDART_SONAME=libcudart.so.13
+#
+# cuDNN is not here and not in any served image since ADR-0024 step 3d: its pin
+# (CUDA_CUDNN_PKG / CUDA_CUDNN_SONAME) stays in cuda-13.pins for the `cudnn-ref`
+# fv-gpucheck only (docker/gpucheck.Dockerfile `cudnn-libs`, the `runtime` image;
+# scripts/gpu/remote.sh and runpod.sh on rented pods; fv-lab's pod setup).

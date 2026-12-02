@@ -18,7 +18,7 @@ serde_json.workspace = true
 default = []
 # CUDA via cudarc (primary / only GPU path).
 cuda = ["cuda-cudarc"]
-cuda-cudarc = ["fastvideo-cudarc/cuda"]
+cuda-cudarc = ["fastvideo-cudarc/cuda", "fastvideo-cudarc/gpu-trace"]
 
 [lints]
 workspace = true

@@ -1837,8 +1837,10 @@ impl CudaTensor {
 
     /// Cross-correlation of NCHW `self` with OIHW `weight`.
     /// 1-D convolution, PyTorch `Conv1d` semantics. `self`: `[N, C, L]`,
-    /// `weight`: `[C_out, C / groups, K]`. On the device this is a cuDNN conv2d
-    /// over a unit height, so dilation and groups cost nothing extra.
+    /// `weight`: `[C_out, C / groups, K]`. The device route is
+    /// [`super::conv_direct::conv1d`]: a pointwise conv is a GEMM, a wide
+    /// dense one the implicit GEMM with `D = H = 1`, the rest the direct
+    /// f32 kernel.
     pub fn conv1d(
         &self,
         weight: &CudaTensor,
@@ -1868,18 +1870,18 @@ impl CudaTensor {
         }
         #[cfg(feature = "cuda")]
         if let (Some(x), Some(w)) = (self.dev()?, weight.dev()?) {
-            let (y, ys) = super::conv::cudnn_conv_ext(
+            let (y, ys) = super::conv_direct::conv1d(
                 &x,
-                &[n, c, 1, l],
+                &[n, c, l],
                 &w,
-                &[oc, cg, 1, k],
-                &[0, padding],
-                &[1, stride],
-                &[1, dilation],
+                &[oc, cg, k],
+                padding,
+                stride,
+                dilation,
                 groups,
             )
             .map_err(|e| msg(e.to_string()))?;
-            let y = Self::from_dev_result(y, vec![n, oc, ys[3]])?;
+            let y = Self::from_dev_result(y, ys)?;
             return match bias {
                 Some(b) => y.add_bias(b, 1),
                 None => Ok(y),
@@ -1942,19 +1944,19 @@ impl CudaTensor {
         let oc = og * groups;
         #[cfg(feature = "cuda")]
         if let (Some(x), Some(w)) = (self.dev()?, weight.dev()?) {
-            let (y, ys) = super::conv::cudnn_conv_transpose(
+            let (y, ys) = super::conv_direct::conv_transpose_direct(
                 &x,
-                &[n, c, 1, l],
+                &[n, c, l],
                 &w,
-                &[c, og, 1, k],
-                &[0, padding],
-                &[1, stride],
-                &[1, dilation],
+                &[c, og, k],
+                &[padding],
+                &[stride],
+                &[dilation],
                 groups,
-                &[0, output_padding],
+                &[output_padding],
             )
             .map_err(|e| msg(e.to_string()))?;
-            let y = Self::from_dev_result(y, vec![n, oc, ys[3]])?;
+            let y = Self::from_dev_result(y, ys)?;
             return match bias {
                 Some(b) => y.add_bias(b, 1),
                 None => Ok(y),
@@ -2003,9 +2005,9 @@ impl CudaTensor {
 
     /// [`Self::conv2d`] for a VAE's 2-D convolution: under
     /// `FASTVIDEO_CONV3D=igemm` it takes the implicit GEMM as the `kd = 1`
-    /// case (WO-3b-iv B1), while [`Self::conv2d`] stays on cuDNN, so the
-    /// knob never reaches the denoiser's patch embedding (the kernel's bf16
-    /// inputs change the denoising trajectory, not the decode's error).
+    /// case (WO-3b-iv B1). In a `cudnn-ref` build [`Self::conv2d`] stays on
+    /// cuDNN f32; in a served build both follow the knob (ADR-0024 step 3d),
+    /// and the denoiser's patch embedding is a GEMM before either (WO-3c).
     pub fn conv2d_vae(
         &self,
         weight: &CudaTensor,
@@ -2023,8 +2025,9 @@ impl CudaTensor {
     }
 
     /// [`Self::conv2d`] with groups (`weight` is `[C_out, C_in / groups, k, k]`).
-    /// On the device this is one cuDNN grouped convolution; the host path
-    /// (the reference, CPU runs only) convolves each group separately.
+    /// On the device this is one direct grouped convolution
+    /// (`conv_direct`); the host path (the reference, CPU runs only)
+    /// convolves each group separately.
     pub fn conv2d_groups(
         &self,
         weight: &CudaTensor,
@@ -2056,7 +2059,7 @@ impl CudaTensor {
         let stride = stride.max(1);
         #[cfg(feature = "cuda")]
         if let (Some(x), Some(w)) = (self.dev()?, weight.dev()?) {
-            let (y, y_shape) = super::conv::cudnn_conv_ext(
+            let (y, y_shape) = super::conv_direct::conv_direct(
                 &x,
                 &self.shape,
                 &w,
@@ -2133,7 +2136,7 @@ impl CudaTensor {
         }
         #[cfg(feature = "cuda")]
         if let (Some(x), Some(w)) = (self.dev()?, weight.dev()?) {
-            let (y, y_shape) = super::conv::cudnn_conv_ext(
+            let (y, y_shape) = super::conv_direct::conv_direct(
                 &x,
                 &self.shape,
                 &w,
@@ -2166,8 +2169,9 @@ impl CudaTensor {
         }
     }
 
-    /// `vae_2d`: a rank-4 conv may take the implicit GEMM under the knob
-    /// ([`Self::conv2d_vae`]); rank-5 convs always follow the knob.
+    /// `vae_2d`: only a `cudnn-ref` build looks at it (a rank-4 conv may take
+    /// the implicit GEMM under the knob only as [`Self::conv2d_vae`]); in a
+    /// served build every rank-4 conv follows the knob like the rank-5 ones.
     fn conv_nd(
         &self,
         weight: &CudaTensor,
@@ -2176,6 +2180,8 @@ impl CudaTensor {
         stride: &[usize],
         vae_2d: bool,
     ) -> Result<CudaTensor> {
+        #[cfg(not(feature = "cuda"))]
+        let _ = vae_2d;
         let spatial = self.rank().saturating_sub(2);
         if !(2..=3).contains(&spatial)
             || weight.rank() != self.rank()
@@ -2201,6 +2207,11 @@ impl CudaTensor {
                 let mut shape = self.shape.clone();
                 shape[1] = oc;
                 (y, shape)
+            } else if super::conv_direct::is_patch_conv(&weight.shape, pad, stride) {
+                // WO-3c: k = s, pad 0 (a patch embed) is a GEMM over
+                // space-to-depth blocks, in the GEMM's f32 / TF32 math.
+                super::conv_direct::conv_patch_gemm(&x, &self.shape, &w, &weight.shape)
+                    .map_err(|e| msg(e.to_string()))?
             } else if spatial == 3 {
                 super::conv::conv3d(
                     &x,
@@ -2211,17 +2222,8 @@ impl CudaTensor {
                     [stride[0], stride[1], stride[2]],
                 )
                 .map_err(|e| msg(e.to_string()))?
-            } else if vae_2d
-                && super::conv::igemm_served_here()
-                && super::conv::conv2d_igemm_enabled()
-                && c % 8 == 0
-            {
-                // WO-3b-iv B1: a VAE's 2-D conv is the 3-D kernel's `kd = 1`
-                // case, so the knob routes it too; `auto` keeps cuDNN.
-                super::conv::conv2d_as_3d(&x, &self.shape, &w, &weight.shape, pad, stride)
-                    .map_err(|e| msg(e.to_string()))?
             } else {
-                super::conv::cudnn_conv(&x, &self.shape, &w, &weight.shape, pad, stride)
+                super::conv::conv2d(&x, &self.shape, &w, &weight.shape, pad, stride, vae_2d)
                     .map_err(|e| msg(e.to_string()))?
             };
             let y = Self::from_dev_result(y, y_shape)?;

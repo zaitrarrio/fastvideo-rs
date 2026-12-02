@@ -23,7 +23,10 @@ pub mod bf16_gemm;
 #[cfg(feature = "cuda")]
 pub mod conv;
 #[cfg(feature = "cuda")]
+pub mod conv_direct;
+#[cfg(feature = "cuda")]
 pub mod conv_igemm_wg;
+#[cfg(feature = "cudnn-ref")]
 pub mod cudnn_sdpa;
 pub mod device;
 pub mod dump;

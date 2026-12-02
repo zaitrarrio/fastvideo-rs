@@ -3,8 +3,13 @@
 - Status: Step 1a accepted and done (PR #245, D1 revised 2026-11-12); step 1b
   deferred to step 4 (FVID-2026-11-12-defer-wo-1b, D3 suspended); step 2
   decided 2026-11-24 (D2: the cuDNN attention candidate is off; Sage / fwd2
-  follow-ups in its work order); step 3 Proposed; step 4 partly done 2026-11-24 as an additional image
-  (`cuda-static`, FVID-2026-11-24-ship-static-fv-serve, D5 below; D4 open)
+  follow-ups in its work order); **step 3 Accepted 2026-12-01** (the
+  convolutions in-tree, the library out of every served binary and image:
+  FVID-2026-12-01-cudnn-removed, verification pending the image build); step 4
+  partly done 2026-11-24 as an additional image (`cuda-static`,
+  FVID-2026-11-24-ship-static-fv-serve, D5 below), its **binary** at the end
+  state since step 3d (DT_NEEDED: libc-class libraries and `libcuda.so.1`), its
+  image on `base-os` since 2026-12-01 (the llama-server sidecar built statically, owner decision "build the llama-server statically"; verified in CI run 46688768312, 2026-12-01); D4 open
 - Date: 2026-11-07
 - Decision-id: FVID-2026-11-07-driver-only-runtime
 - Source: owner request, 2026-11-07 ("how could I make it even more
@@ -44,7 +49,11 @@ Licence facts that bound the design (summarised from the documents as of
   subject to a source-disclosing open-source licence.
 - cuDNN SLA supplement: only the runtime `.so` / `.dll` files are
   distributable. Static cuDNN is not. A driver-only binary therefore requires
-  removing cuDNN, not linking it.
+  removing cuDNN, not linking it. *Since step 3d (2026-12-01) no shipped
+  binary or image carries cuDNN, so this supplement no longer applies to
+  what we ship; it still governs `fastvideo-rs-runtime`, the validation image
+  of the `cudnn-ref` fv-gpucheck (its `.so` files are the unmodified runtime
+  package, and the image is not a serving product).*
 - Neither document has an explicit hosting clause; both forbid renting "the
   SDK". The GPU-rental product's position is to be confirmed with
   `nvidia-compute-license-questions@nvidia.com` before it launches (D4).
@@ -93,17 +102,33 @@ and each gated on byte identity of outputs where the plan's §1 rule applies:
    fv-gpucheck and fv-lab may keep cuDNN as references. *Work order
    written 2026-11-25 (`docs/plan/2026-11-25-adr24-step3-wo.md`: 3a routed
    spike, 3b implicit GEMM, 3c small kernels, 3d removal), with the
-   inventory of every cuDNN call site on the served path.*
+   inventory of every cuDNN call site on the served path. **Done
+   2026-12-01:** 3b-3c landed the kernels (`auto` serves the implicit GEMM on
+   sm_90+, the direct f32 kernel elsewhere), 3d put cuDNN behind
+   `fastvideo-cudarc`'s `cudnn-ref` feature (fv-gpucheck only: `rt/cudnn_sdpa.rs`,
+   `FlashKernel::Cudnn`, the `cudnn_*` conv routes, `DeviceContext.cudnn` and
+   the second handle of `on_new_stream` compile only there; the knobs that name
+   cuDNN are refused elsewhere), and removed the packages from `base-cuda`.*
 4. **Static CUDA libraries** via cudarc's `static-linking` feature: cuBLAS,
    cuBLASLt, cudart, `libculibos`; NVRTC static only if step 1b's measurement
    shows cuBLASLt still needs it with cuDNN gone.
    *Brought forward 2026-11-24 as a second image beside the dynamic one*
    (D5): fv-serve's `cuda-static` feature (`fastvideo-cudarc/link-static`)
    links cuBLAS, cuBLASLt, cudart, NVRTC (+ nvptxcompiler, builtins), CUPTI,
-   `libculibos` and `libstdc++` statically; cuDNN stays the shared library
-   (an empty `libcudnn.a` satisfies cudarc's directive, `dylib=cudnn`
-   resolves the symbols), so the `serve-cuda-static` image stays on
-   `base-cuda` until step 3. Every preset keeps running `cuda`;
+   `libculibos` and `libstdc++` statically; until step 3 cuDNN stayed the
+   shared library (an empty `libcudnn.a` satisfied cudarc's directive,
+   `dylib=cudnn` resolved the symbols). **Since step 3d (2026-12-01) the
+   binary needs only libc-class libraries and `libcuda.so.1`**
+   (`release-artifacts-pod.sh` asserts it; the manifest's `needed` is the
+   record); **the `serve-cuda-static` image reaches the end state**: `FROM
+   base-os`, no CUDA library layer, a smoke check that asserts no
+   `libcudnn*` / `libcublas*` / `libnvrtc*` / `libcudart*` file in it. The
+   llama-server sidecar that had kept it on `base-cuda` is built statically
+   for it (owner decision 2026-12-01, "build the llama-server statically":
+   stage `llama-server-static`, cudart / cuBLAS / cuBLASLt from the static
+   archives, DT_NEEDED libc-class only; the executable stays dynamic against
+   glibc because a fully static one cannot load the host's libcuda).
+   Verified in CI (serve-image run 46688768312: the llama-server's `DT_NEEDED` is libssl / libcrypto / libm / libc / ld-linux; smoke ok; 1108.3 MB compressed). Every preset keeps running `cuda`;
    `cuda-static` is chosen by image tag. `docs/serve/images.md` §"The
    statically linked image".
 
@@ -141,15 +166,16 @@ and each gated on byte identity of outputs where the plan's §1 rule applies:
   `build:cuda` checks with `--features cuda,jit`, and `build.rs` fails a
   `cuda` build without `jit` when no nvcc is found. Alternative: keep the
   warning and rely on the runtime hard error.
-- **D4 (licensing).** Written confirmation from NVIDIA for the GPU-rental
-  product before any image with static NVIDIA libraries serves rented
-  capacity. Open as of 2026-11-24: the `cuda-static` image is built,
-  smoke-checked and published, and serves no rented capacity until then.
-- **D5 (a static image now). Decided 2026-11-24: ship a statically linked
-  fv-serve in addition to the dynamically linked one**
-  (FVID-2026-11-24-ship-static-fv-serve): a second CUDA image,
-  `cuda-static`, not a replacement; `deploy/deploy.toml` `[[images]]` gains a
-  `link` field (one dynamic CUDA image, at most one static, one CPU).
+- **D4 (licensing). Dropped 2026-12-02 with the static image** (owner
+  decision, FVID-2026-12-02-static-builds-killed): it was the gate for rented
+  capacity on an image with static NVIDIA libraries, and no such image is
+  built any more. (Open from 2026-11-24 until then.)
+- **D5 (a static image now). Decided 2026-11-24, superseded 2026-12-02:
+  ship a statically linked fv-serve in addition to the dynamically linked
+  one** (FVID-2026-11-24-ship-static-fv-serve): a second CUDA image,
+  `cuda-static`, with a `link` field on `[[images]]`. Superseded by the
+  owner's decision to kill the static builds (FVID-2026-12-02-static-builds-killed);
+  the image, the field and the cargo features are removed.
 - **D6 (step 3 conv route). Decided 2026-11-25: the in-tree implicit GEMM**
   (FVID-2026-11-25-conv-route): `rt/kernels/conv_igemm.cu` (mma.sync bf16,
   channels-last, AOT) replaces the cuDNN convolutions; measured against
@@ -167,14 +193,17 @@ and each gated on byte identity of outputs where the plan's §1 rule applies:
 - Served behaviour changes only in failure: a device whose SM was not built
   now fails at module load instead of JIT-compiling. Each failure names the
   rebuild (`FV_CUBIN_SMS`).
-- After step 3 the `base-cuda` layer loses cuDNN; after step 4 the runtime
-  image needs no CUDA layer at all. The 2026-11-24 `cuda-static` image is
-  the step-4 binary on today's `base-cuda`: its own CUDA calls no longer
-  depend on the image's library versions, but cuDNN's engines still load the
-  shared cuBLASLt / NVRTC, so the layer stays until step 3.
-- Step 3 is the large one: it is new kernel work with its own parity gates
-  (VAE decode PSNR per family against the cuDNN path) and is not started
-  until steps 1–2 land.
+- After step 3 the `base-cuda` layer loses cuDNN (done 2026-12-01: two layers,
+  418 MB compressed, leave every served image; only `fastvideo-rs-runtime`
+  keeps them, for the `cudnn-ref` fv-gpucheck). Step 4 (a runtime image with
+  no CUDA layer at all) was the plan and was dropped on 2026-12-02, so the
+  `cuda` image keeps the `base-cuda` layer (cuBLAS, cuBLASLt, NVRTC, cudart;
+  684.4 MB compressed in all).
+- Step 3 was the large one: new kernel work with its own parity gates (VAE
+  decode PSNR per family against the cuDNN path, `docs/perf/2026-11-25-conv-routes.md`).
+  The bits moved (bf16 implicit GEMM sums in another order than cuDNN), so
+  the gold records are refreshed once on the first main commit after 3d
+  (`fv-lab run gold --all`, the owner's run).
 - Rollback for steps 1–2 is cheap (feature flag, one rule entry); step 4 is a
   build-configuration change, reverted by switching cudarc back to
-  `dynamic-loading`.
+  `dynamic-loading` (done: step 4 is dropped).
