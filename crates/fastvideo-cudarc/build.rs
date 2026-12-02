@@ -234,23 +234,6 @@ fn write_aot(table: &Path, nvcc_entries: &str, oxide: &str, dc_entries: &str) {
     .expect("write aot.rs");
 }
 
-/// `link-static`: cudarc's `static-linking` build asks the linker for
-/// `static:+whole-archive=stdc++`, and rustc resolves it when it builds
-/// cudarc's rlib from cudarc's own search list, so the build
-/// (docker/gpucheck.Dockerfile `static-build`, scripts/dev/release-artifacts-pod.sh)
-/// points `CUDA_TOOLKIT_ROOT_DIR` at a root whose `lib64` links the C++
-/// compiler's `libstdc++.a`. There is no cuDNN to resolve any more
-/// (ADR-0024 step 3d): the binary's only shared dependencies are libc-class
-/// libraries and the driver's `libcuda.so.1`.
-fn static_toolkit_root_note() {
-    match env::var("CUDA_TOOLKIT_ROOT_DIR") {
-        Ok(root) if Path::new(&root).join("lib64/libstdc++.a").exists() => {}
-        _ => println!(
-            "cargo:warning=fastvideo-cudarc link-static: CUDA_TOOLKIT_ROOT_DIR does not name a root with lib64/libstdc++.a; cudarc's rlib will not link (docs/serve/images.md, the cuda-static image)"
-        ),
-    }
-}
-
 fn main() {
     for part in KERNEL_PARTS {
         println!("cargo:rerun-if-changed={part}");
@@ -265,11 +248,6 @@ fn main() {
     println!("cargo:rerun-if-env-changed=NVCC");
     println!("cargo:rerun-if-env-changed=FV_CUBIN_SMS");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_CUDA");
-    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_LINK_STATIC");
-    println!("cargo:rerun-if-env-changed=CUDA_TOOLKIT_ROOT_DIR");
-    if env::var_os("CARGO_FEATURE_LINK_STATIC").is_some() {
-        static_toolkit_root_note();
-    }
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_OXIDE");
     println!("cargo:rerun-if-env-changed=FV_OXIDE_CUBIN_DIR");
     println!("cargo:rerun-if-env-changed=FV_REQUIRE_OXIDE");

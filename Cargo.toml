@@ -127,8 +127,7 @@ schemars = { version = "1", features = ["derive"] }
 proptest = "1"
 
 # No link mode here: a leaf binary picks `fastvideo-cudarc/link-dynamic` (dlopen, the
-# `cuda` images) or `fastvideo-cudarc/link-static` (static cuBLAS / NVRTC / cudart /
-# CUPTI, the `cuda-static` image; ADR-0024 step 4). cudarc refuses a build with both or neither.
+# `cuda` images). cudarc refuses a build with none.
 # No `cudnn` here either: only `fastvideo-cudarc/cudnn-ref` (fv-gpucheck's reference) turns it on (ADR-0024 step 3d).
 cudarc = { version = "0.17", default-features = false, features = ["std", "driver", "cublas", "cublaslt", "nvrtc", "f16", "cuda-version-from-build-system"] }
 

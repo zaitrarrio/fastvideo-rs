@@ -166,15 +166,16 @@ and each gated on byte identity of outputs where the plan's §1 rule applies:
   `build:cuda` checks with `--features cuda,jit`, and `build.rs` fails a
   `cuda` build without `jit` when no nvcc is found. Alternative: keep the
   warning and rely on the runtime hard error.
-- **D4 (licensing).** Written confirmation from NVIDIA for the GPU-rental
-  product before any image with static NVIDIA libraries serves rented
-  capacity. Open as of 2026-11-24: the `cuda-static` image is built,
-  smoke-checked and published, and serves no rented capacity until then.
-- **D5 (a static image now). Decided 2026-11-24: ship a statically linked
-  fv-serve in addition to the dynamically linked one**
-  (FVID-2026-11-24-ship-static-fv-serve): a second CUDA image,
-  `cuda-static`, not a replacement; `deploy/deploy.toml` `[[images]]` gains a
-  `link` field (one dynamic CUDA image, at most one static, one CPU).
+- **D4 (licensing). Dropped 2026-12-02 with the static image** (owner
+  decision, FVID-2026-12-02-static-builds-killed): it was the gate for rented
+  capacity on an image with static NVIDIA libraries, and no such image is
+  built any more. (Open from 2026-11-24 until then.)
+- **D5 (a static image now). Decided 2026-11-24, superseded 2026-12-02:
+  ship a statically linked fv-serve in addition to the dynamically linked
+  one** (FVID-2026-11-24-ship-static-fv-serve): a second CUDA image,
+  `cuda-static`, with a `link` field on `[[images]]`. Superseded by the
+  owner's decision to kill the static builds (FVID-2026-12-02-static-builds-killed);
+  the image, the field and the cargo features are removed.
 - **D6 (step 3 conv route). Decided 2026-11-25: the in-tree implicit GEMM**
   (FVID-2026-11-25-conv-route): `rt/kernels/conv_igemm.cu` (mma.sync bf16,
   channels-last, AOT) replaces the cuDNN convolutions; measured against
@@ -194,11 +195,10 @@ and each gated on byte identity of outputs where the plan's §1 rule applies:
   rebuild (`FV_CUBIN_SMS`).
 - After step 3 the `base-cuda` layer loses cuDNN (done 2026-12-01: two layers,
   418 MB compressed, leave every served image; only `fastvideo-rs-runtime`
-  keeps them, for the `cudnn-ref` fv-gpucheck); after step 4 the runtime
-  image needs no CUDA layer at all. The 2026-11-24 `cuda-static` image is
-  the step-4 binary, on `base-os` since 2026-12-01 (its llama-server sidecar
-  is static too, see step 4): nothing in it loads a CUDA library from the
-  image.
+  keeps them, for the `cudnn-ref` fv-gpucheck). Step 4 (a runtime image with
+  no CUDA layer at all) was the plan and was dropped on 2026-12-02, so the
+  `cuda` image keeps the `base-cuda` layer (cuBLAS, cuBLASLt, NVRTC, cudart;
+  684.4 MB compressed in all).
 - Step 3 was the large one: new kernel work with its own parity gates (VAE
   decode PSNR per family against the cuDNN path, `docs/perf/2026-11-25-conv-routes.md`).
   The bits moved (bf16 implicit GEMM sums in another order than cuDNN), so
@@ -206,4 +206,4 @@ and each gated on byte identity of outputs where the plan's §1 rule applies:
   (`fv-lab run gold --all`, the owner's run).
 - Rollback for steps 1–2 is cheap (feature flag, one rule entry); step 4 is a
   build-configuration change, reverted by switching cudarc back to
-  `dynamic-loading`.
+  `dynamic-loading` (done: step 4 is dropped).

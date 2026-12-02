@@ -14,8 +14,6 @@
 #                  builder there, so no AOT/oxide cubins (binary)          fv-gpucheck, .build-id
 #   hf-fm          cargo install hf-fetch-model --features cli (hf-fm)     out/hf-fm, out/hf-fetch-model
 #   serve-cuda     fv-serve --features $FV_SERVE_FEATURES (serve-build)    out/fv-serve, out/fv-serve.features, out/fv-boot
-#   serve-cuda-static  fv-serve --features $FV_STATIC_FEATURES (static-build): static cuBLAS / cuBLASLt / cudart /
-#                  NVRTC from $CUDA_HOME's *_static.a, no cuDNN       out/fv-serve, out/fv-serve.features, out/fv-boot
 #   serve-cpu      fv-serve --features $FV_CPU_FEATURES (cpu-build)     out/fv-serve, out/fv-serve.features, out/fv-boot
 #   serve-fake     serve-compat.yml's debug fv-serve --features fake,full  fv-serve
 #   gpucheck-tests gpucheck-t0.yml's `cargo test -p fastvideo-gpucheck
@@ -45,11 +43,10 @@ log() { printf '[rel %s] %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 die() { log "FATAL: $*"; exit 2; }
 : "${FV_REL_SHA:?FV_REL_SHA}" "${FV_BUILD_ID:?FV_BUILD_ID}" "${FV_GIT_SHA:?FV_GIT_SHA}" "${CARGO_TARGET_DIR:?CARGO_TARGET_DIR}" "${CUDA_HOME:?CUDA_HOME}"
 [[ "$FV_REL_SHA" =~ ^[0-9a-f]{40}$ ]] || die "FV_REL_SHA must be a full sha"
-ALL_SETS="oxide gpucheck gpucheck-vast hf-fm serve-cuda serve-cuda-static serve-cpu serve-fake gpucheck-tests"
+ALL_SETS="oxide gpucheck gpucheck-vast hf-fm serve-cuda serve-cpu serve-fake gpucheck-tests"
 SETS=" ${FV_REL_SETS:-$ALL_SETS} "
 SERVE_FEATURES="${FV_SERVE_FEATURES:-cuda,http-client}"
 CPU_FEATURES="${FV_CPU_FEATURES:-http-client}"
-STATIC_FEATURES="${FV_STATIC_FEATURES:-cuda-static,http-client}"
 MAX_GLIBC="${FV_REL_MAX_GLIBC:-2.35}"
 SRC="$PWD"
 T="$CARGO_TARGET_DIR"
@@ -275,7 +272,7 @@ check_glibc() {
   log "glibc: every ELF needs <= GLIBC_$MAX_GLIBC"
 }
 
-# ADR-0024 step 3d: no served binary needs cuDNN, and the static one needs only libc-class libraries and the driver.
+# ADR-0024 step 3d: no served binary needs cuDNN.
 needed_of() { readelf -d "$1" 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'; }
 assert_no_cudnn() {
   # DT_NEEDED, and the dlopen name (cudarc's cudnn module names libcudnn.so.9 in the binary when it is compiled in).
@@ -283,46 +280,11 @@ assert_no_cudnn() {
     die "$1 needs or loads libcudnn (a cudnn-ref build?): $(needed_of "$1" | tr '\n' ' ')"
   fi
 }
-assert_needed_libc_class() {
-  local extra
-  extra="$(needed_of "$1" | grep -vE '^(libc\.so\.6|libm\.so\.6|libdl\.so\.2|libpthread\.so\.0|librt\.so\.1|libutil\.so\.1|libgcc_s\.so\.1|ld-linux-x86-64\.so\.2|libcuda\.so\.1)$' || true)"
-  [[ -z "$extra" ]] || die "serve-cuda-static: fv-serve needs more than libc-class libraries and libcuda.so.1: $(tr '\n' ' ' <<<"$extra")"
-  log "serve-cuda-static: DT_NEEDED = $(needed_of "$1" | tr '\n' ' ')"
-}
-
 # ---- build ------------------------------------------------------------------
 OXIDE_DIR=""; OXIDE_KEY=""; HF_FM_VERSION=""
-if want oxide || want gpucheck || want serve-cuda || want serve-cuda-static || want serve-cpu; then build_oxide; fi
+if want oxide || want gpucheck || want serve-cuda || want serve-cpu; then build_oxide; fi
 want gpucheck && build_gpucheck
 want serve-cuda && { build_serve serve-cuda "$SERVE_FEATURES"; assert_no_cudnn "$STAGE/serve-cuda/out/fv-serve"; }
-if want serve-cuda-static; then
-  # The static link (ADR-0024 step 4) takes the toolkit's *_static.a and the driver stub from CUDA_HOME
-  # (docker/gpucheck.Dockerfile static-build installs the same -dev packages); the binary must need no shared
-  # cuBLAS / NVRTC / cudart / CUPTI.
-  for a in cublas_static cublasLt_static cudart_static nvrtc_static nvptxcompiler_static nvrtc-builtins_static culibos; do
-    [[ -f "$CUDA_HOME/lib64/lib$a.a" || -f "$CUDA_HOME/targets/x86_64-linux/lib/lib$a.a" ]] || die "serve-cuda-static: no lib$a.a in $CUDA_HOME (install the -dev packages: libcublas-dev, cuda-cudart-dev)"
-  done
-  # cudarc also asks for `static:+whole-archive=stdc++`, resolved from the same root list when its rlib is built: a
-  # second root whose lib64 links the compiler's libstdc++.a. No cuDNN (ADR-0024 step 3d): no pre-flight, no shim.
-  # Outside $STAGE: every directory there is packed as a set (0.1.88's publish refused a static-link-root.tar.gz).
-  static_root="$OUT/static-link-root"
-  rm -rf "$static_root"
-  mkdir -p "$static_root/lib64" && ln -sfn "$(c++ -print-file-name=libstdc++.a)" "$static_root/lib64/libstdc++.a"
-  CUDA_TOOLKIT_ROOT_DIR="$static_root" build_serve serve-cuda-static "$STATIC_FEATURES"
-  # The static binary's DT_NEEDED (the manifest's `needed` is the record): libc-class libraries and the driver's
-  # libcuda.so.1 only (readelf, not ldd: the pod has no driver).
-  assert_needed_libc_class "$STAGE/serve-cuda-static/out/fv-serve"
-  assert_no_cudnn "$STAGE/serve-cuda-static/out/fv-serve"
-  rm -rf "$static_root"
-  # The toolkit's driver stub rides in the set as out/driver-stub/libcuda.so.1: the image's serve-cuda-static stage
-  # copies it from static-build's /out (docker/gpucheck.Dockerfile), and with prebuilt tools that stage is this set.
-  stub=""
-  for c in "$CUDA_HOME/lib64/stubs/libcuda.so" "$CUDA_HOME/targets/x86_64-linux/lib/stubs/libcuda.so"; do
-    [[ -f "$c" ]] && { stub="$c"; break; }
-  done
-  [[ -n "$stub" ]] || die "serve-cuda-static: no driver stub libcuda.so under $CUDA_HOME (install cuda-driver-dev)"
-  mkdir -p "$STAGE/serve-cuda-static/out/driver-stub" && cp "$stub" "$STAGE/serve-cuda-static/out/driver-stub/libcuda.so.1"
-fi
 want serve-cpu && build_serve serve-cpu "$CPU_FEATURES"
 want serve-fake && build_serve_fake
 want gpucheck-tests && build_gpucheck_tests
@@ -343,7 +305,7 @@ for d in "$STAGE"/*/; do
     | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: {sha256: .[1], size: (.[2]|tonumber), mode: .[3]}}) | from_entries')"
   feats=""
   case "$set" in
-    serve-cuda) feats="$SERVE_FEATURES" ;; serve-cuda-static) feats="$STATIC_FEATURES" ;; serve-cpu) feats="$CPU_FEATURES" ;;
+    serve-cuda) feats="$SERVE_FEATURES" ;; serve-cpu) feats="$CPU_FEATURES" ;;
     serve-fake) feats="fake,full" ;; gpucheck|gpucheck-vast) feats="cuda,cudnn-ref" ;; hf-fm) feats="cli" ;;
   esac
   needed="$(while IFS= read -r -d '' f; do

@@ -784,17 +784,17 @@ mod backend {
     use super::Activity;
 
     pub fn init() -> Result<(), String> {
-        Err("built without the gpu-trace feature (the cuda-static image carries no CUPTI)".into())
+        Err("built without the gpu-trace feature".into())
     }
     pub fn start() -> Result<(), String> {
-        Err("built without the gpu-trace feature (the cuda-static image carries no CUPTI)".into())
+        Err("built without the gpu-trace feature".into())
     }
     pub fn now() -> Option<u64> {
         None
     }
     pub fn stop_syncs() {}
     pub fn finish() -> Result<(Vec<Activity>, u64, u64), String> {
-        Err("built without the gpu-trace feature (the cuda-static image carries no CUPTI)".into())
+        Err("built without the gpu-trace feature".into())
     }
 }
 

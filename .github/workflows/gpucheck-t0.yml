@@ -95,9 +95,9 @@ jobs:
       - name: engine-service, cuda (the serve feature set)
         run: cargo check --locked -p fastvideo-engine-service --features cuda,fastvideo-cudarc/link-dynamic
       # ADR-0024 step 3d: no served feature set enables cuDNN (`cudnn-ref` is fv-gpucheck's).
-      - name: fv-serve resolves no cuDNN (cuda and cuda-static)
+      - name: fv-serve resolves no cuDNN
         run: |
-          for f in cuda,http-client cuda-static,http-client; do
+          for f in cuda,http-client; do
             if cargo tree --locked -p fastvideo-serve --features "$f" -e features -i cudarc | grep -E 'feature "cudnn"'; then
               echo "fv-serve --features $f enables cudarc's cudnn feature"; exit 1
             fi
