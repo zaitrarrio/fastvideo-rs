@@ -114,7 +114,7 @@ mkgroup "$tmp/in/a" oxide serve-cuda serve-cpu
 mkgroup "$tmp/in/b" serve-fake gpucheck gpucheck-tests
 mkgroup "$tmp/in/c" gpucheck-vast hf-fm
 echo 2 >"$tmp/in/b/gate-unit-tests.count"
-check "assemble joins the groups into one staged release" "9 2" "$(
+check "assemble joins the groups into one staged release" "8 2" "$(
   bash "$T" assemble HEAD --version 0.1.11 --tag tools-v0.1.11 --in "$tmp/in" --out "$tmp/asm" >/dev/null 2>"$tmp/asm.log"
   jq -r '"\(.sets | length) \(.tests | capture("the (?<n>[0-9]+) shipped").n)"' "$tmp/asm/release/manifest.json" 2>/dev/null)"
 grep -q "^manifest-sha256: $(sha256sum "$tmp/asm/release/manifest.json" 2>/dev/null | cut -d' ' -f1)$" "$tmp/asm/release/body.md" 2>/dev/null \
