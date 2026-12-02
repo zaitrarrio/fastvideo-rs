@@ -58,13 +58,12 @@ ARG UBUNTU_MIRROR=http://archive.ubuntu.com/ubuntu
 # (scripts/ci/base-images.sh). Bump FV_BASE_BUILD_REV to rebuild it on purpose (the toolchain file says `stable`).
 #
 # Everything a compile stage needs besides the repository's own sources, so builder, hf-fm, oxide, build,
-# lab-build, boot-build, serve-build, static-build and cpu-build run no apt-get and download no toolchain:
+# lab-build, boot-build, serve-build and cpu-build run no apt-get and download no toolchain:
 # build-essential, cmake (audiopus_sys builds libopus), nasm (openh264), clang / libclang (bindgen),
 # libssl-dev, git; Rust exactly as rust-toolchain.toml asks (channel, components, targets); CUDA 13.4 nvcc,
-# NVRTC (+ dev), tileiras (oxide), cudart / driver / cuRAND dev packages (oxide's bindgen needs cuda.h and curand.h),
-# and the dev packages of cuBLAS, CUPTI and cudart with the driver stub that the static link of
-# `cuda-static` reads (*_static.a, stubs/libcuda.so). No compile stage links the codec dev libraries (ffmpeg's
-# are the shared base's own, ffmpeg-build); none is installed here.
+# NVRTC (+ dev), tileiras (oxide), cudart / driver / cuRAND dev packages (oxide's bindgen needs cuda.h and curand.h).
+# No compile stage links the codec dev libraries (ffmpeg's are the shared base's own, ffmpeg-build); none is
+# installed here.
 FROM ${UBUNTU} AS base-build
 ARG UBUNTU_MIRROR
 ARG UBUNTU_SECURITY_MIRROR
@@ -75,20 +74,8 @@ RUN --mount=type=bind,source=scripts/ci/fv-apt.sh,target=/dev/shm/fv-apt.sh \
  && sh /dev/shm/fv-apt.sh --cuda --allow-downgrades \
       build-essential pkg-config libssl-dev clang libclang-dev cmake nasm curl wget ca-certificates git xz-utils \
       "$CUDA_NVCC_PKG" "$CUDA_NVRTC_PKG" "$CUDA_NVRTC_DEV_PKG" "$CUDA_TILEIRAS_PKG" \
-      "$(echo "$CUDA_CUDART_PKG" | sed 's/^cuda-cudart-/cuda-cudart-dev-/')" cuda-driver-dev-13-4 libcurand-dev-13-4 \
-      "$(echo "$CUDA_CUBLAS_PKG" | sed 's/^libcublas-/libcublas-dev-/')" \
-      "$(echo "$CUDA_CUPTI_PKG" | sed 's/^cuda-cupti-/cuda-cupti-dev-/')"
-# The static link of `cuda-static` (static-build): the toolkit's archives and driver stub must be there, and the
-# compiler's libstdc++.a under a second root (cudarc asks for `static:+whole-archive=stdc++`, which rustc resolves
-# from CUDA_TOOLKIT_ROOT_DIR's lib64).
-RUN apt-mark hold cuda-nvcc-13-4 cuda-nvrtc-13-4 cuda-nvrtc-dev-13-4 cuda-tileiras-13-4 \
- && L=/usr/local/cuda-13.4/targets/x86_64-linux/lib \
- && for a in cublas_static cublasLt_static cudart_static nvrtc_static nvptxcompiler_static nvrtc-builtins_static culibos cupti_static; do \
-      test -f "$L/lib$a.a" || { echo "base-build: no lib$a.a"; exit 1; }; done \
- && test -f "$L/stubs/libcuda.so" \
- && mkdir -p /opt/fv-static-link/lib64 \
- && ln -s "$(c++ -print-file-name=libstdc++.a)" /opt/fv-static-link/lib64/libstdc++.a \
- && test -f /opt/fv-static-link/lib64/libstdc++.a
+      "$(echo "$CUDA_CUDART_PKG" | sed 's/^cuda-cudart-/cuda-cudart-dev-/')" cuda-driver-dev-13-4 libcurand-dev-13-4
+RUN apt-mark hold cuda-nvcc-13-4 cuda-nvrtc-13-4 cuda-nvrtc-dev-13-4 cuda-tileiras-13-4
 # Rust: install exactly what rust-toolchain.toml asks for (channel, components,
 # targets) in this one layer, then pin later layers to that toolchain. Without
 # this, the first `cargo` in a later layer sees a target the toolchain file
@@ -192,8 +179,8 @@ RUN --mount=type=cache,id=fv-lab-cargo-registry,target=/usr/local/cargo/registry
 #            + the minimal ffmpeg/ffprobe build below (1 layer; TLS + libsrt)
 #   base-cuda: CUDA 13.4 runtime libraries, two stable layers, largest first:
 #            cuBLASLt | cuBLAS + NVRTC + cudart (no cuDNN: ADR-0024 step 3d)
-#   base-serve-os / base-serve-cuda: base-os / base-cuda + python3 + curl (1 layer: the R2 weights fetcher's
-#            runtime, scripts/gpu/r2-fetch.py), for the serve images that fetch weights at boot
+#   base-serve-cuda: base-cuda + python3 + curl (1 layer: the R2 weights fetcher's runtime,
+#            scripts/gpu/r2-fetch.py), for the serve-cuda image that fetches weights at boot
 #   runtime-base: base-cuda + sshd / rsync / curl + CUPTI + cuDNN (the cudnn-ref reference), for fv-gpucheck
 #   ── every base ends here. CI publishes each as
 #      fastvideo-rs-runtime:<stage>-<hash> (scripts/ci/base-images.sh, .github/workflows/base-images.yml)
@@ -369,20 +356,14 @@ ENV NVIDIA_VISIBLE_DEVICES=all \
 # <<< shared base
 
 # >>> serve base: everything from here to "<<< serve base", the shared base section above, the UBUNTU ARG,
-# scripts/gpu/cuda-13.pins and cuda-13-runtime.pins are hashed into the fastvideo-rs-runtime:base-serve-os-<hash> and
-# :base-serve-cuda-<hash> tags (scripts/ci/base-images.sh).
+# scripts/gpu/cuda-13.pins and cuda-13-runtime.pins are hashed into the fastvideo-rs-runtime:base-serve-cuda-<hash> tag
+# (scripts/ci/base-images.sh).
 #
-# What the serve images that fetch weights at boot add to base-os / base-cuda (weights_source r2,
+# What the serve image that fetches weights at boot adds to base-cuda (weights_source r2,
 # docs/ops/r2-weights.md §4): python3 and curl, for scripts/gpu/r2-fetch.py, so a boot neither runs apt-get (up to
 # ~70 s on a slow mirror, docs/ops/r2-bench-2026-10-12.md finding 3) nor downloads python. A thin layer of its own and
-# not part of base-os / base-cuda: the cpu image (no weights) and fv-gpucheck's runtime image (Python-free by
+# not part of base-cuda: the cpu image (no weights) and fv-gpucheck's runtime image (Python-free by
 # design, its CI smoke fails on a python3) go without it.
-FROM base-os AS base-serve-os
-ARG UBUNTU_MIRROR
-ARG UBUNTU_SECURITY_MIRROR
-RUN --mount=type=bind,source=scripts/ci/fv-apt.sh,target=/dev/shm/fv-apt.sh \
-    sh /dev/shm/fv-apt.sh python3 curl
-
 FROM base-cuda AS base-serve-cuda
 ARG UBUNTU_MIRROR
 ARG UBUNTU_SECURITY_MIRROR
@@ -495,38 +476,6 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && echo "$FV_SERVE_FEATURES" > /out/fv-serve.features \
  && if readelf -d /out/fv-serve | grep -q libcudnn; then echo "serve-build: fv-serve needs libcudnn (ADR-0024 step 3d)"; exit 1; fi
 
-# static-build: the statically linked CUDA fv-serve (ADR-0024 step 4; owner decision 2026-11-24: shipped beside the
-# dynamically linked one). cudarc `static-linking` through fastvideo-serve's `cuda-static` feature: cuBLAS, cuBLASLt,
-# cudart, NVRTC (+ nvptxcompiler, builtins) and CUPTI from the toolkit's `*_static.a` (the -dev packages of the
-# pinned versions; the licence allows redistributing them unmodified), no cuDNN (ADR-0024 step 3d: no served path
-# calls it), libcuda from the driver stub at link time and the host's at run time. The stage checks the binary's
-# DT_NEEDED is libc-class libraries and libcuda.so.1 only.
-FROM build AS static-build
-ARG FV_SERVE_STATIC_FEATURES=cuda-static,http-client
-ARG BUILD_ID=unknown
-ARG FV_GIT_SHA=unknown
-ARG FV_BUILD_TIME=
-# The toolkit's static archives (the -dev packages of the pinned versions), the driver stub and the libstdc++.a root
-# /opt/fv-static-link come with base-build, which checks them.
-# cudarc's static build searches the roots named by CUDA_HOME / CUDA_PATH / CUDA_ROOT / CUDA_TOOLKIT_ROOT_DIR (lib64,
-# lib64/stubs for the driver stub, ...) and asks for `static:+whole-archive=stdc++`, which rustc resolves from that
-# same list when it builds cudarc's rlib: a second root whose lib64 links the compiler's libstdc++.a.
-ENV CUDA_ROOT=/usr/local/cuda-13.4 \
-    CUDA_TOOLKIT_ROOT_DIR=/opt/fv-static-link
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/target \
-    cargo build --release -p fastvideo-serve --features "$FV_SERVE_STATIC_FEATURES" \
- && mkdir -p /out \
- && cp /target/release/fv-serve /out/fv-serve \
- && echo "$FV_SERVE_STATIC_FEATURES" > /out/fv-serve.features \
- && needed="$(readelf -d /out/fv-serve | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')" \
- && echo "$needed" \
- && if echo "$needed" | grep -vE '^(libc\.so\.6|libm\.so\.6|libdl\.so\.2|libpthread\.so\.0|librt\.so\.1|libutil\.so\.1|libgcc_s\.so\.1|ld-linux-x86-64\.so\.2|libcuda\.so\.1)$'; then \
-      echo "static-build: fv-serve needs a shared library besides libc-class ones and libcuda.so.1"; exit 1; fi \
- && mkdir -p /out/driver-stub \
- && cp /usr/local/cuda-13.4/targets/x86_64-linux/lib/stubs/libcuda.so /out/driver-stub/libcuda.so.1 \
- && ls -la /out/fv-serve /out/driver-stub
-
 # boot-build: fv-boot (docs/adr/0014-fv-boot.md), the serve images' entrypoint. No CUDA: one binary for the CUDA and
 # cpu images. Its own stage, so a tools release that carries it replaces only this (prebuilt.sh boot-build=…), and
 # one from before fv-boot leaves this stage compiling it while serve-build / cpu-build stay prebuilt.
@@ -622,72 +571,6 @@ FROM scratch AS llama-server
 COPY --from=llama-build /out/ /
 # <<< llama-server
 
-# >>> llama-server-static: everything from here to "<<< llama-server-static", the UBUNTU ARG,
-# scripts/gpu/cuda-13.pins and cuda-13-runtime.pins are hashed into the
-# fastvideo-rs-runtime:llama-server-static-<hash> tag (scripts/ci/base-images.sh).
-#
-# The same llama.cpp pin and flags as llama-server above, linked for base-os (ADR-0024 step 4; owner decision
-# 2026-12-01, "build the llama-server statically"): the serve-cuda-static image carries no CUDA library, so the
-# sidecar's cudart, cuBLAS and cuBLASLt come from the toolkit's static archives (libcudart_static.a,
-# libcublas_static.a, libcublasLt_static.a, libculibos.a: the -dev packages the dynamic stage already installs).
-# llama.cpp's GGML_STATIC=ON picks them (ggml-cuda links CUDA::cudart_static / cublas_static / cublasLt_static) and
-# prefers .a files when it finds libraries (static OpenSSL from libssl-dev), but it also adds a global `-static`
-# link option, which makes a fully static executable: glibc's static dlopen cannot load the host's libcuda.so.1,
-# and the binary must load the driver. The stage removes that one line from the pinned source (checked: exactly one
-# match) so the executable stays dynamic against glibc only. libstdc++ and libgcc are linked statically (base-os is
-# not promised to carry them). No libcuda link (GGML_CUDA_NO_VMM: cudart's static runtime dlopens the host driver),
-# no OpenMP, no curl, no NCCL, no web UI, portable CPU code. The assertion at the end is a whitelist: every
-# DT_NEEDED entry is a libc-class library; libssl.so.3 / libcrypto.so.3 would also pass (base-os ships libssl3) but
-# the static archives are preferred, so none is expected.
-FROM ${UBUNTU} AS llama-build-static
-ARG UBUNTU_MIRROR
-ARG UBUNTU_SECURITY_MIRROR
-ARG LLAMA_CPP_TAG=b11195
-ARG LLAMA_CPP_COMMIT=d834d44e643681f7b046a22d357335f6f4ff6107
-ARG LLAMA_CUDA_ARCHS="80-real;90-real;100-real;120a-real"
-COPY scripts/gpu/cuda-13.pins scripts/gpu/cuda-13-runtime.pins /etc/fastvideo/
-RUN --mount=type=bind,source=scripts/ci/fv-apt.sh,target=/dev/shm/fv-apt.sh \
-    . /etc/fastvideo/cuda-13.pins && . /etc/fastvideo/cuda-13-runtime.pins \
- && sh /dev/shm/fv-apt.sh --cuda --allow-downgrades \
-      build-essential git ca-certificates wget python3-pip libssl-dev \
-      "$CUDA_NVCC_PKG" "$(echo "$CUDA_CUDART_PKG" | sed 's/^cuda-cudart-/cuda-cudart-dev-/')" \
-      "$CUDA_CUBLAS_PKG" "$(echo "$CUDA_CUBLAS_PKG" | sed 's/^libcublas-/libcublas-dev-/')" \
- && printf '%s\n' 'cmake==3.31.6 \' \
-      '  --hash=sha256:1c8b05df0602365da91ee6a3336fe57525b137706c4ab5675498f662ae1dbcec \' \
-      '  --hash=sha256:2297e9591307d9c61e557efe737bcf4d7c13a30f1f860732f684a204fee24dca' > /tmp/cmake.req \
- && pip3 install --no-cache-dir --retries 8 --timeout 60 --require-hashes -r /tmp/cmake.req \
- && cmake --version \
- && for a in cudart_static cublas_static cublasLt_static culibos; do \
-      ls /usr/local/cuda-13.4/lib64/lib$a.a /usr/local/cuda-13.4/targets/x86_64-linux/lib/lib$a.a 2>/dev/null | grep -m1 . \
-        || { echo "llama-build-static: no lib$a.a in the toolkit"; exit 1; }; done \
- && ls /usr/lib/x86_64-linux-gnu/libssl.a /usr/lib/x86_64-linux-gnu/libcrypto.a
-RUN { for i in 1 2 3 4 5; do git clone --depth 1 --branch "$LLAMA_CPP_TAG" https://github.com/ggml-org/llama.cpp /src/llama.cpp && break; [ "$i" -lt 5 ] || exit 1; rm -rf /src/llama.cpp; sleep $((i * 10)); done; } \
- && test "$(git -C /src/llama.cpp rev-parse HEAD)" = "$LLAMA_CPP_COMMIT" \
- && cd /src/llama.cpp \
- && test "$(grep -c '^ *add_link_options(-static)$' ggml/src/CMakeLists.txt)" = 1 \
- && sed -i '/^ *add_link_options(-static)$/d' ggml/src/CMakeLists.txt \
- && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_CUDA_COMPILER=/usr/local/cuda-13.4/bin/nvcc -DCUDAToolkit_ROOT=/usr/local/cuda-13.4 \
-      -DCMAKE_CUDA_ARCHITECTURES="$LLAMA_CUDA_ARCHS" \
-      -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
-      -DBUILD_SHARED_LIBS=OFF -DGGML_STATIC=ON -DGGML_CUDA=ON -DGGML_CUDA_NO_VMM=ON -DGGML_CUDA_NCCL=OFF \
-      -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_BACKEND_DL=OFF \
-      -DLLAMA_OPENSSL=ON -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF \
-      -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON \
-      -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_NUMBER="${LLAMA_CPP_TAG#b}" \
- && cmake --build build --target llama-server -j"$(nproc)" \
- && mkdir -p /out \
- && strip -o /out/llama-server build/bin/llama-server \
- && printf 'llama.cpp %s %s (static CUDA runtime, cuBLAS, cuBLASLt)\ncuda archs %s\n' "$LLAMA_CPP_TAG" "$LLAMA_CPP_COMMIT" "$LLAMA_CUDA_ARCHS" > /out/llama-server.version \
- && echo "DT_NEEDED of the static llama-server:" && readelf -d /out/llama-server | grep NEEDED \
- && ! readelf -d /out/llama-server | grep NEEDED | grep -vE '\[(libc\.so\.6|libm\.so\.6|libdl\.so\.2|libpthread\.so\.0|librt\.so\.1|libutil\.so\.1|libssl\.so\.3|libcrypto\.so\.3|ld-linux-x86-64\.so\.2)\]' \
- && ! readelf -d /out/llama-server | grep -E 'NEEDED.*(libcudart|libcublas|libcuda|libcudnn|libnvrtc|libgomp|libcurl|libnccl|libstdc\+\+|libgcc_s)' \
- && ls -la /out && rm -rf /src/llama.cpp/build
-
-FROM scratch AS llama-server-static
-COPY --from=llama-build-static /out/ /
-# <<< llama-server-static
-
 # ---- serve-cuda: THE CUDA serve image (one image for every preset; owner decision 2026-10-25,
 # docs/adr/0011-deploy-section.md): the CUDA fv-serve (serve-build above) on base-serve-cuda (base-cuda + python3 + curl). It bakes no worker config:
 # every launch sends one (FV_WORKER_TOML_B64, or FV_WORKER_CONFIG naming /etc/fv/runpod-fake.toml, the fake-engine
@@ -714,38 +597,6 @@ LABEL org.opencontainers.image.description="fv-serve cuda: every preset, the wor
 EXPOSE 8000
 # fv-boot (docs/adr/0014-fv-boot.md; it replaced deploy/runpod/fv-entry.sh): driver check, config, weights plan,
 # the upsampler sidecar, then exec fv-serve with the entrypoint's arguments.
-ENTRYPOINT ["/opt/fastvideo-rs/bin/fv-boot"]
-
-
-# ---- serve-cuda-static: the statically linked CUDA serve image (ADR-0024 step 4; owner decision 2026-11-24): the
-# static-build fv-serve on base-serve-os (base-os + python3 + curl): no CUDA layer, the end state of ADR-0024 step 4 (the host's driver is
-# the only CUDA library it needs). ADR-0024 step 3d removed cuDNN; the llama-server sidecar was what kept it on
-# base-cuda until the owner's 2026-12-01 decision "build the llama-server statically" (llama-server-static above).
-# Otherwise serve-cuda's twin: the same sidecar (the static build), the same boot-time config contract, FV_VARIANT=cuda-static. No preset names it (a launch picks it by
-# image tag), and it serves no rented capacity before NVIDIA's written confirmation (ADR-0024 D4).
-FROM base-serve-os AS serve-cuda-static
-COPY scripts/gpu/r2-fetch.py /opt/fastvideo-rs/bin/r2-fetch.py
-COPY --from=llama-server-static /llama-server /llama-server.version /opt/fastvideo-rs/bin/
-COPY deploy/runpod/fv-upsampler.sh /opt/fastvideo-rs/bin/fv-upsampler
-# Its DT_NEEDED is libc-class only (llama-build-static asserts it), so it resolves on base-os.
-RUN if ldd /opt/fastvideo-rs/bin/llama-server | grep 'not found'; then echo "llama-server: unresolved libraries"; exit 1; fi \
- && cat /opt/fastvideo-rs/bin/llama-server.version
-COPY --from=static-build /out/fv-serve /out/fv-serve.features /opt/fastvideo-rs/bin/
-# The static binary names libcuda.so.1 in its DT_NEEDED (the dynamic one dlopens it), so it cannot start on a host
-# without the driver. The toolkit's driver stub, off the loader's path: only CI's no-GPU smoke check points
-# LD_LIBRARY_PATH at it (ci-images.sh smoke); on a GPU host the real libcuda.so.1 is on the default path. It is part
-# of the stage's /out, so the prebuilt serve-cuda-static set (release-artifacts-pod.sh) carries it too: with prebuilt
-# tools this stage is a build context of that set, which has no toolkit (serve-image run 45525120232).
-COPY --from=static-build /out/driver-stub/libcuda.so.1 /opt/fastvideo-rs/lib/driver-stub/libcuda.so.1
-COPY --from=boot-build /out/fv-boot /opt/fastvideo-rs/bin/
-COPY configs/serve/runpod-fake.toml /etc/fv/
-# base-cuda sets these; base-os / base-serve-os do not: the NVIDIA container runtime injects the driver (libcuda, libnvidia-encode)
-# only when they are set.
-ENV NVIDIA_VISIBLE_DEVICES=all
-ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,video
-ENV FV_VARIANT=cuda-static
-LABEL org.opencontainers.image.description="fv-serve cuda-static: static cuBLAS / cuBLASLt / cudart / NVRTC / CUPTI, no cuDNN, the worker config sent at boot (FV_WORKER_TOML_B64 / FV_WORKER_CONFIG)"
-EXPOSE 8000
 ENTRYPOINT ["/opt/fastvideo-rs/bin/fv-boot"]
 
 

@@ -17,15 +17,15 @@ DF="$ROOT/docker/gpucheck.Dockerfile"
 # ---- the Dockerfile ------------------------------------------------------------------------------------------------
 stage_body() { awk -v s="$1" '/^FROM /{on = ($0 ~ " AS " s "$")} on' "$DF"; }
 stage_from() { sed -n "s/^FROM \([^ ]*\) AS $1\$/\1/p" "$DF"; }
-for st in base-build base-os base-cuda base-serve-os base-serve-cuda runtime-base llama-server llama-server-static; do
+for st in base-build base-os base-cuda base-serve-cuda runtime-base llama-server; do
   [[ -n "$(stage_from "$st")" ]] && ok "the Dockerfile has the base stage $st" || bad "no stage $st in the Dockerfile"
 done
-for pair in builder:base-build runtime:runtime-base serve-cuda:base-serve-cuda serve-cuda-static:base-serve-os serve-cpu:base-os base-cuda:base-os \
-            base-serve-os:base-os base-serve-cuda:base-cuda runtime-base:base-cuda serve:runtime; do
+for pair in builder:base-build runtime:runtime-base serve-cuda:base-serve-cuda serve-cpu:base-os base-cuda:base-os \
+            base-serve-cuda:base-cuda runtime-base:base-cuda serve:runtime; do
   check "stage ${pair%%:*} is FROM ${pair##*:}" "${pair##*:}" "$(stage_from "${pair%%:*}")"
 done
 # Compile and deployed stages: no package manager, no toolchain download, no pip.
-for st in builder hf-fm oxide build lab-build serve-build static-build boot-build cpu-build runtime serve serve-cuda serve-cuda-static serve-cpu; do
+for st in builder hf-fm oxide build lab-build serve-build boot-build cpu-build runtime serve serve-cuda serve-cpu; do
   body="$(stage_body "$st" | grep -v '^ *#')"
   [[ -n "$body" ]] || { bad "stage $st not found"; continue; }
   if grep -qE 'apt-get|apt |dpkg|fv-apt|rustup|pip3? |wget |sh\.rustup\.rs|cuda-keyring' <<<"$body"; then
@@ -36,7 +36,7 @@ done
 bad_mounts="$(grep -n 'fv-apt.sh' "$DF" | grep -v '^[0-9]*: *#' | grep 'mount=' | grep -vc 'target=/dev/shm/fv-apt.sh')"
 check "every fv-apt.sh mount is on /dev/shm" 0 "${bad_mounts:-0}"
 check "no RUN calls apt-get directly (they all go through fv-apt.sh)" 0 "$(grep -v '^ *#' "$DF" | grep -c 'apt-get')"
-for m in "build base" "shared base" "serve base" "runtime base" "llama-server" "llama-server-static"; do
+for m in "build base" "shared base" "serve base" "runtime base" "llama-server"; do
   o="$(grep -c "^# >>> $m\([: ]\|\$\)" "$DF")" c="$(grep -c "^# <<< $m\$" "$DF")"
   check "section \"$m\" opens and closes once" "1 1" "$o $c"
 done
@@ -52,29 +52,28 @@ mk() { # mk <dir>: a copy of the files base-images.sh hashes
 mk "$T/a"
 H() { bash "$T/a/scripts/ci/base-images.sh" hash "$1"; }
 declare -A h0
-for st in base-build base-os base-cuda base-serve-os base-serve-cuda runtime-base llama-server llama-server-static; do h0[$st]="$(H $st)"; done
+for st in base-build base-os base-cuda base-serve-cuda runtime-base llama-server; do h0[$st]="$(H $st)"; done
 check "base-os and base-cuda share a hash" "${h0[base-os]}" "${h0[base-cuda]}"
-check "base-serve-os and base-serve-cuda share a hash" "${h0[base-serve-os]}" "${h0[base-serve-cuda]}"
-distinct="$(printf '%s\n' "${h0[base-build]}" "${h0[base-os]}" "${h0[base-serve-os]}" "${h0[runtime-base]}" "${h0[llama-server]}" "${h0[llama-server-static]}" | sort -u | wc -l)"
-check "the six sections have six different hashes" 6 "$distinct"
+distinct="$(printf '%s\n' "${h0[base-build]}" "${h0[base-os]}" "${h0[base-serve-cuda]}" "${h0[runtime-base]}" "${h0[llama-server]}" | sort -u | wc -l)"
+check "the five sections have five different hashes" 5 "$distinct"
 changes() { # changes <label> <sed expr on the Dockerfile> <expected: space list of stages whose hash moves>
   local label="$1" expr="$2" want="$3" st moved=""
   rm -rf "$T/b"; mk "$T/b"
   sed -i "$expr" "$T/b/docker/gpucheck.Dockerfile"
   cmp -s "$T/b/docker/gpucheck.Dockerfile" "$DF" && { bad "$label: the edit changed nothing"; return; }
-  for st in base-build base-os base-cuda base-serve-os base-serve-cuda runtime-base llama-server llama-server-static; do
+  for st in base-build base-os base-cuda base-serve-cuda runtime-base llama-server; do
     [[ "$(bash "$T/b/scripts/ci/base-images.sh" hash "$st")" == "${h0[$st]}" ]] || moved+="$st "
   done
   check "$label moves: ${want:-nothing}" "$want" "${moved% }"
 }
-changes "an edit inside the shared base (ffmpeg pin)" 's/^ARG FFMPEG_VERSION=.*/ARG FFMPEG_VERSION=9.9.9/' "base-os base-cuda base-serve-os base-serve-cuda runtime-base"
-changes "an edit inside the serve base" '/^FROM base-os AS base-serve-os/,/^# <<< serve base/ s/python3 curl/python3 curl ca-certificates/' "base-serve-os base-serve-cuda"
+changes "an edit inside the shared base (ffmpeg pin)" 's/^ARG FFMPEG_VERSION=.*/ARG FFMPEG_VERSION=9.9.9/' "base-os base-cuda base-serve-cuda runtime-base"
+changes "an edit inside the serve base" '/^FROM base-cuda AS base-serve-cuda/,/^# <<< serve base/ s/python3 curl/python3 curl ca-certificates/' "base-serve-cuda"
 changes "an edit inside the runtime base" 's/openssh-server rsync curl/openssh-server rsync curl tar/' "runtime-base"
 changes "an edit inside the build base" 's/ nasm curl wget / nasm curl wget gdb /' "base-build"
 changes "an llama-server edit" '/^FROM \${UBUNTU} AS llama-build$/,/^FROM scratch AS llama-server$/ s/^ARG LLAMA_CPP_TAG=.*/ARG LLAMA_CPP_TAG=b1/' "llama-server"
 changes "an edit of a deployed stage (serve-cuda's ENV)" 's/^ENV FV_VARIANT=cuda$/ENV FV_VARIANT=cuda FOO=1/' ""
 changes "an edit of the mirror ARG" 's#^ARG UBUNTU_MIRROR=.*#ARG UBUNTU_MIRROR=http://mirror.example/ubuntu#' ""
-changes "an edit of the Ubuntu pin" 's/^\(ARG UBUNTU=ubuntu:22.04@sha256:\)5ec/\1aaa/' "base-build base-os base-cuda base-serve-os base-serve-cuda runtime-base llama-server llama-server-static"
+changes "an edit of the Ubuntu pin" 's/^\(ARG UBUNTU=ubuntu:22.04@sha256:\)5ec/\1aaa/' "base-build base-os base-cuda base-serve-cuda runtime-base llama-server"
 rm -rf "$T/b"; mk "$T/b"; echo 'channel = "nightly"' >"$T/b/rust-toolchain.toml"
 moved=""; for st in base-build base-os runtime-base llama-server; do [[ "$(bash "$T/b/scripts/ci/base-images.sh" hash "$st")" == "${h0[$st]}" ]] || moved+="$st "; done
 check "rust-toolchain.toml moves: base-build only" "base-build" "${moved% }"
@@ -137,15 +136,15 @@ run FV_BASE_REQUIRE=1 -- ensure all
 
 run UBUNTU_MIRROR=http://mirror.example/ubuntu -- ensure all
 check "ensure all publishes the missing bases, each parent before its children" \
-  "base-build base-serve-os runtime-base llama-server llama-server-static" "$(builds)"
+  "base-build runtime-base llama-server" "$(builds)"
 grep -q -- '--target base-build .*--build-arg UBUNTU_MIRROR=http://mirror.example/ubuntu' "$T/calls" \
   && ok "UBUNTU_MIRROR reaches the build as a build arg" || bad "UBUNTU_MIRROR not passed" "$(grep 'target base-build' "$T/calls")"
 ! grep -q -- '--build-arg UBUNTU_SECURITY_MIRROR' "$T/calls" && ok "no security mirror arg unless set" || bad "UBUNTU_SECURITY_MIRROR passed unset"
-n="$(grep -c 'dev.fastvideo.base=' "$T/calls")"; check "every build is labelled with its stage" 5 "$n"
+n="$(grep -c 'dev.fastvideo.base=' "$T/calls")"; check "every build is labelled with its stage" 3 "$n"
 
-run FV_BASE_REQUIRE=1 -- ensure base-os base-serve-os base-serve-cuda runtime-base llama-server llama-server-static base-build
+run FV_BASE_REQUIRE=1 -- ensure base-os base-serve-cuda runtime-base llama-server base-build
 [[ "$RC" == 0 && -z "$(builds)" ]] && ok "the image jobs' resolve-only call passes once every base exists" || bad "image-job resolve: rc=$RC" "$OUT"
-[[ "$(sed -n '/^contexts<</,/^FV_EOF/p' "$T/gh" | grep -c 'docker-image://')" == 7 ]] && ok "it returns one context per stage" || bad "context count" "$(cat "$T/gh")"
+[[ "$(sed -n '/^contexts<</,/^FV_EOF/p' "$T/gh" | grep -c 'docker-image://')" == 5 ]] && ok "it returns one context per stage" || bad "context count" "$(cat "$T/gh")"
 
 run FV_BASE_FORCE=1 -- ensure base-build
 check "FV_BASE_FORCE=1 rebuilds a published stage" "base-build" "$(builds)"

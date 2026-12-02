@@ -58,6 +58,10 @@ tree. It can still be served with `FV_UPSAMPLER_TREE=qwen3-4b-instruct-gguf FV_U
   this branch; base-os / base-cuda layers unchanged, same digests). The published llama-server image is
   `fastvideo-rs-runtime@sha256:3201140c…` (82.4 MB). Its first build (nvcc, four archs, a 4-vCPU GitHub runner) took
   about 55 min of that run's 59; later runs reuse the tag.
+- **One link mode.** The sidecar links the shared libcudart / libcublas / libcublasLt of base-cuda and nothing else is
+  built: a statically linked llama-server for a base-os image existed 2026-12-01 to 2026-12-02 and was retired with the
+  `cuda-static` image (owner decision 2026-12-02, docs/serve/images.md). The `cuda` image with this sidecar is 684.4 MB
+  compressed after step 3d (serve-image run 46726388666; the sidecar layer is 82.4 MB).
 
 ## 3. Boot wiring
 

@@ -1,12 +1,12 @@
-# fv-serve images: one CUDA image, its statically linked twin and one CPU image, published to GHCR and Runpod
+# fv-serve images: one CUDA image and one CPU image, published to GHCR and Runpod
 
 Date: 2026-09-28; shared layer stack 2026-10-06 ([Lean runtime
 images](#lean-runtime-images-2026-10-06)); one image with boot-time config
 2026-10-25 ([below](#one-image-with-boot-time-config-2026-10-25); before it,
 CI built seven variant images, one per baked config); the statically
-linked `cuda-static` image 2026-11-24 ([below](#the-statically-linked-image-cuda-static-2026-11-24)). Build:
+linked `cuda-static` image 2026-11-24 to 2026-12-02, retired by the owner ([below](#retired-the-statically-linked-image-cuda-static-2026-11-24-to-2026-12-02)). Build:
 `docker/gpucheck.Dockerfile` (stages `base-os`, `base-cuda` … `serve-cuda`,
-`serve-cuda-static`, `serve-cpu`, `runtime`, `serve`), CI: `.github/workflows/serve-image.yml` +
+`serve-cpu`, `runtime`, `serve`), CI: `.github/workflows/serve-image.yml` +
 `scripts/serve/ci-images.sh` + `scripts/ci/base-images.sh` (the bases: `.github/workflows/base-images.yml`), Runpod
 publishing: `scripts/serve/runpod-templates.sh`, image table:
 `scripts/serve/variants.sh` (generated from `deploy/deploy.toml` `[[images]]`).
@@ -22,7 +22,6 @@ deploy scripts pull anonymously).
 | image | fv-serve | carries under `/etc/fv` (`FV_WORKER_CONFIG`) | GHCR tags | Runpod templates |
 |---|---|---|---|---|
 | cuda | CUDA (every preset) | `runpod-fake.toml` | `:cuda-sha-<sha>`, `:cuda` / `:cuda-latest`, `:cuda-stable` | `fv-serve-cuda-sls`, `fv-serve-cuda-pod` |
-| cuda-static (static cuBLAS / cuBLASLt / cudart / NVRTC / CUPTI; no cuDNN (ADR-0024 steps 3d, 4)) | CUDA, static NVIDIA libraries (no cuDNN); by image tag | `runpod-fake.toml` | `:cuda-static-sha-<sha>`, `:cuda-static` / `:cuda-static-latest`, `:cuda-static-stable` | `fv-serve-cuda-static-sls`, `fv-serve-cuda-static-pod` |
 | cpu (CPU only, fake engine; `gateway` until 2026-10-06) | CPU only (fake engine) | `runpod-fake.toml` | `:cpu-sha-<sha>`, `:cpu` / `:cpu-latest`, `:cpu-stable` | `fv-serve-cpu-pod` |
 
 <!-- END GENERATED -->
@@ -66,20 +65,15 @@ base-cuda: cuBLASLt                                  every CUDA image
  └─ runtime-base: + sshd/rsync/curl, CUPTI, cuDNN (the `cudnn-ref` fv-gpucheck's reference, 3 layers)
      └─ runtime: hf-fm, scripts/gpu, oxide, fv-gpucheck, fv-lab
          └─ serve (debug): + configs, deploy/vast/worker.py, fv-serve
-base-os ─ base-serve-os: + python3 + curl
- │   └─ serve-cuda-static: the same as serve-cuda, with fv-serve --features cuda-static,http-client (static cuBLAS /
- │        cuBLASLt / cudart / NVRTC / CUPTI; no CUDA layer: its llama-server is the static build,
- │        fastvideo-rs-runtime:llama-server-static-<hash>, see below), FV_VARIANT=cuda-static
- └─ serve-cpu: fv-serve --features http-client (no CUDA library, no python3)
+base-os ─ serve-cpu: fv-serve --features http-client (no CUDA library, no python3)
 ```
 
-The compile stages (`builder`, `build`, `serve-build`, `static-build`, `boot-build`, `cpu-build`, `lab-build`,
-`hf-fm`, `oxide`) sit on the one build base, `base-build`; the two llama-server images are scratch images holding one
-binary each.
+The compile stages (`builder`, `build`, `serve-build`, `boot-build`, `cpu-build`, `lab-build`,
+`hf-fm`, `oxide`) sit on the one build base, `base-build`; `llama-server` is a scratch image holding one binary.
 
 One CUDA image serves every preset, so Runpod's host image cache covers
 every family at once (before 2026-10-25 six CUDA variants differed only in
-a last layer of a few KB); `cuda-static`, `fastvideo-rs-runtime` and the
+a last layer of a few KB); `fastvideo-rs-runtime` and the
 debug image add only their thin top layers to the same base. The `cpu` image (fv-control's
 fake-engine workers) shares the OS and ffmpeg layers and has no CUDA
 library at all (the smoke check asserts it).
@@ -133,97 +127,35 @@ from the R2 bucket `fv-weights`; the US volume `s2k01690bi` was deleted
   mounts where the network volume mounts. It is worth revisiting for a
   single-repo family once the trees are published on the Hub.
 
-## The statically linked image: `cuda-static` (2026-11-24)
+## Retired: the statically linked image `cuda-static` (2026-11-24 to 2026-12-02)
 
-Owner decision 2026-11-24 (FVID-2026-11-24-ship-static-fv-serve): ship a
-statically linked fv-serve beside the dynamically linked one, as a second
-CUDA image, `cuda-static`. It is [ADR-0024](../adr/0024-driver-only-runtime.md)
-step 4 brought forward as an **additional** build, not a replacement: every
-preset and every fv-control launch still runs `cuda`; a launch picks the
-static image by tag (`:cuda-static`, `:cuda-static-sha-<sha>`;
-`scripts/serve/runpod-pod.sh` and the endpoint script take an image), and
-its Runpod templates are `fv-serve-cuda-static-sls` / `-pod`.
+Shipped 2026-11-24 (FVID-2026-11-24-ship-static-fv-serve) as a second CUDA
+image beside `cuda`, with cuBLAS, cuBLASLt, cudart and NVRTC linked into
+fv-serve; ADR-0024 step 3d (2026-12-01) removed cuDNN from it, and the owner's
+"build the llama-server statically" (2026-12-01) moved it onto `base-os` with a
+static llama-server sidecar. **Retired by the owner on 2026-12-02**, "lets kill
+the static builds and stick with serve-cuda": the `cuda-static` image, its
+`static-build`, `llama-build-static` / `llama-server-static` and
+`serve-cuda-static` stages, the cargo `cuda-static` / `link-static` features,
+the `link` field of `deploy/deploy.toml` `[[images]]`, the `serve-cuda-static`
+tools-release set and the nvprune settings are gone (history: the decision
+log entries FVID-2026-11-24-ship-static-fv-serve and
+FVID-2026-12-01-static-image-size, both superseded by
+FVID-2026-12-02-static-builds-killed).
 
-**What is static.** fv-serve's `cuda-static` feature selects
-`fastvideo-cudarc/link-static` (cudarc `static-linking`) instead of
-`cuda`'s `link-dynamic` (cudarc `dynamic-loading`, dlopen at run time); a
-`cuda` build without exactly one of the two fails to compile. The binary
-then carries cuBLAS, cuBLASLt, cudart, NVRTC (with nvptxcompiler and the
-builtins) and CUPTI from the toolkit's `*_static.a`, plus `libculibos` and
-the compiler's `libstdc++.a`, and links `libcuda` from the driver stub (the
-host's driver at run time). **There is no cuDNN** (ADR-0024 step 3d,
-2026-12-01): every device convolution is an in-tree kernel (the implicit
-GEMM, `conv_direct`, the patch-embed GEMM), `fastvideo-cudarc` compiles the
-cuDNN SDPA and convolution routes only under its `cudnn-ref` feature
-(fv-gpucheck's reference, the only image that carries cuDNN is `runtime`),
-and `build.rs` no longer links `libcudnn` or fakes `libcudnn.a`: the
-binary's `DT_NEEDED` is libc-class libraries and `libcuda.so.1`
-(`release-artifacts-pod.sh` asserts it and records it as the manifest's
-`needed`; the `static-build` stage and the smoke check assert it too). The
-image is `FROM base-os` (the step 4 end state: no CUDA library layer): the
-llama-server sidecar (the prompt upsampler) that had kept it on `base-cuda` is
-built statically for it (owner decision 2026-12-01, "build the llama-server
-statically"): stage `llama-server-static`, published once per llama.cpp pin as
-`fastvideo-rs-runtime:llama-server-static-<hash>`, with cudart, cuBLAS and
-cuBLASLt from the toolkit's static archives and libstdc++ / libgcc linked in;
-its `DT_NEEDED` is asserted at build time to be libc-class libraries only
-(the executable stays dynamic against glibc: a fully static one could not
-load the host's `libcuda.so.1`). The smoke check asserts no `libcudnn*` /
-`libcublas*` / `libnvrtc*` / `libcudart*` file anywhere in the image and that
-`llama-server` resolves every library. **Pending the image build**: this
-stage and the base-os image are verified by CI's `image` job, not locally.
-
-**It needs the driver at load.** The static binary names `libcuda.so.1` in
-its `DT_NEEDED` (cudarc's static mode links the driver stub; the dynamic
-binary dlopens the driver), so it cannot start on a host without an NVIDIA
-driver. The image carries the toolkit's driver stub at
-`/opt/fastvideo-rs/lib/driver-stub/libcuda.so.1`, **off the loader's
-path**: only CI's no-GPU smoke check points `LD_LIBRARY_PATH` at it, and the
-smoke asserts no `libcuda.so.1` is on the default path, so on a GPU host the
-real driver is the one loaded.
-
-**Build.** Dockerfile stage `static-build` (on the shared `build` stage:
-the pinned `libcublas-dev`, `cuda-cupti-dev`, `cuda-cudart-dev` and
-`cuda-driver-dev` packages added, `CUDA_TOOLKIT_ROOT_DIR` pointing cudarc at
-a `lib64/libstdc++.a` link; the stage fails if the binary's `DT_NEEDED`
-holds anything but libc-class libraries and `libcuda.so.1`), image stage `serve-cuda-static`; tools-release set
-`serve-cuda-static` (`release-artifacts-pod.sh`, `tools-deps.sh`,
-`prebuilt.sh` context `static-build`); CI builds it with the others
-(`serve-image.yml` default `cuda cuda-static cpu`, registry cache
-`buildcache-cuda-static`).
-
-**Not before NVIDIA's confirmation.** ADR-0024 D4 stands: no `cuda-static`
-image serves rented capacity before NVIDIA's written confirmation for the
-GPU-rental product. Until then it is built, smoke-checked and published for
-measurement and the owner's own runs.
-
-**Size after step 3d: pending the image build.** The numbers below predate
-the removal. `cuda` loses `libcudnn*` (the two cuDNN layers of `base-cuda`:
-418 MB compressed by the layer sizes of "Layers of the CUDA stack": 204.9 + 213.1; the work order expected about 500),
-and so does `cuda-static`; what `cuda-static` shrinks to now that it is on
-`base-os` (expected about 600 MB: the 547 MB binary layer, ffmpeg and the
-codec libraries, plus the static llama-server, whose size is not yet
-measured) is pending the image build. The table in this file is generated from `deploy/deploy.toml`
-(`node control/gen-configs.mjs`); the sizes are read from the registry
-manifests of CI's `image` job (`docker manifest inspect`, the `serve-image`
-run's step summary), so they need that build: record them here from its
-first run on this change.
-
-**Size (local measurement, 2026-11-24, toolkit 13.4.92 / cuBLAS 13.8.0.4 /
-cuDNN 9.28, release profile).** The dynamically linked fv-serve is 89 MB
-(26 MB gzip); the static one is 910 MB (547 MB gzip): cudarc links every
-archive `+whole-archive`, and libcublasLt_static alone is 852 MB (libnvrtc
-143, libcublas 125, libcupti 58, libnvptxcompiler 58). Because cuDNN still
-needs the shared cuBLASLt and NVRTC, the `cuda-static` image carries the
-1048 MB CUDA layer **and** the 547 MB binary layer: about 520 MB more than
-`cuda` today. The gain comes with ADR-0024 steps 2–3 (cuDNN gone): then the
-CUDA layer goes and the static binary is the whole payload. Measured
-reductions: `nvprune` to one SM takes about 170 MB off cuBLAS + cuBLASLt;
-dropping CUPTI (FASTVIDEO_GPU_TRACE) 58 MB; the NVRTC trio (208 MB) only
-with step 1b. Details in the decision log
-(FVID-2026-11-24-ship-static-fv-serve). CI's first build of the image
-(serve-image run 45433587741, `99455a8f`): `cuda-static` is 1621 MB
-compressed against about 1080 MB for `cuda`, and its no-GPU smoke passed.
+**The size of the image that stays.** `cuda` is **684.4 MB compressed**
+(1169 MB uncompressed; serve-image run 46726388666, `images=cuda`,
+`debug=false`, head `2e51c9be`, smoke ok: cuda): base-cuda's cuBLASLt 388.2 MB
+and cuBLAS / NVRTC / cudart 106.0 MB (shared by every CUDA image on a host),
+the shared-library llama-server 82.4 MB, fv-serve 37.5 MB, base-os 29.8 MB,
+ffmpeg and codec libraries 37.6 MB, python3 + curl 11.9 MB, fv-boot 3.1 MB.
+The last measurements of the static build, kept as history (registry manifests,
+compressed): `cuda-static`
+1108.3 MB with a static llama-server (run 46688768312), 1098.4 MB with CUPTI
+out of the static link (46709973000), 1030.1 MB with nvprune of the static
+cuBLAS / cuBLASLt archives to the served SMs (46725944887), 997.1 MB with zstd
+layers; two copies of cuBLAS / cuBLASLt (fv-serve 510 MB, llama-server 450 MB)
+made it 346 MB larger than `cuda`, which is why the shared layer won.
 
 ## One image with boot-time config (2026-10-25)
 
@@ -643,15 +575,15 @@ Owner instruction 2026-12-01: "we need to build a base image through CI that has
 dependencies already embedded. The build and runtime layers for the deployed images should be as minimal as
 possible." The trigger was the Ubuntu archive: the GitHub runner could not reach `archive.ubuntu.com` for hours, and
 every `image` job failed in an `apt-get` step unrelated to its diff (`builder`, `base-os`, `cuda-libs`, `cupti-libs`,
-`cudnn-libs`, `llama-build*` and, per image, `serve-cuda`, `serve-cuda-static`).
+`cudnn-libs`, `llama-build*` and, per image, `serve-cuda`).
 
 **The rule.** Everything that installs a package, downloads a toolchain or compiles llama.cpp lives in a *base stage*
 of `docker/gpucheck.Dockerfile`, built and published once per content hash by the `base-images` workflow
 (`.github/workflows/base-images.yml`). The per-commit image jobs (`serve-image`, `gpucheck-runtime-image`) resolve the
 published bases and pass them back as build contexts with `FV_BASE_REQUIRE=1`; they never build one. A test
 (`scripts/ci/test_base_images.sh`, run by `serve-boot.yml` on a PR) holds the Dockerfile to it: no `apt-get`, `dpkg`,
-`rustup`, `pip` or `wget` in `builder`, `hf-fm`, `oxide`, `build`, `lab-build`, `serve-build`, `static-build`,
-`boot-build`, `cpu-build`, `runtime`, `serve`, `serve-cuda`, `serve-cuda-static` or `serve-cpu`, and every apt call
+`rustup`, `pip` or `wget` in `builder`, `hf-fm`, `oxide`, `build`, `lab-build`, `serve-build`,
+`boot-build`, `cpu-build`, `runtime`, `serve`, `serve-cuda` or `serve-cpu`, and every apt call
 goes through `scripts/ci/fv-apt.sh`.
 
 ### What each base holds
@@ -662,21 +594,19 @@ the stage's marked Dockerfile section(s) (`# >>> <name>` ... `# <<< <name>`) and
 
 | base | holds | `FROM` | hash input besides the Ubuntu pin |
 |---|---|---|---|
-| `base-build` | what every compile stage needs besides the repository: build-essential, cmake, nasm, clang / libclang, libssl-dev, git, curl; Rust as `rust-toolchain.toml` asks (channel, rustfmt, clippy, wasm32); CUDA 13.4 nvcc, NVRTC (+ dev), tileiras; the cudart, driver, cuRAND, cuBLAS and CUPTI dev packages with the static archives and the driver stub of `cuda-static`, and its `libstdc++.a` root. Compile stages only (a tools release replaces most of them); never shipped | Ubuntu | `build base` section, `cuda-13.pins`, `cuda-13-runtime.pins`, `rust-toolchain.toml` |
+| `base-build` | what every compile stage needs besides the repository: build-essential, cmake, nasm, clang / libclang, libssl-dev, git, curl; Rust as `rust-toolchain.toml` asks (channel, rustfmt, clippy, wasm32); CUDA 13.4 nvcc, NVRTC (+ dev), tileiras; the cudart, driver and cuRAND dev packages (oxide's bindgen). Compile stages only (a tools release replaces most of them); never shipped | Ubuntu | `build base` section, `cuda-13.pins`, `cuda-13-runtime.pins`, `rust-toolchain.toml` |
 | `base-os` | ca-certificates, libssl3, libx264 / libvpx / libdav1d runtime libraries, the minimal ffmpeg + ffprobe | Ubuntu | `shared base` section, both CUDA pins |
 | `base-cuda` | `base-os` + the CUDA 13.4 runtime libraries (cuBLASLt; cuBLAS + NVRTC + cudart) | `base-os` | same |
-| `base-serve-os` | `base-os` + python3 + curl (one layer) | `base-os` | `serve base` + `shared base` sections, pins |
 | `base-serve-cuda` | `base-cuda` + python3 + curl | `base-cuda` | same |
 | `runtime-base` | `base-cuda` + openssh-server, rsync, curl + CUPTI + cuDNN (3 layers) | `base-cuda` | `runtime base` + `shared base` sections, pins |
 | `llama-server` | the CUDA llama-server binary (scratch image, one layer) | Ubuntu (it compiles) | `llama-server` section, pins |
-| `llama-server-static` | its statically linked twin | Ubuntu (it compiles) | `llama-server-static` section, pins |
 
-`base-os` and `base-cuda` stay the two runtime bases (no CUDA layer under `base-os`: `cuda-static` and `cpu` run on it).
-The serve-only packages went into **thin layers of their own** (`base-serve-os`, `base-serve-cuda`) rather than into
+`base-os` and `base-cuda` stay the two runtime bases (no CUDA layer under `base-os`: `cpu` runs on it).
+The serve-only packages went into **a thin layer of its own** (`base-serve-cuda`) rather than into
 `base-os` / `base-cuda`: fv-gpucheck's `runtime` image is Python-free by design (its CI smoke fails on a `python3`, and
 `crates/fastvideo-lab/tests/lab_files.rs` holds the stage to it) and the cpu image has no weights to fetch, so putting
 python3 into the shared base would have added ~30 MB to both for nothing, and any change to it would have moved the
-digest of every image. The thin layers cost one published image each (a one-layer delta over the base) and are the
+digest of every image. The thin layer costs one published image (a one-layer delta over the base) and is the
 only difference between `serve-cuda` and the old `FROM base-cuda` + `apt-get`. The same reasoning put sshd / rsync /
 curl, CUPTI and cuDNN into `runtime-base`, so the `runtime` stage is `FROM runtime-base` + `COPY`. (The stage is named
 `runtime-base`, not `base-runtime`, because `lab_files.rs` finds the python-free runtime stage by the text
@@ -708,7 +638,7 @@ images of the earlier one keep their own, still valid, layers.
 
 `base-images.yml` also runs by hand (**Actions > base-images > Run workflow**, or `gh workflow run base-images.yml
 --ref <branch> -f group=all|runtime|build|llama -f force=true`). It builds three groups in parallel jobs (`runtime`:
-`base-os`, `base-cuda`, `base-serve-*`, `runtime-base`; `build`: `base-build`; `llama`: both llama-servers), each with a
+`base-os`, `base-cuda`, `base-serve-cuda`, `runtime-base`; `build`: `base-build`; `llama`: `llama-server`), each with a
 free-disk step, and retries `ensure` up to three times (60 s, 120 s apart; it is idempotent, so a retry resumes after the
 stages that went out) on top of fv-apt's own retries.
 
@@ -729,17 +659,16 @@ another archive are the same base). The ffmpeg stage's SRT fallback download fol
   section in the Dockerfile, a pin, the Ubuntu digest, `rust-toolchain.toml`) and pushing: the new tag is built before the
   image job. Old tags stay (images built on them keep working); nothing deletes them.
 - A CUDA pin bump (`scripts/gpu/cuda-13*.pins`) moves every base; the Ubuntu digest likewise; an ffmpeg bump moves
-  `base-os` and everything on it (`base-cuda`, `base-serve-*`, `runtime-base`) but not `base-build` or the llama-servers; a
-  `python3` / `curl` change moves the two `base-serve-*` tags only; a Rust toolchain file change moves `base-build` only;
-  a llama.cpp pin moves one llama-server. `scripts/ci/test_base_images.sh` holds these dependencies.
+  `base-os` and everything on it (`base-cuda`, `base-serve-cuda`, `runtime-base`) but not `base-build` or `llama-server`; a
+  `python3` / `curl` change moves `base-serve-cuda` only; a Rust toolchain file change moves `base-build` only;
+  a llama.cpp pin moves `llama-server`. `scripts/ci/test_base_images.sh` holds these dependencies.
 - `rust-toolchain.toml` says `channel = "stable"`, so `base-build` holds the stable release of the day it was built. To
   take a newer one, bump `ARG FV_BASE_BUILD_REV` in the `build base` section (it changes the hash and invalidates the
   rustup layer), push, and the next run publishes the new base-build.
 - Rebuild one by hand: `gh workflow run base-images.yml --ref <branch> -f group=<group> -f force=true` (the tag moves to
   the new image), or locally `FV_BASE_REQUIRE=0 bash scripts/ci/base-images.sh ensure <stage>` with a GHCR login.
   Without the workflow, `scripts/gpu/docker.sh` and a plain `docker build --target <stage>` build any of them inline.
-- Not CI-verifiable here and pending the first run: sizes (the base-build image is large: nvcc, tileiras and the static
-  archives; it is never pulled by a deployed image).
+- Not CI-verifiable here and pending the first run: sizes (the base-build image is large: nvcc and tileiras; it is never pulled by a deployed image).
 
 ## Lean runtime images (2026-10-06)
 

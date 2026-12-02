@@ -13,11 +13,9 @@
 #                         of every compile stage                         rust-toolchain.toml
 #   base-os               Ubuntu + codec libs + ffmpeg                   "shared base" section, both CUDA pins
 #   base-cuda             base-os + CUDA 13.4 runtime libraries          (same)
-#   base-serve-os         base-os + python3 + curl                       "serve base" + "shared base" sections, pins
-#   base-serve-cuda       base-cuda + python3 + curl                     (same)
+#   base-serve-cuda       base-cuda + python3 + curl                     "serve base" + "shared base" sections, pins
 #   runtime-base          base-cuda + sshd/rsync/curl + CUPTI + cuDNN    "runtime base" + "shared base", pins
 #   llama-server          the CUDA llama-server binary (scratch image)   "llama-server" section, pins
-#   llama-server-static   the same, static CUDA runtime                  "llama-server-static" section, pins
 #
 #   base-images.sh hash [stage]        the content hash of a stage (default base-os)
 #   base-images.sh tags [stage…]       "<stage> <tag>" lines (default: all stages)
@@ -52,23 +50,22 @@ OUT="${GITHUB_OUTPUT:-/dev/null}"
 log() { printf '[base %s] %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 
 # Every published base, parents before children.
-ALL_STAGES=(base-build base-os base-cuda base-serve-os base-serve-cuda runtime-base llama-server llama-server-static)
+ALL_STAGES=(base-build base-os base-cuda base-serve-cuda runtime-base llama-server)
 # The Dockerfile section a stage's content comes from ("# >>> <name>" ... "# <<< <name>").
 declare -A SECTION=(
   [base-build]="build base" [base-os]="shared base" [base-cuda]="shared base"
-  [base-serve-os]="serve base" [base-serve-cuda]="serve base" [runtime-base]="runtime base"
-  [llama-server]="llama-server" [llama-server-static]="llama-server-static"
+  [base-serve-cuda]="serve base" [runtime-base]="runtime base"
+  [llama-server]="llama-server"
 )
 # Sections whose stages build on another section's: that section is hashed in too.
 declare -A ALSO_HASHED=([serve base]="shared base" [runtime base]="shared base")
 # The published stage a stage is `FROM` (passed as a build context when building it).
-declare -A PARENT=([base-cuda]=base-os [base-serve-os]=base-os [base-serve-cuda]=base-cuda [runtime-base]=base-cuda)
+declare -A PARENT=([base-cuda]=base-os [base-serve-cuda]=base-cuda [runtime-base]=base-cuda)
 
 known() { [[ " ${ALL_STAGES[*]} " == *" $1 "* ]]; }
 
 section_of() {  # section_of <marker> -> the Dockerfile lines between its markers
   local section marker="$1"
-  # the markers are matched whole: "llama-server" must not also open the "llama-server-static" section
   section="$(sed -n "/^# >>> $marker\([: ]\|\$\)/,/^# <<< $marker\$/p" "$DOCKERFILE")"
   [[ -n "$section" ]] || { log "no \"$marker\" section in $DOCKERFILE"; exit 2; }
   printf '%s\n' "$section"

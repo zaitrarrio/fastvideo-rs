@@ -11,14 +11,12 @@
 // the shape check an out-of-range index gives.
 #![allow(clippy::needless_range_loop)]
 
-// A `cuda` build picks its link mode (Cargo.toml): the leaf binary enables
-// `link-dynamic` (the `cuda` images) or `link-static` (the `cuda-static` image).
-#[cfg(all(
-    feature = "cuda",
-    not(any(feature = "link-dynamic", feature = "link-static"))
-))]
+// A `cuda` build loads the CUDA libraries at run time: the leaf binary enables `link-dynamic` (cudarc
+// `dynamic-loading`; the cuda images carry the libraries). The static link (ADR-0024 step 4) was dropped by the
+// owner's decision of 2026-12-02.
+#[cfg(all(feature = "cuda", not(feature = "link-dynamic")))]
 compile_error!(
-    "fastvideo-cudarc: the `cuda` feature needs a link mode: enable `link-dynamic` (dlopen the CUDA libraries, the cuda images) or `link-static` (static cuBLAS / NVRTC / cudart / CUPTI, the cuda-static image)"
+    "fastvideo-cudarc: the `cuda` feature needs `link-dynamic` (dlopen the CUDA libraries, the cuda images)"
 );
 
 pub mod cosmos;

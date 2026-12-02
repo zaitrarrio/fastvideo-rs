@@ -2,9 +2,9 @@
 # "Base images") to ghcr.io/<owner>/fastvideo-rs-runtime:<stage>-<content hash>, once per hash:
 #   base-build            Rust + CUDA nvcc + compilers + dev packages: what every compile stage needs
 #   base-os, base-cuda    Ubuntu + codec libraries + ffmpeg (+ the CUDA 13.4 runtime libraries)
-#   base-serve-os/-cuda   those + python3 + curl (the serve images that fetch weights from R2)
+#   base-serve-cuda       base-cuda + python3 + curl (the serve image that fetches weights from R2)
 #   runtime-base          base-cuda + sshd/rsync/curl + CUPTI + cuDNN (fv-gpucheck's runtime image)
-#   llama-server(-static) the prompt upsampler's llama.cpp sidecar, compiled once per pin
+#   llama-server          the prompt upsampler's llama.cpp sidecar, compiled once per pin
 # This is the one place the image build talks to the Ubuntu / NVIDIA package archives: serve-image.yml and
 # gpucheck-runtime-image.yml only consume the bases (FV_BASE_REQUIRE=1) and fail with a message pointing here when a
 # tag is missing. Apt retries inside the build (scripts/ci/fv-apt.sh) and the whole publish step retries; a mirror
@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       group:
-        description: "which bases: all, runtime (base-os/-cuda/-serve-*/-runtime), build (base-build) or llama (both llama-servers)"
+        description: "which bases: all, runtime (base-os/-cuda/-serve-*/-runtime), build (base-build) or llama (llama-server)"
         required: false
         default: "all"
       force:
@@ -55,9 +55,9 @@ jobs:
           GROUP: ${{ inputs.group || 'all' }}
         run: |
           jq -nc --arg g "$GROUP" '
-            [ {name: "runtime", stages: "base-os base-cuda base-serve-os base-serve-cuda runtime-base", timeout: 90},
+            [ {name: "runtime", stages: "base-os base-cuda base-serve-cuda runtime-base", timeout: 90},
               {name: "build",   stages: "base-build",                                                    timeout: 90},
-              {name: "llama",   stages: "llama-server llama-server-static",                              timeout: 150} ]
+              {name: "llama",   stages: "llama-server",                                                 timeout: 150} ]
             | map(select($g == "all" or $g == .name))' > groups.json
           test "$(jq length groups.json)" -gt 0 || { echo "::error::group '$GROUP': expected all, runtime, build or llama"; exit 1; }
           echo "matrix={\"include\":$(cat groups.json)}" >> "$GITHUB_OUTPUT"

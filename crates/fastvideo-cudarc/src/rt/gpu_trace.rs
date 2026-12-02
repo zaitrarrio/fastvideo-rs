@@ -15,7 +15,7 @@
 //! hook is a cached-bool check.
 //!
 //! The analysis half ([`analyze`]) is plain host code, unit-tested without a
-//! device; the CUPTI half only exists with the `cuda` feature.
+//! device; the CUPTI half only exists with the `gpu-trace` feature.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -779,26 +779,26 @@ pub fn last_window_report() -> Option<Value> {
     LAST_WINDOW.lock().expect("gpu_trace lock").clone()
 }
 
-#[cfg(not(feature = "cuda"))]
+#[cfg(not(feature = "gpu-trace"))]
 mod backend {
     use super::Activity;
 
     pub fn init() -> Result<(), String> {
-        Err("built without the cuda feature".into())
+        Err("built without the gpu-trace feature".into())
     }
     pub fn start() -> Result<(), String> {
-        Err("built without the cuda feature".into())
+        Err("built without the gpu-trace feature".into())
     }
     pub fn now() -> Option<u64> {
         None
     }
     pub fn stop_syncs() {}
     pub fn finish() -> Result<(Vec<Activity>, u64, u64), String> {
-        Err("built without the cuda feature".into())
+        Err("built without the gpu-trace feature".into())
     }
 }
 
-#[cfg(feature = "cuda")]
+#[cfg(feature = "gpu-trace")]
 mod backend {
     //! CUPTI activity buffers. Records are parsed in the buffer-complete
     //! callback (CUPTI may call it on its own thread) into [`RECORDS`].
