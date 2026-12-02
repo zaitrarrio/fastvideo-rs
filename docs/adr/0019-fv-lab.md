@@ -7933,3 +7933,31 @@ as a secret; the flow is complete and tested on the CPU (`tests/oracle_driver.rs
 the driver's publish-release-run order with no keepalive and no URL; reuse; refresh refused; a refused upload
 stops the run before the runtime side). Docs: docs/oracle.md "Two flows", docs/ops/r2-weights.md §2.1.
 
+*Addendum 3 (2026-12-02, owner: oracle references in a separate bucket with a write key scoped to it; decision-id
+FVID-2026-12-02-oracle-refs-bucket): where the references live.* The tree `oracle/<target>/<up7>` of addendum 2 is
+written to and fetched from the R2 bucket `fv-oracle-refs` (Cloudflare R2, default jurisdiction;
+`FV_ORACLE_R2_BUCKET` changes it, default `fv-oracle-refs`, never `fv-weights`: `weights::check_oracle_bucket`, the
+plan, `pod up`, the host and `r2-weights.py` all refuse it), not in `fv-weights`; the weights bucket gets no write
+key and no reference. The key is its own pair, the Runpod secrets `fv_oracle_r2_access_key_id` /
+`fv_oracle_r2_secret_access_key` (pod env `FV_ORACLE_R2_ACCESS_KEY_ID` / `FV_ORACLE_R2_SECRET_ACCESS_KEY`;
+`weights::oracle_r2_env_refs`, references only, never values), an Object Read & Write token scoped to that bucket
+(docs/ops/runpod-secrets.md). Who carries it: an upstream pod whose `UP_STEPS` has an `r2up:` step (fv-lab's
+`upstream_launch`, `runpod-http.sh`'s `upstream_oracle_key`), beside the weights' pair when it also has an `r2:<tree>`
+step; a runtime pod whose `--extra-env` has `FV_ORACLE_R2` (`pod::launch`), beside the tier's own weights pair; the
+driver's host for the reuse check (`reference_published`: the key from its environment, else it cannot ask and the
+pod's step finds the manifest itself). Containment as for the weights' pair (§21.2): `oracle::ORACLE_KEY_CAPTURE` /
+`ORACLE_KEY_HANDOFF` (the start command's lines after the weights' pair's, `_fvor2_*`), `pod.sh`'s `r2_key_init`
+reads both pairs first of all, unsets all four names at once and keeps the oracle pair in `O2_KEY_ID` /
+`O2_KEY_SECRET` for `oracle_r2_publish` alone, which hands it to `r2-weights.py --key-prefix FV_ORACLE_R2
+publish-dir` in that one command's environment and says in `box.txt` only whether there is one
+(`oracle_r2_key=`); `r2-weights.py --key-prefix FV_ORACLE_R2` reads `FV_ORACLE_R2_*` (key, `_BUCKET`, `_ENDPOINT`,
+`_PREFIX`), has no fallback to the weights' key or a Cloudflare token, and the runtime's fetcher and the driver's
+check remove the weights' names from the child they start with it. A 403 on the publish names the oracle secrets
+and the bucket. *Review of the key guard (CI check `upstream-r2`):* the check was red on this PR because
+`oracle_r2_publish` (addendum 2) read `R2_KEY_ID` / `R2_KEY_SECRET` outside `r2_key_init` / `weights_r2`, which the
+guard allows nowhere else; the cause was real (the weights' read key, which cannot write, was handed to the
+publish), and the fix is the separate key, not a looser guard: the guard is now a function run on `pod.sh` and on
+ten mutated copies (a command substitution before the call or before the unset, a name left in the environment,
+a key not cleared, the key read in a step, in an argv, echoed, or the weights' key in the publish) that each must
+fail it. Docs: docs/oracle.md "Two flows", docs/ops/runpod-secrets.md, docs/ops/r2-weights.md §2.1.
+

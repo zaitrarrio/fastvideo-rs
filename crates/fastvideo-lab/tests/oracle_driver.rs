@@ -33,10 +33,11 @@ use fastvideo_lab::oracle::{
     check_balance, check_image_tag, drive, hub_step, hub_token_ref, plan_oracle, runtime_args,
     secret_like, up_steps, upstream_launch, upstream_start_command, OracleOps, OraclePlan,
     OracleRequest, RefState, RuntimePod, Stacks, UpPod, UpState, UpstreamPlan, UpstreamStart, Via,
-    FINAL_ASKS, FINAL_ASK_GAP_S, R2_KEY_CAPTURE, R2_KEY_HANDOFF, STOCK_WAIT_S,
+    FINAL_ASKS, FINAL_ASK_GAP_S, ORACLE_KEY_CAPTURE, ORACLE_KEY_HANDOFF, R2_KEY_CAPTURE,
+    R2_KEY_HANDOFF, STOCK_WAIT_S,
 };
 use fastvideo_lab::plan::Lab;
-use fastvideo_lab::weights::r2_env_refs;
+use fastvideo_lab::weights::{oracle_r2_env_refs, r2_env_refs};
 
 const SHA: &str = "1234567";
 const TAG: &str = "1234567-10241200";
@@ -76,6 +77,84 @@ fn cap_block() -> String {
 }
 
 // ------------------------------------------------------------------ the golden
+
+/// The `--via r2` upstream pod (ADR-0019 §24, owner 2026-12-02): an
+/// `r2up:<target>@<up7>` step gives the pod the oracle references' own key
+/// (Runpod secrets `fv_oracle_r2_*`) beside the weights' R2 key, and the
+/// start command takes both out of its environment on its first lines and
+/// hands each back to `pod.sh` alone; the body equals `runpod-http.sh
+/// plan-upstream`'s for the same steps (the cap watchdog excepted).
+#[test]
+fn the_r2up_upstream_pod_body_equals_the_script_and_carries_the_oracle_key() {
+    let (_, stacks) = lab();
+    let stack = stacks
+        .stacks
+        .iter()
+        .find(|s| s.name == "fastvideo-wan22")
+        .expect("the stack");
+    let targets = vec!["wan22-ti2v".to_owned(), "fastwan22-ti2v".to_owned()];
+    let steps = format!(
+        "{} r2up:wan22-ti2v@1234567 r2up:fastwan22-ti2v@1234567",
+        up_steps(stack, &targets)
+    );
+    let mut start = UpstreamStart::for_stack(stack, TAG, UP_SHA, &steps);
+    assert!(start.has_r2_step() && start.has_r2up_step());
+    start
+        .extra_env
+        .push("FV_UPSTREAM_IMAGE=ghcr.io/zaitrarrio/fastvideo-rs-upstream-fastvideo:latest".into());
+    let l = upstream_launch(stack, &targets, "latest", &start).expect("launch");
+    let mut ours = pod_create_body(&l);
+    let mut theirs = fixture("runpod-http-upstream-fastvideo-wan22-r2up.json");
+    // Both pairs, as references only; the oracle pair is not the weights' pair.
+    let mut want = r2_env_refs();
+    want.extend(oracle_r2_env_refs());
+    let want = json!(want);
+    assert_eq!(ours["env"], want);
+    assert_eq!(theirs["env"], want);
+    assert_eq!(
+        oracle_r2_env_refs().keys().collect::<Vec<_>>(),
+        [
+            "FV_ORACLE_R2_ACCESS_KEY_ID",
+            "FV_ORACLE_R2_SECRET_ACCESS_KEY"
+        ]
+    );
+    assert!(oracle_r2_env_refs()
+        .values()
+        .all(|v| v.starts_with("{{ RUNPOD_SECRET_fv_oracle_r2_") && v.ends_with(" }}")));
+    // The start command: weights capture, oracle capture, then the rest; one
+    // handoff line with both pairs, `env` and pod.sh last.
+    let cmd = ours["cmd"][2].as_str().expect("a command").to_owned();
+    let mut lines = cmd.lines();
+    assert_eq!(lines.next(), Some(R2_KEY_CAPTURE));
+    assert_eq!(lines.next(), Some(ORACLE_KEY_CAPTURE));
+    let handoff: Vec<&str> = cmd.lines().filter(|l| l.contains("$_fvor2_")).collect();
+    assert_eq!(handoff.len(), 1, "{handoff:?}");
+    assert!(handoff[0].starts_with(&format!("{R2_KEY_HANDOFF}{ORACLE_KEY_HANDOFF}env ")));
+    assert!(handoff[0]
+        .ends_with("bash $RUNNER/scripts/gpu/upstream/pod.sh \"$OUT\" >\"$OUT/pod.out\" 2>&1"));
+    // Without an `r2up:` step the oracle key is not on the pod.
+    let plain = UpstreamStart::for_stack(stack, TAG, UP_SHA, &up_steps(stack, &targets));
+    assert!(!plain.has_r2up_step());
+    let pl = upstream_launch(stack, &targets, "latest", &plain).expect("launch");
+    assert_eq!(pl.env, r2_env_refs());
+    assert!(!upstream_start_command(&plain)
+        .expect("command")
+        .contains("FV_ORACLE_R2_"));
+    // The same normalisation as the golden above.
+    ours.as_object_mut().and_then(|m| m.remove("env"));
+    theirs.as_object_mut().and_then(|m| m.remove("env"));
+    let block = cap_block().replace("@CAP_S@", &stack.wall_cap_s.to_string());
+    assert_eq!(cmd.matches(&block).count(), 1);
+    ours["cmd"][2] = Value::String(cmd.replace(&block, ""));
+    if ours != theirs {
+        let a = ours["cmd"][2].as_str().unwrap_or("");
+        let b = theirs["cmd"][2].as_str().unwrap_or("");
+        for (i, (x, y)) in a.lines().zip(b.lines()).enumerate() {
+            assert_eq!(x, y, "start command line {i}");
+        }
+    }
+    assert_eq!(ours, theirs);
+}
 
 #[test]
 fn the_upstream_pod_body_equals_runpod_http_sh_plan_upstream_but_the_cap_watchdog() {
@@ -716,6 +795,7 @@ fn request(cells: &[&str]) -> OracleRequest {
         refresh_reference: false,
         refs_wait_s: None,
         hold: false,
+        oracle_bucket: None,
     }
 }
 
@@ -1748,6 +1828,54 @@ fn r2_plan() -> OraclePlan {
     plan_oracle(&lab, &stacks, &r2_request()).expect("plan")
 }
 
+/// The oracle references' bucket (owner 2026-12-02): unset, both sides use the
+/// default `fv-oracle-refs` and no bucket is passed; set, it rides to both
+/// sides as a plain env var; the weights bucket and a bad name are refused;
+/// the live flow passes none.
+#[test]
+fn the_r2_plan_passes_a_configured_oracle_bucket_to_both_sides_and_refuses_the_weights_bucket() {
+    let (lab, stacks) = lab();
+    let default = r2_plan();
+    assert!(!default
+        .extra_env
+        .iter()
+        .any(|e| e.contains("ORACLE_R2_BUCKET")));
+    assert!(!default.upstream[0]
+        .start
+        .extra_env
+        .iter()
+        .any(|e| e.contains("ORACLE_R2_BUCKET")));
+    let mut r = r2_request();
+    r.oracle_bucket = Some("fv-oracle-test".into());
+    let p = plan_oracle(&lab, &stacks, &r).expect("plan");
+    assert!(p.upstream[0]
+        .start
+        .extra_env
+        .contains(&"FV_ORACLE_R2_BUCKET=fv-oracle-test".to_owned()));
+    let a = runtime_args(&p, &[], &p.cells);
+    assert!(
+        a.contains(&"FV_ORACLE_R2_BUCKET=fv-oracle-test".to_owned()),
+        "{a:?}"
+    );
+    assert!(!upstream_start_command(&p.upstream[0].start)
+        .expect("command")
+        .contains("fv-weights"));
+    for bad in ["fv-weights", "Bad_Name", "-x-", "ab"] {
+        let mut r = r2_request();
+        r.oracle_bucket = Some(bad.into());
+        assert!(plan_oracle(&lab, &stacks, &r).is_err(), "{bad}");
+    }
+    let mut live = r2_request();
+    live.via = Via::Live;
+    live.oracle_bucket = Some("fv-oracle-test".into());
+    let p = plan_oracle(&lab, &stacks, &live).expect("plan");
+    assert!(!p.upstream[0]
+        .start
+        .extra_env
+        .iter()
+        .any(|e| e.contains("ORACLE_R2_BUCKET")));
+}
+
 /// The r2 plan: the upstream pod's steps end with the publish step, its env
 /// names the image reference.json records, the runtime side gets
 /// `FV_ORACLE_R2=<up7>` and no `FV_ORACLE_URL`; a volume tier (no R2 key on
@@ -1773,6 +1901,10 @@ fn the_r2_plan_publishes_upstream_and_points_the_runtime_side_at_r2() {
         "{:?}",
         u.start.extra_env
     );
+    // The publish step's key: the references' own, beside the weights'.
+    let mut want = r2_env_refs();
+    want.extend(oracle_r2_env_refs());
+    assert_eq!(u.launch.env, want);
     let cmd = upstream_start_command(&u.start).expect("command");
     assert!(cmd.contains("r2up:wan22-ti2v@1234567"));
     assert!(cmd.contains("FV_UPSTREAM_IMAGE="));
@@ -1806,7 +1938,7 @@ fn the_r2_plan_publishes_upstream_and_points_the_runtime_side_at_r2() {
     let mut vol = request(&VSA);
     vol.via = Via::R2;
     let e = plan_oracle(&lab, &stacks, &vol).unwrap_err();
-    assert!(e.contains("no R2 key on its pod"), "{e}");
+    assert!(e.contains("no R2 setup on its pod"), "{e}");
     let mut hold = r2_request();
     hold.hold = true;
     let e = plan_oracle(&lab, &stacks, &hold).unwrap_err();
@@ -1925,7 +2057,7 @@ fn the_r2_driver_stops_when_the_upload_is_refused() {
         served_at: [("wan22-ti2v", 600.0)].into(),
         upload_fails: [(
             "wan22-ti2v",
-            "R2 write refused (HTTP 403): the pod's key is the store's read-only key",
+            "R2 write refused (HTTP 403): the oracle key (Runpod secrets fv_oracle_r2_*) cannot write bucket fv-oracle-refs",
         )]
         .into(),
         finished_at: [("fastvideo-wan22", 720.0)].into(),

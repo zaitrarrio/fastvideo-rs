@@ -68,6 +68,7 @@ fn plan(tag: &str) -> OraclePlan {
             refresh_reference: false,
             refs_wait_s: None,
             hold: false,
+            oracle_bucket: None,
         },
     )
     .unwrap()

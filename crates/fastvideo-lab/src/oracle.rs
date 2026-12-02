@@ -195,6 +195,17 @@ pub const R2_KEY_CAPTURE: &str = "_fvr2_id=\"${FV_WEIGHTS_R2_ACCESS_KEY_ID:-}\" 
 pub const R2_KEY_HANDOFF: &str =
     "FV_WEIGHTS_R2_ACCESS_KEY_ID=\"$_fvr2_id\" FV_WEIGHTS_R2_SECRET_ACCESS_KEY=\"$_fvr2_secret\" ";
 
+/// The same for the oracle references' own key
+/// (`weights::oracle_r2_env_refs`, bucket `fv-oracle-refs`, owner 2026-12-02),
+/// on a pod with an `r2up:<target>@<up7>` step: out of the start command's
+/// environment on its first line, back to `pod.sh` alone, which hands it to
+/// the publish step alone.
+pub const ORACLE_KEY_CAPTURE: &str = "_fvor2_id=\"${FV_ORACLE_R2_ACCESS_KEY_ID:-}\" _fvor2_secret=\"${FV_ORACLE_R2_SECRET_ACCESS_KEY:-}\"; unset FV_ORACLE_R2_ACCESS_KEY_ID FV_ORACLE_R2_SECRET_ACCESS_KEY";
+
+/// The env prefix that hands the captured oracle key to `pod.sh`.
+pub const ORACLE_KEY_HANDOFF: &str =
+    "FV_ORACLE_R2_ACCESS_KEY_ID=\"$_fvor2_id\" FV_ORACLE_R2_SECRET_ACCESS_KEY=\"$_fvor2_secret\" ";
+
 fn sfield(file: &str, f: String, msg: impl Into<String>) -> LabError {
     LabError::Field {
         file: file.to_owned(),
@@ -534,6 +545,14 @@ impl UpstreamStart {
         self.up_steps.split(' ').any(|s| s.starts_with("r2:"))
     }
 
+    /// Whether `UP_STEPS` has an `r2up:<target>@<up7>` step: the pod then has
+    /// the oracle references' key (`weights::oracle_r2_env_refs`), taken out
+    /// of its start command's environment the same way
+    /// ([`ORACLE_KEY_CAPTURE`]).
+    pub fn has_r2up_step(&self) -> bool {
+        self.up_steps.split(' ').any(|s| s.starts_with("r2up:"))
+    }
+
     /// `runpod-http.sh`'s defaults for a stack and its steps.
     pub fn for_stack(stack: &Stack, tag: &str, up_sha: &str, up_steps: &str) -> Self {
         UpstreamStart {
@@ -588,11 +607,15 @@ impl UpstreamStart {
 pub fn upstream_start_command(o: &UpstreamStart) -> Result<String, String> {
     o.check()?;
     let mut s = UPSTREAM_START_TEMPLATE.trim_end_matches('\n').to_owned();
-    let (r2_head, r2_env) = if o.has_r2_step() {
-        (format!("{R2_KEY_CAPTURE}\n"), R2_KEY_HANDOFF.to_owned())
-    } else {
-        (String::new(), String::new())
-    };
+    let (mut r2_head, mut r2_env) = (String::new(), String::new());
+    if o.has_r2_step() {
+        r2_head.push_str(&format!("{R2_KEY_CAPTURE}\n"));
+        r2_env.push_str(R2_KEY_HANDOFF);
+    }
+    if o.has_r2up_step() {
+        r2_head.push_str(&format!("{ORACLE_KEY_CAPTURE}\n"));
+        r2_env.push_str(ORACLE_KEY_HANDOFF);
+    }
     for (k, v) in [
         ("@R2_HEAD@", r2_head),
         ("@R2_ENV@", r2_env),
@@ -671,6 +694,11 @@ pub fn upstream_launch(
     if r2 {
         env.extend(crate::weights::r2_env_refs());
     }
+    // An `r2up:` step publishes into the oracle references' bucket with its
+    // own key, never the weights' (owner 2026-12-02).
+    if start.has_r2up_step() {
+        env.extend(crate::weights::oracle_r2_env_refs());
+    }
     let disk = selected
         .iter()
         .filter_map(|t| t.container_disk_gb)
@@ -745,7 +773,7 @@ pub enum Via {
     #[default]
     Live,
     /// The R2-staged flow: each upstream pod publishes its reference into the
-    /// R2 weights store (the tree `oracle/<target>/<up7>`, step
+    /// oracle references' R2 bucket (`fv-oracle-refs`) (the tree `oracle/<target>/<up7>`, step
     /// `r2up:<target>@<up7>`) and is released; the runtime pod fetches it from
     /// there (`FV_ORACLE_R2=<up7>`). One host at a time; a published
     /// reference is reused and its upstream pod not created.
@@ -820,6 +848,10 @@ pub struct OracleRequest {
     /// check's script side, §19.7); the stock wait, a failed start, a failed
     /// runtime side and an interrupt release at once.
     pub hold: bool,
+    /// `FV_ORACLE_R2_BUCKET` of the driver's environment (`--via r2`): the
+    /// bucket of the references, when not the default `fv-oracle-refs`;
+    /// passed to both sides as a plain env var, never the weights bucket.
+    pub oracle_bucket: Option<String>,
 }
 
 /// One upstream pod of the plan.
@@ -972,13 +1004,16 @@ pub fn plan_oracle(lab: &Lab, stacks: &Stacks, r: &OracleRequest) -> Result<Orac
             r.stock_wait_s
         ));
     }
+    if let Some(b) = &r.oracle_bucket {
+        crate::weights::check_oracle_bucket(b)?;
+    }
     if r.via == Via::R2 {
         if r.hold {
             return Err("--hold-upstream: with --via r2 the upstream pods are released as soon as their reference is published (nothing to hold)".into());
         }
         if tier.weights == crate::plan::TierWeights::Volume {
             return Err(format!(
-                "--via r2: tier `{}` has no R2 key on its pod (weights = \"volume\"); the runtime side fetches the references from the R2 weights store, so the tier's weights must be r2 or volume+r2",
+                "--via r2: tier `{}` has no R2 setup on its pod (weights = \"volume\"); the runtime side fetches the references from the oracle references' R2 bucket, so the tier's weights must be r2 or volume+r2",
                 tier.name
             ));
         }
@@ -1036,6 +1071,11 @@ pub fn plan_oracle(lab: &Lab, stacks: &Stacks, r: &OracleRequest) -> Result<Orac
         let mut start = UpstreamStart::for_stack(s, tag, &r.up_sha, &steps);
         start.cap_s = cap;
         if r.via == Via::R2 {
+            if let Some(b) = &r.oracle_bucket {
+                start
+                    .extra_env
+                    .push(format!("{}={b}", crate::weights::ORACLE_R2_BUCKET_ENV));
+            }
             // What reference.json records as the image (the tag form; the
             // digest is pinned at the create and is in the pod record).
             start.extra_env.push(format!(
@@ -1078,6 +1118,11 @@ pub fn plan_oracle(lab: &Lab, stacks: &Stacks, r: &OracleRequest) -> Result<Orac
     let mut extra_env = r.extra_env.clone();
     crate::knobs::check_extra_env(&tier.name, &extra_env)?;
     extra_env.retain(|e| !e.is_empty());
+    if r.via == Via::R2 {
+        if let Some(b) = &r.oracle_bucket {
+            extra_env.push(format!("{}={b}", crate::weights::ORACLE_R2_BUCKET_ENV));
+        }
+    }
     Ok(OraclePlan {
         tier: tier.name.clone(),
         sha: r.sha.clone(),
@@ -1243,7 +1288,7 @@ pub trait OracleOps {
     /// Whether the caller lifted `--hold-upstream` (true without a hold).
     fn hold_released(&mut self) -> bool;
     /// `--via r2`: whether the reference `oracle/<target>/<up7>` is already
-    /// published in the R2 weights store. `None`: this host cannot ask (no
+    /// published in the oracle references' R2 bucket. `None`: this host cannot ask (no
     /// R2 key in its environment); the upstream pod is created and its step
     /// finds the published manifest itself (idempotent, seconds).
     fn reference_published(&mut self, _target: &str, _up7: &str) -> Option<bool> {

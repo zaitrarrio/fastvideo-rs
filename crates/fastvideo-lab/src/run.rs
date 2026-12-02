@@ -138,11 +138,18 @@ pub struct RunConfig {
     /// (`wall cap near`); the others run under the time left.
     pub deadline: Option<f64>,
     /// `FV_ORACLE_R2`: the upstream commit (7 hex) whose references are
-    /// published in the R2 weights store as the trees
+    /// published in the oracle references' R2 bucket (`fv-oracle-refs`) as the trees
     /// `oracle/<target>/<up7>` (`fv-lab oracle --via r2`, ADR-0019 §24):
     /// fetched with `r2-weights.py plan` + `r2-fetch.py` (the key, the
     /// python and the state of `r2`) instead of over `FV_ORACLE_URL`.
     pub oracle_r2: Option<String>,
+    /// `FV_ORACLE_R2`'s own key (`FV_ORACLE_R2_ACCESS_KEY_ID` /
+    /// `_SECRET_ACCESS_KEY`, Runpod secrets `fv_oracle_r2_*`) and bucket
+    /// (`FV_ORACLE_R2_BUCKET`, default `fv-oracle-refs`): the references'
+    /// bucket is not the weights store's, whose key does not reach it. Held in
+    /// memory, handed to the reference's plan step alone.
+    pub oracle_key: Option<weights::R2Key>,
+    pub oracle_bucket: Option<String>,
     /// `FV_ORACLE_URL`: the upstream pods' base URLs a `[reference]` is
     /// fetched from (space or comma separated; the first that has the target).
     pub oracle_urls: Vec<String>,
@@ -223,6 +230,8 @@ impl RunConfig {
             deadline: None,
             oracle_urls: Vec::new(),
             oracle_r2: None,
+            oracle_key: None,
+            oracle_bucket: None,
             oracle_wait_s: 10800,
             oracle_poll: Duration::from_secs(30),
             oracle_retry: Duration::from_secs(10),
@@ -839,21 +848,29 @@ impl Runner {
 
     /// What a background reference fetch needs of the runner.
     fn fetcher(&self) -> Fetcher {
+        let oracle_env = || -> Vec<(String, String)> {
+            let mut v: Vec<(String, String)> = self
+                .cfg
+                .oracle_key
+                .as_ref()
+                .map(|k| {
+                    k.oracle_env()
+                        .iter()
+                        .map(|(a, b)| (a.to_string(), b.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(b) = &self.cfg.oracle_bucket {
+                v.push((weights::ORACLE_R2_BUCKET_ENV.to_owned(), b.clone()));
+            }
+            v
+        };
         let r2 = match (&self.cfg.oracle_r2, &self.cfg.r2) {
             (Some(up7), Some(r)) => Some(R2RefFetch {
                 up7: up7.clone(),
                 python: r.python.clone(),
                 scripts: self.cfg.scripts(),
-                key_env: r
-                    .key
-                    .as_ref()
-                    .map(|k| {
-                        k.env()
-                            .iter()
-                            .map(|(a, b)| (a.to_string(), b.to_string()))
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+                key_env: oracle_env(),
                 root: self.cfg.scratch.join("oracle-r2"),
                 state: self.cfg.scratch.join(R2_STATE_DIR),
                 timeout: self.cfg.timeout.clone(),
@@ -890,7 +907,7 @@ impl Runner {
         let mut c = Command::new(program);
         c.env_remove("FASTVIDEO_LTX2_WEIGHTS");
         // The R2 key reaches the plan step alone (`stage_r2`), never an arm.
-        for (k, _) in R2_KEY_ENV {
+        for (k, _) in R2_KEY_ENV.iter().chain(weights::ORACLE_R2_KEY_ENV.iter()) {
             c.env_remove(k);
         }
         for (k, v) in &self.env {
@@ -2701,7 +2718,7 @@ struct Fetcher {
     family: String,
     log_path: Option<PathBuf>,
     env: Vec<(String, String)>,
-    /// `FV_ORACLE_R2`: the references come from the R2 weights store.
+    /// `FV_ORACLE_R2`: the references come from the oracle references' R2 bucket (`fv-oracle-refs`).
     r2: Option<R2RefFetch>,
     urls: Vec<String>,
     wait_s: u64,
@@ -2714,7 +2731,7 @@ struct Fetcher {
     fetch_log: PathBuf,
 }
 
-/// A reference fetch from the R2 weights store (`fv-lab oracle --via r2`,
+/// A reference fetch from the oracle references' R2 bucket (`fv-oracle-refs`) (`fv-lab oracle --via r2`,
 /// ADR-0019 §24): the tree `oracle/<target>/<up7>` at revision `<up7>`
 /// (`oracle-dump.tar`, `reference.json`), planned by `r2-weights.py plan`
 /// with the pod's key and fetched by `r2-fetch.py` (every part
@@ -2745,10 +2762,19 @@ impl Fetcher {
         let Some(r) = &self.r2 else {
             return false;
         };
-        if r.python.is_empty() || r.key_env.is_empty() {
+        if r.python.is_empty()
+            || !r
+                .key_env
+                .iter()
+                .any(|(k, _)| k == weights::ORACLE_R2_KEY_ENV[0].0)
+        {
             self.log(&format!(
-                "oracle: FV_ORACLE_R2={}: no R2 setup or key on this pod (a weights r2 / volume+r2 tier with the secret references); nothing fetched",
-                r.up7
+                "oracle: FV_ORACLE_R2={}: no R2 setup or no oracle key on this pod (a weights r2 / volume+r2 tier, and the Runpod secrets {} / {} as {} / {}); nothing fetched",
+                r.up7,
+                weights::ORACLE_R2_KEY_ENV[0].1,
+                weights::ORACLE_R2_KEY_ENV[1].1,
+                weights::ORACLE_R2_KEY_ENV[0].0,
+                weights::ORACLE_R2_KEY_ENV[1].0
             ));
             return false;
         }
@@ -2764,6 +2790,7 @@ impl Fetcher {
         let out = |l: &Path| OpenOptions::new().create(true).append(true).open(l).ok();
         let mut c = Command::new(&r.python);
         c.arg(r.scripts.join("r2-weights.py"))
+            .args(["--key-prefix", "FV_ORACLE_R2"])
             .arg("plan")
             .arg(format!("{tree}@{}", r.up7))
             .arg("--ttl")
@@ -2771,6 +2798,10 @@ impl Fetcher {
             .arg("--out")
             .arg(&plan)
             .stdin(Stdio::null());
+        // Only the oracle key reaches the plan step, never the weights'.
+        for (k, _) in R2_KEY_ENV {
+            c.env_remove(k);
+        }
         for (k, v) in &r.key_env {
             c.env(k, v);
         }
@@ -2790,6 +2821,10 @@ impl Fetcher {
             return false;
         }
         let mut c = Command::new(&r.timeout);
+        // The fetch needs the plan's URLs alone: no key in its environment.
+        for (k, _) in R2_KEY_ENV.iter().chain(weights::ORACLE_R2_KEY_ENV.iter()) {
+            c.env_remove(k);
+        }
         c.env_remove("FV_R2_SKIP_TREES")
             .args(["--signal=TERM", "--kill-after=15", &cap.to_string()])
             .arg(&r.python)

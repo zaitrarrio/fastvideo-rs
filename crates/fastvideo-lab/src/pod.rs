@@ -443,6 +443,18 @@ pub fn launch(tier: &Tier, sha7: &str, start: &StartOptions) -> Result<Launch, P
                 TierWeights::Volume => std::collections::BTreeMap::new(),
                 TierWeights::VolumeR2 | TierWeights::R2 => crate::weights::r2_env_refs(),
             };
+            // `FV_ORACLE_R2=<up7>` (fv-lab oracle --via r2): the references
+            // are fetched from their own bucket with their own key, the
+            // Runpod secrets `fv_oracle_r2_*` (never the weights' key;
+            // owner 2026-12-02), as references, never values.
+            if start
+                .extra_env
+                .iter()
+                .flat_map(|e| e.split_whitespace())
+                .any(|e| e.starts_with("FV_ORACLE_R2="))
+            {
+                env.extend(crate::weights::oracle_r2_env_refs());
+            }
             if let Some(d) = start.run_deadline {
                 env.insert("FV_RUN_DEADLINE".into(), d.to_string());
             }
@@ -1549,6 +1561,38 @@ cells = ["c"]
                 .collect::<Vec<_>>(),
             [("FV_RUN_DEADLINE".to_owned(), "5".to_owned())]
         );
+    }
+
+    /// `FV_ORACLE_R2=<up7>` (`fv-lab oracle --via r2`, owner 2026-12-02): the
+    /// runtime pod also gets the oracle references' own key as Runpod secret
+    /// references (`fv_oracle_r2_*`), beside the weights' R2 key; without it
+    /// (the live flow) it does not.
+    #[test]
+    fn an_oracle_r2_launch_carries_the_oracle_key_as_secret_references_only() {
+        let t = Tier {
+            weights: TierWeights::R2,
+            region: "any".into(),
+            preflight: Vec::new(),
+            ..tier()
+        };
+        let mut o = StartOptions::for_tier(&t, "abcdef1-10241200");
+        assert_eq!(
+            launch(&t, "abcdef1", &o).unwrap().env,
+            crate::weights::r2_env_refs()
+        );
+        o.extra_env = vec![
+            "FV_ORACLE_R2=1234567".into(),
+            "FV_ORACLE_R2_BUCKET=fv-oracle-test".into(),
+        ];
+        let l = launch(&t, "abcdef1", &o).unwrap();
+        let mut want = crate::weights::r2_env_refs();
+        want.extend(crate::weights::oracle_r2_env_refs());
+        assert_eq!(l.env, want);
+        assert!(l
+            .env
+            .iter()
+            .filter(|(k, _)| k.starts_with("FV_ORACLE_R2_"))
+            .all(|(_, v)| v.starts_with("{{ RUNPOD_SECRET_fv_oracle_r2_") && v.ends_with(" }}")));
     }
 
     /// An `r2` tier's launch (ADR-0019 §16.11, owner 2026-11-30): no volume,

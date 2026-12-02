@@ -280,18 +280,25 @@ impl OracleOps for LiveOps<'_> {
     }
 
     fn reference_published(&mut self, target: &str, up7: &str) -> Option<bool> {
-        // Only with an R2 key in this process's environment (the driver's
-        // host): `r2-weights.py plan` on the tree answers 0 when its manifest
-        // exists; the key never reaches an argument.
-        let key = crate::weights::R2Key::from_env(|k| std::env::var(k).ok())?;
+        // Only with the oracle references' key in this process's environment
+        // (the driver's host; FV_ORACLE_R2_ACCESS_KEY_ID / _SECRET_ACCESS_KEY,
+        // never the weights store's): `r2-weights.py plan` on the tree, in the
+        // references' bucket, answers 0 when its manifest exists; the key never
+        // reaches an argument.
+        let key = crate::weights::R2Key::oracle_from_env(|k| std::env::var(k).ok())?;
         let tree = crate::oracle::reference_tree(target, up7);
-        let out = std::process::Command::new("python3")
+        let mut c = std::process::Command::new("python3");
+        for (k, _) in crate::weights::R2_KEY_ENV {
+            c.env_remove(k);
+        }
+        let out = c
             .arg(self.root.join("scripts/gpu/r2-weights.py"))
+            .args(["--key-prefix", "FV_ORACLE_R2"])
             .arg("plan")
             .arg(format!("{tree}@{up7}"))
             .arg("--ttl")
             .arg("60")
-            .envs(key.env())
+            .envs(key.oracle_env())
             .stdin(std::process::Stdio::null())
             .output()
             .ok()?;

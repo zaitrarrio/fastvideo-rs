@@ -46,6 +46,8 @@
 #   runpod-http-<f>.json       FV_FAMILY=<f> runpod-http.sh plan $SHA $TAG with
 #                              FV_POD_PREFIX=fv-lab: the PodCreateInput of the run (jq -S)
 # and once:
+#   runpod-http-upstream-fastvideo-wan22-r2up.json  the fastvideo-wan22 stack's body with its
+#                              r2up: publish steps (`fv-lab oracle --via r2`, §24)
 #   runpod-http-upstream-<s>.json  per stack <s> of lab/upstream.toml, runpod-http.sh
 #                              plan-upstream with oracle.sh's settings for that stack
 #                              (fv-lab oracle's upstream pods, ADR-0019 §19)
@@ -307,6 +309,15 @@ upstream_golden fastvideo-sfwan13 UP_IMAGE_TARGET=fastvideo FV_CONTAINER_DISK_GB
 upstream_golden fastvideo-wan22 UP_IMAGE_TARGET=fastvideo FV_CONTAINER_DISK_GB=210 FV_MIN_RAM_GB=96 RUNPOD_NO_VOLUME=1 \
   "UP_STEPS=info:box r2:wan22-ti2v-5b r2:fastwan22-ti2v-5b oracle:wan22-ti2v,fastwan22-ti2v" \
   "FV_EXTRA_ENV=FASTVIDEO_DUMP_OPS=0,1,24,47"
+# The same stack under `fv-lab oracle --via r2` (§24): the reference's
+# r2up:<target>@<up7> publish steps add the oracle references' own key (the
+# Runpod secrets fv_oracle_r2_*, bucket fv-oracle-refs; owner 2026-12-02) to
+# the body's env and a second capture/handoff pair to its start command, the
+# weights' R2 key unchanged. The bucket, when not the default, rides in
+# FV_EXTRA_ENV.
+upstream_golden fastvideo-wan22-r2up UP_IMAGE_TARGET=fastvideo FV_CONTAINER_DISK_GB=210 FV_MIN_RAM_GB=96 RUNPOD_NO_VOLUME=1 \
+  "UP_STEPS=info:box r2:wan22-ti2v-5b r2:fastwan22-ti2v-5b oracle:wan22-ti2v,fastwan22-ti2v r2up:wan22-ti2v@1234567 r2up:fastwan22-ti2v@1234567" \
+  "FV_EXTRA_ENV=FASTVIDEO_DUMP_OPS=0,1,24,47 FV_UPSTREAM_IMAGE=ghcr.io/zaitrarrio/fastvideo-rs-upstream-fastvideo:latest"
 
 # 4. The frames digest: the script's own function, on a copy of the sample;
 #    from the frozen copy of runpod-matrix.sh since the script went (ADR-0019

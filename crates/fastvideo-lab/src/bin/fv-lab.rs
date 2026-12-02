@@ -512,8 +512,8 @@ struct OracleArgs {
     tag: Option<String>,
     /// How the references reach the runtime pod: `live` (the upstream pods
     /// serve them over HTTP and stay up until fetched: two hosts at once) or
-    /// `r2` (each upstream pod publishes its reference into the R2 weights
-    /// store as oracle/<target>/<up7> and is released; the runtime pod
+    /// `r2` (each upstream pod publishes its reference into the oracle references' R2 bucket
+    /// (fv-oracle-refs, with its own key) as oracle/<target>/<up7> and is released; the runtime pod
     /// fetches it from there: one host at a time; a published reference is
     /// reused and its upstream pod not created). ADR-0019 §24.
     #[arg(long, default_value = "live")]
@@ -689,11 +689,19 @@ fn cmd_run(a: &RunArgs) -> Result<ExitCode, String> {
     cfg.oracle_urls = env_nonempty("FV_ORACLE_URL")
         .map(|u| oracle_urls(&u))
         .unwrap_or_default();
-    // Or the R2 weights store (`fv-lab oracle --via r2`): the upstream commit
+    // Or the oracle references' R2 bucket (`fv-lab oracle --via r2`): the upstream commit
     // whose references are the trees oracle/<target>/<up7>.
     cfg.oracle_r2 = env_nonempty("FV_ORACLE_R2");
     if let Some(u) = &cfg.oracle_r2 {
         check_sha7_named("FV_ORACLE_R2", u).map_err(|e| e.to_string())?;
+        // The references' own bucket and key (owner 2026-12-02), never the
+        // weights store's: the key is held in memory, handed to the plan
+        // step alone.
+        if let Some(b) = env_nonempty(fastvideo_lab::weights::ORACLE_R2_BUCKET_ENV) {
+            fastvideo_lab::weights::check_oracle_bucket(&b)?;
+            cfg.oracle_bucket = Some(b);
+        }
+        cfg.oracle_key = R2Key::oracle_from_env(env_nonempty);
     }
     // http(s) only: the upstream pods' proxy (review of #202).
     if let Some(u) = cfg
@@ -1082,19 +1090,28 @@ fn cmd_up(u: &UpArgs) -> Result<bool, String> {
             .flat_map(oracle_urls)
             .collect();
         // FV_ORACLE_R2=<up7> (fv-lab oracle --via r2): the references come
-        // from the R2 weights store, which needs the pod's R2 key (a tier
-        // whose weights are r2 or volume+r2).
+        // from the oracle references' R2 bucket, which needs the pod's
+        // oracle key (its own Runpod secrets) and the R2 tools (a tier whose
+        // weights are r2 or volume+r2).
         let r2 = so
             .extra_env
             .iter()
             .flat_map(|e| e.split_whitespace())
             .find_map(|e| e.strip_prefix("FV_ORACLE_R2="))
             .map(str::to_owned);
+        if let Some(b) = so
+            .extra_env
+            .iter()
+            .flat_map(|e| e.split_whitespace())
+            .find_map(|e| e.strip_prefix("FV_ORACLE_R2_BUCKET="))
+        {
+            fastvideo_lab::weights::check_oracle_bucket(b)?;
+        }
         if let Some(u) = &r2 {
             check_sha7_named("FV_ORACLE_R2", u).map_err(|e| e.to_string())?;
             if t.weights == fastvideo_lab::plan::TierWeights::Volume {
                 return Err(format!(
-                    "--extra-env FV_ORACLE_R2={u}: tier `{}` has no R2 key on its pod (weights = \"volume\"); references from the R2 weights store need an r2 or volume+r2 tier",
+                    "--extra-env FV_ORACLE_R2={u}: tier `{}` has no R2 setup on its pod (weights = \"volume\"); references from the oracle references' R2 bucket need an r2 or volume+r2 tier",
                     t.name
                 ));
             }
@@ -1639,6 +1656,7 @@ fn cmd_oracle(a: &OracleArgs) -> Result<ExitCode, String> {
         refresh_reference: a.refresh_reference,
         refs_wait_s: a.refs_wait_s,
         hold: a.hold_upstream.is_some(),
+        oracle_bucket: env_nonempty(fastvideo_lab::weights::ORACLE_R2_BUCKET_ENV),
     };
     if req.via == fastvideo_lab::oracle::Via::R2 && a.url_file.is_some() {
         return Err(
