@@ -108,5 +108,14 @@ for tool in gcc make nasm cmake rustc; do
   grep -qE "^ *for x in .*\b$tool\b.*command -v .*build tool" "$chk" && ok "the image smoke refuses $tool" || bad "the image smoke does not refuse $tool"
 done
 
+# Regression (serve-image run 46813439430): `ls -A /tmp /var/tmp` of two EMPTY directories prints their "dir:" headers, so
+# the emptiness check failed on a clean image. The check must be true for empty directories and false for a stray file.
+expr="$(grep -m1 'test -z "$(find /tmp /var/tmp' "$chk" | sed 's/^ *//; s/ || bad.*$//')"
+mkdir -p "$T/e1" "$T/e2"
+if [[ -n "$expr" ]] && e="${expr//\/tmp \/var\/tmp/$T/e1 $T/e2}" && bash -c "$e" 2>/dev/null; then ok "the /tmp check passes on empty directories"; else bad "the /tmp check fails on empty directories" "expr=[$expr]"; fi
+: >"$T/e2/stray"
+if [[ -n "$expr" ]] && ! bash -c "${expr//\/tmp \/var\/tmp/$T/e1 $T/e2}" 2>/dev/null; then ok "the /tmp check fails on a stray file"; else bad "the /tmp check misses a stray file"; fi
+rm -f "$T/e2/stray"
+
 printf '\nci-images.test: %d passed, %d failed\n' "$PASS" "$FAIL"
 [[ "$FAIL" == 0 ]]

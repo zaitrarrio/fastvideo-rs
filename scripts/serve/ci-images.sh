@@ -167,7 +167,7 @@ smoke() {
     ls /var/lib/dpkg/*-old 2>/dev/null | grep . && bad "dpkg *-old files left in the image"
     test ! -e /var/log/apt || bad "/var/log/apt left in the image"
     test ! -e /var/log/dpkg.log || bad "/var/log/dpkg.log left in the image"
-    test -z "$(ls -A /tmp /var/tmp 2>/dev/null)" || bad "/tmp or /var/tmp is not empty: $(ls -A /tmp /var/tmp | tr "\n" " ")"
+    test -z "$(find /tmp /var/tmp -mindepth 1 2>/dev/null)" || bad "/tmp or /var/tmp is not empty: $(find /tmp /var/tmp -mindepth 1 | head -5 | tr "\n" " ")"
     test ! -e /root/.cache || bad "/root/.cache (a pip / download cache) is in the image"
     test ! -e /usr/local/cargo -a ! -e /usr/local/rustup || bad "a Rust toolchain is in the image"
     if [ "$V" != cpu ]; then
