@@ -9,7 +9,7 @@
 //! cannot be captured. [`GraphStream`] is a second [`DeviceContext`] on the
 //! same CUDA context with a non-blocking stream of its own, its own cuBLAS
 //! handle (with an explicit workspace, so cuBLAS allocates nothing while
-//! capturing) and its own cuDNN handle; every op of this crate reads its
+//! capturing) and, in a `cudnn-ref` build, its own cuDNN handle; every op of this crate reads its
 //! device through [`super::device::global_device`], so
 //! [`GraphStream::scope`] points the calling thread at it and every launch,
 //! allocation and free of the scope lands on that stream. The legacy stream

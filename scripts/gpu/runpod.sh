@@ -925,8 +925,8 @@ rp_rsync_and_build() {
     rustc --version
     nvcc --version | tail -1 || echo 'nvcc missing — build will fail if cubins are required'
     cd $remote
-    echo '▶ cargo build --release -p fastvideo-gpucheck --features cuda'
-    cargo build --release -p fastvideo-gpucheck --features cuda
+    echo '▶ cargo build --release -p fastvideo-gpucheck --features cuda,cudnn-ref'
+    cargo build --release -p fastvideo-gpucheck --features cuda,cudnn-ref
     install -D /workspace/cargo-target/release/fv-gpucheck /opt/fastvideo-rs/target/release/fv-gpucheck
     echo remote-rsync-\$(date -u +%Y%m%dT%H%M%SZ) > /opt/fastvideo-rs/target/release/fv-gpucheck.build-id
     /opt/fastvideo-rs/target/release/fv-gpucheck --help >/dev/null

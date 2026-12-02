@@ -1,4 +1,5 @@
-//! CUDA device context (cudarc driver + cuBLAS + cuDNN + NVRTC kernels).
+//! CUDA device context (cudarc driver + cuBLAS + NVRTC kernels; cuDNN only in
+//! a `cudnn-ref` build).
 
 use thiserror::Error;
 
@@ -15,7 +16,7 @@ pub enum DeviceError {
     #[cfg(feature = "cuda")]
     #[error(transparent)]
     Cublas(#[from] cudarc::cublas::result::CublasError),
-    #[cfg(feature = "cuda")]
+    #[cfg(feature = "cudnn-ref")]
     #[error(transparent)]
     Cudnn(#[from] cudarc::cudnn::CudnnError),
 }
@@ -52,13 +53,15 @@ pub struct DeviceContext {
     pub ctx: Arc<cudarc::driver::CudaContext>,
     pub stream: Arc<cudarc::driver::CudaStream>,
     pub cublas: cudarc::cublas::CudaBlas,
+    /// The cuDNN handle (`cudnn-ref` builds only: fv-gpucheck's reference).
+    #[cfg(feature = "cudnn-ref")]
     pub cudnn: Arc<cudarc::cudnn::Cudnn>,
     pub kernels: super::kernels::KernelFns,
     pub sm_major: i32,
     pub sm_minor: i32,
     pub gemm_math: GemmMath,
-    /// cuDNN convolution plans (descriptors + algorithm) keyed by shape, and
-    /// the shared growable workspace.
+    /// Convolution plan caches (cuDNN plans in a `cudnn-ref` build) keyed by
+    /// shape, and the shared growable workspace.
     pub conv: Mutex<super::conv::ConvCache>,
 }
 
@@ -83,6 +86,7 @@ impl DeviceContext {
                     .into(),
             ));
         }
+        refuse_cudnn_knobs()?;
         let ctx = cudarc::driver::CudaContext::new(device_index)?;
         // One stream, synchronized explicitly: per-buffer CudaEvents would add
         // two event objects to every allocation and a record to every launch.
@@ -103,6 +107,7 @@ impl DeviceContext {
             } else {
                 GemmMath::F32
             };
+        #[cfg(feature = "cudnn-ref")]
         let cudnn = cudarc::cudnn::Cudnn::new(stream.clone())?;
         let (kernels, origin) = super::kernels::KernelFns::load_for(&ctx, sm_major, sm_minor)?;
         let oxide = kernels.oxide_summary();
@@ -118,6 +123,7 @@ impl DeviceContext {
             ctx,
             stream,
             cublas,
+            #[cfg(feature = "cudnn-ref")]
             cudnn,
             kernels,
             sm_major,
@@ -128,19 +134,21 @@ impl DeviceContext {
     }
 
     /// A second context on the same device and CUDA context with a new
-    /// non-blocking stream of its own, and its own cuBLAS / cuDNN handles on
-    /// it: loaded kernels are shared, the convolution plan cache starts
+    /// non-blocking stream of its own, and its own cuBLAS (and, in a `cudnn-ref`
+    /// build, cuDNN) handles on it: loaded kernels are shared, the convolution plan cache starts
     /// empty. What `rt::graph` captures on (the default stream cannot be
     /// captured). Work on it is not ordered with this context's stream:
     /// synchronize at the boundaries.
     pub fn on_new_stream(&self) -> Result<Self> {
         let stream = self.ctx.new_stream()?;
         let cublas = cudarc::cublas::CudaBlas::new(stream.clone())?;
+        #[cfg(feature = "cudnn-ref")]
         let cudnn = cudarc::cudnn::Cudnn::new(stream.clone())?;
         Ok(Self {
             ctx: self.ctx.clone(),
             stream,
             cublas,
+            #[cfg(feature = "cudnn-ref")]
             cudnn,
             kernels: self.kernels.clone(),
             sm_major: self.sm_major,
@@ -155,6 +163,54 @@ impl DeviceContext {
     pub fn synchronize(&self) -> Result<()> {
         Ok(self.stream.synchronize()?)
     }
+}
+
+/// The cuDNN knobs a build without `cudnn-ref` refuses (ADR-0024 step 3d):
+/// `FASTVIDEO_FLASH_KERNEL=cudnn` (or `[kernels] dense_attention = "cudnn"`),
+/// `FASTVIDEO_H3_VAE_SDPA=cudnn` and `FASTVIDEO_CONV3D=cudnn|cudnn-bf16|unfold`
+/// (the unfold route runs a cuDNN conv2d) or `FASTVIDEO_CONV3D_TIMED=1` (times
+/// cuDNN against the others). A silent fallback would let a diagnosis run
+/// measure something other than the name it asked for. The message names the
+/// knob, its value and the cargo feature.
+#[cfg(not(feature = "cudnn-ref"))]
+pub fn cudnn_refusal(attn: &str, h3_vae: &str, conv3d: &str, conv3d_timed: bool) -> Option<String> {
+    let refuse = |knob: &str, value: &str| {
+        Some(format!(
+            "{knob}={value} needs cuDNN, which this build does not carry: rebuild with the \
+             `cudnn-ref` cargo feature (`fastvideo-cudarc/cudnn-ref`, fv-gpucheck only; ADR-0024 step 3d)"
+        ))
+    };
+    if attn.trim() == "cudnn" {
+        return refuse("FASTVIDEO_FLASH_KERNEL", "cudnn");
+    }
+    if h3_vae.trim() == "cudnn" {
+        return refuse("FASTVIDEO_H3_VAE_SDPA", "cudnn");
+    }
+    if matches!(conv3d.trim(), "cudnn" | "cudnn-bf16" | "unfold") {
+        return refuse("FASTVIDEO_CONV3D", conv3d.trim());
+    }
+    if conv3d_timed {
+        return refuse("FASTVIDEO_CONV3D_TIMED", "1");
+    }
+    None
+}
+
+#[cfg(all(feature = "cuda", not(feature = "cudnn-ref")))]
+fn refuse_cudnn_knobs() -> Result<()> {
+    use fastvideo_models::techniques::kernels::{choice, KernelOp};
+    let attn = choice(KernelOp::DenseAttention);
+    let h3 = super::envflag::string_flag("FASTVIDEO_H3_VAE_SDPA", "auto");
+    let conv = choice(KernelOp::Conv3d);
+    let timed = super::envflag::bool_flag("FASTVIDEO_CONV3D_TIMED", false);
+    match cudnn_refusal(&attn, &h3, &conv, timed) {
+        Some(why) => Err(DeviceError::Message(why)),
+        None => Ok(()),
+    }
+}
+
+#[cfg(feature = "cudnn-ref")]
+fn refuse_cudnn_knobs() -> Result<()> {
+    Ok(())
 }
 
 /// Keep freed device memory in the driver's default pool instead of returning
@@ -1679,5 +1735,54 @@ mod strided_view_tests {
     #[test]
     fn many_batch_heads_small_chunk() {
         assert_chunk_loop_stays_in_bounds(40, 4097, 64, 64);
+    }
+}
+
+#[cfg(all(test, not(feature = "cudnn-ref")))]
+mod tests {
+    use super::cudnn_refusal;
+
+    #[test]
+    fn cudnn_knobs_are_refused_naming_the_feature() {
+        for (attn, h3, conv, timed, knob) in [
+            (
+                "cudnn",
+                "auto",
+                "auto",
+                false,
+                "FASTVIDEO_FLASH_KERNEL=cudnn",
+            ),
+            (
+                "auto",
+                "cudnn",
+                "auto",
+                false,
+                "FASTVIDEO_H3_VAE_SDPA=cudnn",
+            ),
+            ("auto", "auto", "cudnn", false, "FASTVIDEO_CONV3D=cudnn"),
+            (
+                "auto",
+                "auto",
+                "cudnn-bf16",
+                false,
+                "FASTVIDEO_CONV3D=cudnn-bf16",
+            ),
+            ("auto", "auto", "unfold", false, "FASTVIDEO_CONV3D=unfold"),
+            ("auto", "auto", "auto", true, "FASTVIDEO_CONV3D_TIMED=1"),
+        ] {
+            let why = cudnn_refusal(attn, h3, conv, timed).unwrap_or_else(|| panic!("{knob}"));
+            assert!(why.starts_with(knob), "{why}");
+            assert!(why.contains("`cudnn-ref`"), "{why}");
+        }
+    }
+
+    #[test]
+    fn the_served_knob_values_pass() {
+        for attn in ["auto", "v1", "v2", "v3", "v3s", "dc", " v2 "] {
+            assert_eq!(cudnn_refusal(attn, "auto", "auto", false), None, "{attn}");
+        }
+        for conv in ["auto", "igemm"] {
+            assert_eq!(cudnn_refusal("auto", "v2", conv, false), None, "{conv}");
+        }
     }
 }

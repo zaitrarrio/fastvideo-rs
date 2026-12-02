@@ -26,6 +26,7 @@ pub mod conv;
 pub mod conv_direct;
 #[cfg(feature = "cuda")]
 pub mod conv_igemm_wg;
+#[cfg(feature = "cudnn-ref")]
 pub mod cudnn_sdpa;
 pub mod device;
 pub mod dump;

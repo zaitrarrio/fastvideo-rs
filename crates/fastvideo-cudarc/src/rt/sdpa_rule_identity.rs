@@ -30,6 +30,7 @@ enum Event {
     /// `attn_dc::dense()` asked (loads the module).
     DcProbe,
     /// `cudnn_sdpa::has_plan(bh, sq, sk, d)` asked (builds the plan).
+    #[cfg(feature = "cudnn-ref")]
     PlanProbe(usize, usize, usize, usize),
     /// A kernel tried.
     Try(Kernel),
@@ -96,6 +97,7 @@ struct World {
     sms: usize,
     dc: bool,
     auto: AutoMode,
+    #[cfg_attr(not(feature = "cudnn-ref"), allow(dead_code))]
     has_plan: bool,
     declines: Vec<Family>,
     events: RefCell<Vec<Event>>,
@@ -180,6 +182,7 @@ impl Probe for World {
     fn auto_mode(&self) -> AutoMode {
         self.auto
     }
+    #[cfg(feature = "cudnn-ref")]
     fn cudnn_has_plan(&self, bh: usize, sq: usize, sk: usize, d: usize) -> bool {
         self.events
             .borrow_mut()
@@ -200,6 +203,7 @@ mod merge_base {
             "v2" => FlashKernel::V2,
             "v3" => FlashKernel::V3,
             "v3s" => FlashKernel::V3s,
+            #[cfg(feature = "cudnn-ref")]
             "cudnn" => FlashKernel::Cudnn,
             "dc" => FlashKernel::Dc,
             _ if w.dc_loaded() => FlashKernel::Dc,
@@ -209,6 +213,7 @@ mod merge_base {
     }
 
     /// `attn.rs` `auto_cudnn_or_v2` (after its timed branch: one launch).
+    #[cfg(feature = "cudnn-ref")]
     fn auto_cudnn_or_v2(w: &World, dims: Option<Dims>) -> Option<Kernel> {
         if w.auto == AutoMode::Timed {
             return w.attempt(Kernel::MmaTimed);
@@ -236,7 +241,10 @@ mod merge_base {
         let kernel = match (dims, w.sm_major) {
             (Some(Dims { b, h, sq, .. }), Some(sm_major)) => {
                 let sms = w.sms;
+                #[cfg(not(feature = "cudnn-ref"))]
+                let _ = (sm_major, out_bf16);
                 match flash_kernel_for(w, sq, b * h, sms) {
+                    #[cfg(feature = "cudnn-ref")]
                     FlashKernel::V2
                         if out_bf16 && cudnn_default(sm_major) && w.choice == "auto" =>
                     {

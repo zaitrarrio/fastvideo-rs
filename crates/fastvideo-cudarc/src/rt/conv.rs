@@ -1,4 +1,8 @@
-//! Device convolutions: cuDNN N-D forward with cached plans, and 1×1 as GEMM.
+//! Device convolutions: the in-tree implicit GEMM (`conv3d_igemm*`), the
+//! `conv_direct` kernels and 1×1 as GEMM; a `cudnn-ref` build also carries the
+//! cuDNN routes below (N-D forward with cached plans), the reference of
+//! fv-gpucheck's compare rows. ADR-0024 step 3d took cuDNN out of every served
+//! path.
 //!
 //! The Wan VAE decoder runs a handful of distinct conv shapes thousands of
 //! times per clip, so descriptors, the heuristic algorithm choice and the
@@ -20,8 +24,10 @@
 
 #![cfg(feature = "cuda")]
 
+#[cfg(feature = "cudnn-ref")]
 use std::collections::HashMap;
 
+#[cfg(feature = "cudnn-ref")]
 use cudarc::cudnn::{
     sys, ConvBackwardData, ConvDescriptor, ConvForward, FilterDescriptor, TensorDescriptor,
 };
@@ -30,6 +36,7 @@ use cudarc::driver::CudaSlice;
 use super::device::{global_device, DeviceContext, DeviceError, Result};
 use super::envflag::CachedString;
 
+#[cfg(feature = "cudnn-ref")]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ConvKey {
     x: Vec<usize>,
@@ -47,6 +54,7 @@ struct ConvKey {
     bf16: bool,
 }
 
+#[cfg(feature = "cudnn-ref")]
 impl ConvKey {
     /// Dense, undilated, forward: every convolution the video VAEs run.
     fn plain(
@@ -72,6 +80,7 @@ impl ConvKey {
     }
 }
 
+#[cfg(feature = "cudnn-ref")]
 /// The transposed twin of [`ConvPlan`]: cuDNN's backward-data pass *is* the
 /// transposed convolution, with the roles of input and output swapped.
 struct ConvTransposePlan {
@@ -86,6 +95,7 @@ struct ConvTransposePlan {
     y_shape: Vec<usize>,
 }
 
+#[cfg(feature = "cudnn-ref")]
 struct ConvPlan {
     conv: ConvDescriptor<f32>,
     x: TensorDescriptor<f32>,
@@ -96,6 +106,7 @@ struct ConvPlan {
     y_shape: Vec<usize>,
 }
 
+#[cfg(feature = "cudnn-ref")]
 /// The same plan with bfloat16 operands and F32 accumulation. The VAE's
 /// convolutions run at this card's TF32 peak, so they are compute-bound: bf16
 /// halves the math, and the casts around it cost less than the time saved.
@@ -109,6 +120,7 @@ struct ConvPlanBf16 {
     y_shape: Vec<usize>,
 }
 
+#[cfg(feature = "cudnn-ref")]
 /// Which implementation runs a 3-D convolution for a given shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Conv3dPick {
@@ -122,22 +134,38 @@ pub enum Conv3dPick {
     Igemm,
 }
 
+/// The per-device conv state. Empty in a served build (the in-tree kernels
+/// keep their plans in `IgemmPlan`s computed per call); a `cudnn-ref` build
+/// holds cuDNN's plans and workspace here.
 #[derive(Default)]
 pub struct ConvCache {
+    #[cfg(feature = "cudnn-ref")]
     plans: HashMap<ConvKey, ConvPlan>,
+    #[cfg(feature = "cudnn-ref")]
     plans_bf16: HashMap<ConvKey, ConvPlanBf16>,
+    #[cfg(feature = "cudnn-ref")]
     plans_transpose: HashMap<ConvKey, ConvTransposePlan>,
+    #[cfg(feature = "cudnn-ref")]
     workspace: Option<CudaSlice<u8>>,
     /// Chosen 3-D backend per shape.
+    #[cfg(feature = "cudnn-ref")]
     conv3d_pick: HashMap<ConvKey, Conv3dPick>,
 }
 
 impl ConvCache {
     pub fn plan_count(&self) -> usize {
-        self.plans.len()
+        #[cfg(feature = "cudnn-ref")]
+        {
+            self.plans.len()
+        }
+        #[cfg(not(feature = "cudnn-ref"))]
+        {
+            0
+        }
     }
 }
 
+#[cfg(feature = "cudnn-ref")]
 fn contiguous_strides(shape: &[usize]) -> Vec<i32> {
     let mut s = vec![1i32; shape.len()];
     for i in (0..shape.len().saturating_sub(1)).rev() {
@@ -146,6 +174,7 @@ fn contiguous_strides(shape: &[usize]) -> Vec<i32> {
     s
 }
 
+#[cfg(feature = "cudnn-ref")]
 fn out_shape(key: &ConvKey) -> Result<Vec<usize>> {
     let (x, w, pad, stride, dil) = (&key.x, &key.w, &key.pad, &key.stride, &key.dilation);
     let spatial = x.len().saturating_sub(2);
@@ -198,6 +227,7 @@ fn out_shape(key: &ConvKey) -> Result<Vec<usize>> {
     Ok(out)
 }
 
+#[cfg(feature = "cudnn-ref")]
 fn conv_descriptor(dev: &DeviceContext, key: &ConvKey) -> Result<ConvDescriptor<f32>> {
     let i32s = |v: &[usize]| v.iter().map(|&p| p as i32).collect::<Vec<i32>>();
     let mut conv = dev.cudnn.create_convnd::<f32>(
@@ -212,12 +242,14 @@ fn conv_descriptor(dev: &DeviceContext, key: &ConvKey) -> Result<ConvDescriptor<
     Ok(conv)
 }
 
+#[cfg(feature = "cudnn-ref")]
 /// TF32 is off for exact runs (`FASTVIDEO_TF32=0`): cuDNN's default math type
 /// allows TF32 kernels on Ampere and newer, FMA math forbids them.
 pub(crate) fn fma_math(dev: &DeviceContext) -> bool {
     dev.gemm_math == super::device::GemmMath::F32
 }
 
+#[cfg(feature = "cudnn-ref")]
 fn build_plan(dev: &DeviceContext, key: &ConvKey) -> Result<ConvPlan> {
     let cudnn = &dev.cudnn;
     let y_shape = out_shape(key)?;
@@ -256,6 +288,7 @@ fn build_plan(dev: &DeviceContext, key: &ConvKey) -> Result<ConvPlan> {
     })
 }
 
+#[cfg(feature = "cudnn-ref")]
 fn build_plan_bf16(dev: &DeviceContext, key: &ConvKey) -> Result<ConvPlanBf16> {
     let cudnn = &dev.cudnn;
     let y_shape = out_shape(key)?;
@@ -293,6 +326,7 @@ fn build_plan_bf16(dev: &DeviceContext, key: &ConvKey) -> Result<ConvPlanBf16> {
     })
 }
 
+#[cfg(feature = "cudnn-ref")]
 /// [`cudnn_conv`] with bf16 operands: cast in, convolve, cast back. Worth it
 /// only because these convolutions are compute-bound at TF32 peak.
 pub fn cudnn_conv_bf16(
@@ -353,6 +387,7 @@ pub fn cudnn_conv_bf16(
     Ok((y, y_shape))
 }
 
+#[cfg(feature = "cudnn-ref")]
 /// cuDNN cross-correlation of contiguous NC(D)HW `x` with OI(D)HW `w`
 /// (symmetric zero padding). Returns the output buffer and its shape.
 pub fn cudnn_conv(
@@ -367,6 +402,7 @@ pub fn cudnn_conv(
     cudnn_conv_ext(x, x_shape, w, w_shape, pad, stride, &vec![1; pad.len()], 1)
 }
 
+#[cfg(feature = "cudnn-ref")]
 fn check_buffers(
     x: &CudaSlice<f32>,
     x_shape: &[usize],
@@ -384,6 +420,7 @@ fn check_buffers(
     Ok(())
 }
 
+#[cfg(feature = "cudnn-ref")]
 /// [`cudnn_conv`] with dilation and groups: `w` is `[C_out, C_in / groups, k...]`.
 /// What the audio decoders' dilated residual stacks and depthwise anti-alias
 /// filters run on.
@@ -401,6 +438,7 @@ pub fn cudnn_conv_ext(
     cudnn_conv_ext_math(x, x_shape, w, w_shape, pad, stride, dilation, groups, None)
 }
 
+#[cfg(feature = "cudnn-ref")]
 /// [`cudnn_conv`] with FMA math whatever `FASTVIDEO_TF32` says: for a
 /// network whose output is checked byte for byte against an f32 host
 /// reference (the Real-ESRGAN upscaler, `rt::esrgan`): with the TF32
@@ -427,6 +465,7 @@ pub fn cudnn_conv_fma(
     )
 }
 
+#[cfg(feature = "cudnn-ref")]
 /// [`cudnn_conv_ext`] with the math type given (`None`: the device's,
 /// [`fma_math`]).
 #[allow(clippy::too_many_arguments)]
@@ -483,6 +522,7 @@ fn cudnn_conv_ext_math(
     Ok((y, plan.y_shape.clone()))
 }
 
+#[cfg(feature = "cudnn-ref")]
 fn build_transpose_plan(dev: &DeviceContext, key: &ConvKey) -> Result<ConvTransposePlan> {
     let cudnn = &dev.cudnn;
     let y_shape = out_shape(key)?;
@@ -521,20 +561,20 @@ fn build_transpose_plan(dev: &DeviceContext, key: &ConvKey) -> Result<ConvTransp
     })
 }
 
+#[cfg(feature = "cudnn-ref")]
 /// The backward-data algorithm a transposed convolution runs: the
 /// heuristic's first choice, unless that is `ALGO_0`, the one backward-data
 /// algorithm cuDNN documents as nondeterministic (it accumulates with
 /// atomics, so the output bits depend on scheduling). Then `ALGO_1` (the
 /// deterministic GEMM form) when cuDNN accepts it for the shape.
-/// `FASTVIDEO_CONV_BWD_DATA_NONDETERMINISTIC=1` keeps the heuristic's pick.
+/// (The knob that kept the heuristic's pick went with the served cuDNN
+/// routes, ADR-0024 step 3d: only the reference build has this pass.)
 pub fn deterministic_bwd_data_algo(
     picked: cudarc::cudnn::sys::cudnnConvolutionBwdDataAlgo_t,
     accepts: impl Fn(cudarc::cudnn::sys::cudnnConvolutionBwdDataAlgo_t) -> bool,
 ) -> cudarc::cudnn::sys::cudnnConvolutionBwdDataAlgo_t {
     use cudarc::cudnn::sys::cudnnConvolutionBwdDataAlgo_t as B;
-    if picked != B::CUDNN_CONVOLUTION_BWD_DATA_ALGO_0
-        || super::envflag::bool_flag("FASTVIDEO_CONV_BWD_DATA_NONDETERMINISTIC", false)
-    {
+    if picked != B::CUDNN_CONVOLUTION_BWD_DATA_ALGO_0 {
         return picked;
     }
     if accepts(B::CUDNN_CONVOLUTION_BWD_DATA_ALGO_1) {
@@ -544,6 +584,7 @@ pub fn deterministic_bwd_data_algo(
     }
 }
 
+#[cfg(feature = "cudnn-ref")]
 /// Transposed convolution, PyTorch `ConvTranspose` semantics: `w` is
 /// `[C_in, C_out / groups, k...]` and the output length per axis is
 /// `(L - 1) * stride - 2 * pad + dilation * (k - 1) + out_pad + 1`. Runs as
@@ -609,7 +650,9 @@ pub fn cudnn_conv_transpose(
 
 static CONV3D_BACKEND: CachedString = CachedString::new();
 
-/// `auto` (default), `cudnn` or `unfold`.
+/// `FASTVIDEO_CONV3D`: `auto` (default) or `igemm` in a served build; a
+/// `cudnn-ref` build also takes `cudnn`, `cudnn-bf16` and `unfold`
+/// (a build without it refuses them when the device context is created).
 pub fn conv3d_backend() -> String {
     CONV3D_BACKEND.get_or_init(|| {
         fastvideo_models::techniques::kernels::choice(
@@ -620,11 +663,13 @@ pub fn conv3d_backend() -> String {
 
 /// Whether the implicit GEMM is the served conv route on this device:
 /// `FASTVIDEO_CONV3D=igemm`, or `auto` on sm_90+ (owner decision 2026-12-01,
-/// after ADR-0024 step 3's gates: LTX-2.5 1080p20s 1.05× cuDNN, Wan 2.2 704p
-/// 0.88× / 0.45×, `docs/perf/2026-11-25-conv-routes.md`). Below sm_90 `auto`
-/// stays cuDNN (the base kernel is 1.2-1.3× there) until WO 3c / 3d. Every
-/// site that keys on the knob (`conv3d`, the Tensor 2-D route, the Wan and
-/// LTX fast decoders) asks this, so `auto` means one thing.
+/// after ADR-0024 step 3's gates: LTX-2.5 1080p20s 1.05x cuDNN, Wan 2.2 704p
+/// 0.88x / 0.45x, `docs/perf/2026-11-25-conv-routes.md`). Below sm_90 `auto`
+/// is cuDNN in a `cudnn-ref` build and the direct f32 kernel in a served one
+/// (ADR-0024 step 3d; `FASTVIDEO_CONV3D=igemm` forces the kernel on sm_80+,
+/// where `mma.sync` bf16 exists, at 1.2-1.3x cuDNN's speed there). Every site
+/// that keys on the knob (`conv3d`, the Tensor 2-D route, the Wan and LTX fast
+/// decoders) asks this, so `auto` means one thing.
 pub fn igemm_served(sm_major: i32) -> bool {
     match conv3d_backend().as_str() {
         "igemm" => true,
@@ -638,6 +683,7 @@ pub fn igemm_served_here() -> bool {
     global_device().is_some_and(|dev| igemm_served(dev.sm_major))
 }
 
+#[cfg(feature = "cudnn-ref")]
 /// `FASTVIDEO_CONV3D_TIMED=1`: `auto` times the backends per shape (the
 /// pre-parity behaviour; its output depends on which backend won).
 fn conv3d_timed() -> bool {
@@ -645,6 +691,29 @@ fn conv3d_timed() -> bool {
     FLAG.get_or_init(|| super::envflag::bool_flag("FASTVIDEO_CONV3D_TIMED", false))
 }
 
+/// 3-D conv, served build (ADR-0024 step 3d): the implicit GEMM where it is
+/// served ([`igemm_served`]: sm_90+ under `auto`, or `igemm`) and C_in is a
+/// multiple of 8, else the direct f32 kernel (`conv_direct`: an encoder's
+/// 3- / 12-channel input convs, and every conv below sm_90 under `auto`). No
+/// cuDNN.
+#[cfg(not(feature = "cudnn-ref"))]
+pub fn conv3d(
+    x: &CudaSlice<f32>,
+    x_shape: &[usize],
+    w: &CudaSlice<f32>,
+    w_shape: &[usize],
+    pad: [usize; 3],
+    stride: [usize; 3],
+) -> Result<(CudaSlice<f32>, Vec<usize>)> {
+    let dev = global_device()
+        .ok_or_else(|| DeviceError::Message("no global CUDA device context".into()))?;
+    if igemm_served(dev.sm_major) && x_shape.len() >= 2 && x_shape[1].is_multiple_of(8) {
+        return conv3d_igemm(x, x_shape, w, w_shape, &pad, &stride);
+    }
+    super::conv_direct::conv_direct(x, x_shape, w, w_shape, &pad, &stride, &[1, 1, 1], 1)
+}
+
+#[cfg(feature = "cudnn-ref")]
 /// 3-D conv with the backend chosen per [`conv3d_backend`]. `auto` is cuDNN
 /// on bf16 under bf16 math and cuDNN f32 under f32 math, whatever the timing.
 /// With [`conv3d_timed`] the first call for a shape runs each backend twice,
@@ -755,6 +824,7 @@ pub fn conv3d(
     run(pick)
 }
 
+#[cfg(feature = "cudnn-ref")]
 /// 3-D conv through a temporal unfold: gather every `kt`-frame window into
 /// channels (`[n*ot, c*kt, h, w]`), run one cuDNN conv2d with the weight
 /// reshaped to `[oc, ic*kt, kh, kw]`, and permute back to `[n, oc, ot, oh, ow]`.
@@ -1530,11 +1600,12 @@ pub fn igemm_variant_choice() -> &'static str {
         .as_str()
 }
 
-/// `FASTVIDEO_CONV2D_IGEMM=0`: keep a VAE's rank-4 convs
-/// (`CudaTensor::conv2d_vae`) on cuDNN under the `igemm` knob (WO-3b-iv B1's
-/// bisect switch; default on). Other rank-4 convs (the denoiser's patch
-/// embedding) never take the kernel: its bf16 inputs change the denoising
-/// trajectory (the B1 gate's 23 dB frames), not the decode's error.
+/// `FASTVIDEO_CONV2D_IGEMM=0`: keep the rank-4 convs off the implicit GEMM
+/// (WO-3b-iv B1's bisect switch; default on): on cuDNN (`vae_2d` convs) in a
+/// `cudnn-ref` build, on the direct f32 kernel in a served one. The denoiser's
+/// patch embedding never takes the kernel (its bf16 inputs changed the
+/// denoising trajectory, the B1 gate's 23 dB frames): a k = s conv is a GEMM
+/// (`conv_direct::conv_patch_gemm`) before it gets here.
 pub fn conv2d_igemm_enabled() -> bool {
     static FLAG: super::envflag::CachedBool = super::envflag::CachedBool::new();
     FLAG.get_or_init(|| super::envflag::bool_flag("FASTVIDEO_CONV2D_IGEMM", true))
@@ -1577,11 +1648,12 @@ pub fn conv2d_as_3d(
 }
 
 /// A dense rank-4 conv (`CudaTensor::conv2d` / `conv2d_vae`) with the
-/// backend of the `FASTVIDEO_CONV3D` knob: where the implicit GEMM is served
-/// ([`igemm_served_here`]) a VAE's conv (`vae_2d`, C a multiple of 8, unless
-/// `FASTVIDEO_CONV2D_IGEMM=0`) is [`conv2d_as_3d`]; every other case keeps
-/// cuDNN f32 (the non-VAE rank-4 convs are WO-3d's), so no caller outside
-/// this module names a `cudnn_*` route.
+/// backend of the `FASTVIDEO_CONV3D` knob. Served build (ADR-0024 step 3d):
+/// [`conv2d_as_3d`] (the implicit GEMM) where it is served
+/// ([`igemm_served_here`], unless `FASTVIDEO_CONV2D_IGEMM=0`) and C is a
+/// multiple of 8, else the direct f32 kernel; `vae_2d` no longer matters.
+/// A `cudnn-ref` build keeps the WO-3b-iv rule: only a VAE's conv
+/// (`vae_2d`) takes the kernel, every other case is cuDNN f32.
 pub fn conv2d(
     x: &CudaSlice<f32>,
     x_shape: &[usize],
@@ -1591,12 +1663,23 @@ pub fn conv2d(
     stride: &[usize],
     vae_2d: bool,
 ) -> Result<(CudaSlice<f32>, Vec<usize>)> {
-    if vae_2d && igemm_served_here() && conv2d_igemm_enabled() && x_shape[1] % 8 == 0 {
-        // WO-3b-iv B1: a VAE's 2-D conv is the 3-D kernel's `kd = 1` case,
-        // so the knob (`auto` on sm_90+ included) routes it too.
-        return conv2d_as_3d(x, x_shape, w, w_shape, pad, stride);
+    #[cfg(feature = "cudnn-ref")]
+    {
+        if vae_2d && igemm_served_here() && conv2d_igemm_enabled() && x_shape[1] % 8 == 0 {
+            // WO-3b-iv B1: a VAE's 2-D conv is the 3-D kernel's `kd = 1` case,
+            // so the knob (`auto` on sm_90+ included) routes it too.
+            return conv2d_as_3d(x, x_shape, w, w_shape, pad, stride);
+        }
+        cudnn_conv(x, x_shape, w, w_shape, pad, stride)
     }
-    cudnn_conv(x, x_shape, w, w_shape, pad, stride)
+    #[cfg(not(feature = "cudnn-ref"))]
+    {
+        let _ = vae_2d;
+        if igemm_served_here() && conv2d_igemm_enabled() && x_shape[1].is_multiple_of(8) {
+            return conv2d_as_3d(x, x_shape, w, w_shape, pad, stride);
+        }
+        super::conv_direct::conv_direct(x, x_shape, w, w_shape, pad, stride, &[1, 1], 1)
+    }
 }
 
 /// WO-3b-v K0: the decode trace's per-call conv tag (`gpu_trace::tag_conv`)

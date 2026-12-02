@@ -54,8 +54,8 @@ EXTRA_STAGES=(llama-server)
 
 cmd_hash() {
   local section marker="shared base"
-  [[ "${1:-}" == llama-server ]] && marker="llama-server"
-  section="$(sed -n "/^# >>> $marker/,/^# <<< $marker/p" "$DOCKERFILE")"
+  [[ -z "${1:-}" ]] || marker="$1"
+  section="$(sed -n "/^# >>> $marker\([: ]\|\$\)/,/^# <<< $marker\$/p" "$DOCKERFILE")"
   [[ -n "$section" ]] || { log "no $marker section in $DOCKERFILE"; exit 2; }
   { grep -m1 '^ARG UBUNTU=' "$DOCKERFILE"; printf '%s\n' "$section"; cat "$ROOT/scripts/gpu/cuda-13.pins" "$ROOT/scripts/gpu/cuda-13-runtime.pins"; } \
     | sha256sum | cut -c1-16

@@ -76,7 +76,7 @@ ARG BUILD_ID=unknown
 COPY . /src
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/target \
-    cargo build --release -p fastvideo-gpucheck --features cuda \
+    cargo build --release -p fastvideo-gpucheck --features cuda,cudnn-ref \
  && mkdir -p /out \
  && cp /target/release/fv-gpucheck /out/fv-gpucheck \
  && echo "$BUILD_ID" > /out/fv-gpucheck.build-id

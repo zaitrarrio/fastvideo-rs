@@ -1554,10 +1554,7 @@ mod tests {
         for ch in 0..c {
             assert_eq!(nhwc[ch], bf16::from_f32(x[ch * t * p]));
         }
-        assert_eq!(
-            nhwc[(1 * p + 2) * c + 1],
-            bf16::from_f32(x[(1 * t + 1) * p + 2])
-        );
+        assert_eq!(nhwc[(p + 2) * c + 1], bf16::from_f32(x[(t + 1) * p + 2]));
         let back = host::nhwc_to_ncdhw(&nhwc, c, t, p);
         assert_eq!(back, tof(&bf(&x)));
     }
@@ -1599,8 +1596,8 @@ mod tests {
         let g1 = host::upsample(&x, None, t, h, w, c, 1);
         assert_eq!(g1.len(), t * 4 * p * c);
         assert_eq!(
-            g1[((1 * 2 * h + 3) * 2 * w + 5) * c + 2],
-            x[((1 * h + 1) * w + 2) * c + 2]
+            g1[((2 * h + 3) * 2 * w + 5) * c + 2],
+            x[((h + 1) * w + 2) * c + 2]
         );
     }
 

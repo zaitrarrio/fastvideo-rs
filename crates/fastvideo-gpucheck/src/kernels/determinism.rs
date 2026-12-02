@@ -70,8 +70,8 @@ pub(super) fn run(c: &mut Ctx<'_>) -> StageResult<()> {
         json!({"mismatches": 0}),
     )?;
 
-    // Transposed conv (vocoder / audio VAE upsampling): cuDNN backward-data,
-    // never its atomic ALGO_0.
+    // Transposed conv (vocoder / audio VAE upsampling): the direct kernel's
+    // gather form, one output per thread, no atomics.
     let (ci, co, l, kw) = (64usize, 32usize, 4_096usize, 16usize);
     let x = t(c.rand(ci * l, 1.0), &[1, ci, l])?;
     let w = t(c.rand(ci * co * kw, 0.1), &[ci, co, kw])?;

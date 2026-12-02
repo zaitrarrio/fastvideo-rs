@@ -81,48 +81,11 @@ pub mod raw {
         cudnnBackendDescriptor_t,
     ) -> i32;
 
-    // The entry points as the binary links them: cudarc's lazily loaded table
-    // (`link-dynamic`), or the shared cuDNN's exported symbols declared here
-    // with integer-typed parameters (`link-static`: cuDNN stays a shared
-    // library, docs/serve/images.md). Under `link-dynamic` the transmutes only
-    // change enum parameters to their `repr(u32)` integer and the `repr(u32)`
-    // status return to `i32`: same size, same ABI.
-    #[cfg(not(feature = "link-dynamic"))]
-    mod linked {
-        use super::*;
-        extern "C" {
-            pub fn cudnnBackendCreateDescriptor(ty: u32, d: *mut cudnnBackendDescriptor_t) -> i32;
-            pub fn cudnnBackendDestroyDescriptor(d: cudnnBackendDescriptor_t) -> i32;
-            pub fn cudnnBackendSetAttribute(
-                d: cudnnBackendDescriptor_t,
-                name: u32,
-                ty: u32,
-                n: i64,
-                v: *const c_void,
-            ) -> i32;
-            pub fn cudnnBackendGetAttribute(
-                d: cudnnBackendDescriptor_t,
-                name: u32,
-                ty: u32,
-                cap: i64,
-                n: *mut i64,
-                v: *mut c_void,
-            ) -> i32;
-            pub fn cudnnBackendFinalize(d: cudnnBackendDescriptor_t) -> i32;
-            pub fn cudnnBackendExecute(
-                h: sys::cudnnHandle_t,
-                plan: cudnnBackendDescriptor_t,
-                pack: cudnnBackendDescriptor_t,
-            ) -> i32;
-            pub fn cudnnGetLastErrorString(message: *mut std::ffi::c_char, max_size: usize);
-        }
-    }
+    // The entry points: cudarc's lazily loaded table (`link-dynamic`). The transmutes only change enum parameters
+    // to their `repr(u32)` integer and the `repr(u32)` status return to `i32`: same size, same ABI.
     macro_rules! entry {
         ($name:ident: $ty:ty) => {{
-            #[cfg(feature = "link-dynamic")]
             let f: $ty = std::mem::transmute(sys::culib().$name);
-            #[cfg(not(feature = "link-dynamic"))]
-            let f: $ty = linked::$name;
             f
         }};
     }

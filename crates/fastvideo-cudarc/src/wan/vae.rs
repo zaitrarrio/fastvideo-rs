@@ -164,7 +164,7 @@ impl CausalConv3d {
     fn igemm(&self, x: &CudaTensor) -> Result<Option<CudaTensor>> {
         // The kernel wants C_in a multiple of 8 (every Wan VAE conv but the
         // encoder's 3-channel input: the Tensor route and `conv3d`'s `auto`
-        // keep cuDNN for that one).
+        // send that one to the direct f32 kernel).
         if !crate::rt::conv::igemm_served_here() || self.weight.shape[1] % 8 != 0 {
             return Ok(None);
         }

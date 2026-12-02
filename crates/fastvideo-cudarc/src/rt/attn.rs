@@ -149,7 +149,7 @@ pub fn mma_sdpa_default() -> bool {
 /// the two are within noise the winner differs between processes, and so do
 /// the output bytes: a diagnostic, not a default. The offline table
 /// generator is `fv-gpucheck kernels --groups sdpa_rule`.
-#[cfg(feature = "cuda")]
+#[cfg(feature = "cudnn-ref")]
 fn timed_cudnn_or_v2(
     q: &CudaTensor,
     k: &CudaTensor,
@@ -251,7 +251,11 @@ fn device_mma_sdpa_pick(
     use std::sync::{Mutex, OnceLock};
     match kernel {
         MmaKernel::Fixed(kernel) => device_mma_sdpa_with(q, k, v, scale, out_bf16, kernel),
+        #[cfg(feature = "cudnn-ref")]
         MmaKernel::Timed => timed_cudnn_or_v2(q, k, v, scale),
+        // Nothing to time against without cuDNN: fwd2.
+        #[cfg(not(feature = "cudnn-ref"))]
+        MmaKernel::Timed => device_mma_sdpa_with(q, k, v, scale, true, FlashKernel::V2),
         MmaKernel::Rule { kernel, sm_major } => {
             if let Some((b, h, sq, sk, d)) = bhsd(q, k, v) {
                 static LOGGED: OnceLock<Mutex<HashSet<(usize, usize, usize, usize)>>> =
@@ -265,10 +269,16 @@ fn device_mma_sdpa_pick(
                     super::log::info(format_args!(
                         "sdpa auto (sm_{sm_major}x rule): bh={} sq={sq} sk={sk} d={d} -> {}",
                         b * h,
-                        if kernel == FlashKernel::Cudnn {
-                            "cuDNN"
-                        } else {
-                            "flash_mma_fwd2"
+                        {
+                            #[cfg(feature = "cudnn-ref")]
+                            let cudnn = kernel == FlashKernel::Cudnn;
+                            #[cfg(not(feature = "cudnn-ref"))]
+                            let cudnn = false;
+                            if cudnn {
+                                "cuDNN"
+                            } else {
+                                "flash_mma_fwd2"
+                            }
                         }
                     ));
                 }
@@ -309,6 +319,7 @@ pub fn device_mma_sdpa_with(
         format_args!("sdpa: fused mma B={b} H={h} Sq={sq} Sk={sk} D={d}"),
     );
     let n = bh * sq * d;
+    #[cfg(feature = "cudnn-ref")]
     if kernel == FlashKernel::Cudnn && out_bf16 {
         let mut out =
             unsafe { dev.stream.alloc::<half::bf16>(n) }.map_err(|e| msg(e.to_string()))?;
@@ -339,7 +350,9 @@ pub fn device_mma_sdpa_with(
         }
     }
     let kernel = match kernel {
-        FlashKernel::Cudnn | FlashKernel::Dc => FlashKernel::V2,
+        #[cfg(feature = "cudnn-ref")]
+        FlashKernel::Cudnn => FlashKernel::V2,
+        FlashKernel::Dc => FlashKernel::V2,
         FlashKernel::V3 | FlashKernel::V3s if d != 128 => FlashKernel::V2,
         k => k,
     };
@@ -375,7 +388,9 @@ pub fn device_mma_sdpa_with(
                 },
             )
         }
-        FlashKernel::V2 | FlashKernel::Cudnn | FlashKernel::Dc => {
+        #[cfg(feature = "cudnn-ref")]
+        FlashKernel::Cudnn => unreachable!("mapped to V2 above"),
+        FlashKernel::V2 | FlashKernel::Dc => {
             let func = if d == 64 {
                 &dev.kernels.flash_mma_fwd2_d64
             } else {
