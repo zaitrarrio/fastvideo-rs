@@ -39,6 +39,7 @@ ltx23	FastVideo/LTX-2.3-Distilled-Diffusers	22b09fb1860a944bf10fa21f033d957d9ab9
 ltx25-dev	Lightricks/LTX-2.5-Diffusers	426936f8b22dc28e4def61e515478b0b7e4a53cc	recorded	hub
 ltx25-ic-lora-ingredients	Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients	12040e4091ac2008d3906a594e31a7fb1ab9d546	recorded	hub
 ltx25-extras	Lightricks/LTX-2.5-Diffusers	426936f8b22dc28e4def61e515478b0b7e4a53cc	recorded	hub
+ltx25-ic-lora-upscaler	Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler	0d85601add8298d431507144d370c9aa00ac7863	recorded	hub
 hy15-480-t2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_t2v	286be7ce72277246578a3e3cc2487e95ddae5bcf	short	hub
 hy15-480-i2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_i2v_step_distilled	854c04a4c8a53d990b418c7478f0802c0fc8c726	short	hub
 hy15-720-t2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-720p_t2v	f4dbc4a1efa4ac8ea56680cdf79d9f455105e814	short	hub
