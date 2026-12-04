@@ -52,6 +52,10 @@ ltx23	FastVideo/LTX-2.3-Distilled-Diffusers	tokenizer/* text_encoder/model-* tex
 ltx25-dev	Lightricks/LTX-2.5-Diffusers	transformer_full/*
 # ltx25-ic-lora-ingredients: gated (auto); fetched with fetch-ltx-iclora.sh @ 12040e4, LFS sha256 ff873a5b…8715e95
 ltx25-ic-lora-ingredients	Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients	ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors README.md
+# ltx25-extras: the LTX-2.5 bundle's components ltx-rs ported in round 4 (duration head, diffusion decoder, temporal
+# latent upsampler, prompt enhancer, processor) @ 426936f8b22dc28e4def61e515478b0b7e4a53cc; published Hub -> R2 with
+# r2-weights.py publish-hub (2026-12-04, owner request "port the rest and test on runpod"). Lives beside ltx25/.
+ltx25-extras	Lightricks/LTX-2.5-Diffusers	duration_head/* diffusion_decoder/* temporal_latent_upsampler/* prompt_enhancer/* processor/*
 hy15-480-t2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_t2v	tokenizer/* tokenizer_2/* text_encoder/* text_encoder_2/* transformer/* vae/* scheduler/*
 hy15-480-i2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_i2v_step_distilled	tokenizer/* tokenizer_2/* text_encoder/* text_encoder_2/* transformer/* vae/* scheduler/*
 hy15-720-t2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-720p_t2v	tokenizer/* tokenizer_2/* text_encoder/* text_encoder_2/* transformer/* vae/* scheduler/*
