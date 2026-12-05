@@ -59,6 +59,10 @@ ltx25-extras	Lightricks/LTX-2.5-Diffusers	duration_head/* diffusion_decoder/* te
 # ltx25-ic-lora-upscaler: the Pixel-Spatial-Upscaler IC-LoRA (gated, access granted 2026-12-04 at the owner's request),
 # ltx-rs's `ltx dfr --lora` detailing pass; published Hub -> R2 with r2-weights.py publish-hub. R2 only.
 ltx25-ic-lora-upscaler	Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler	ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors README.md
+# ltx25-ic-lora-hdr / ltx25-lora-slowmo: the HDR IC-LoRA + its scene embeddings (ltx hdr) and the Slow-Motion-Control
+# LoRA (gated, access granted 2026-12-05 at the owner's request); published Hub -> R2 with r2-weights.py publish-hub. R2 only.
+ltx25-ic-lora-hdr	Lightricks/LTX-2.5-22b-IC-LoRA-SDR-To-HDR	ltx-2.5-22b-ic-lora-sdr-to-hdr-1.0.safetensors ltx-2.5-22b-ic-lora-sdr-to-hdr-scene-emb.safetensors README.md
+ltx25-lora-slowmo	Lightricks/LTX-2.5-22b-LoRA-Slow-Motion-Control	ltx-2.5-22b-lora-slow-motion-control-1.0.safetensors README.md
 hy15-480-t2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_t2v	tokenizer/* tokenizer_2/* text_encoder/* text_encoder_2/* transformer/* vae/* scheduler/*
 hy15-480-i2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_i2v_step_distilled	tokenizer/* tokenizer_2/* text_encoder/* text_encoder_2/* transformer/* vae/* scheduler/*
 hy15-720-t2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-720p_t2v	tokenizer/* tokenizer_2/* text_encoder/* text_encoder_2/* transformer/* vae/* scheduler/*
