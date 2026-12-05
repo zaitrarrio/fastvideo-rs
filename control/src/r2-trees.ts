@@ -55,6 +55,8 @@ export const R2_TREES: Record<string, R2Tree> = {
   "ltx25": { rev: "426936f8b22dc28e4def61e515478b0b7e4a53cc", files: 40, bytes: 125115324851, manifest_sha256: "3b86b5c3144d9834e26358875482474a7845d9029ef2631ef52947ace315451f", source: "hub-via-dir" },
   "ltx25-dev": { rev: "426936f8b22dc28e4def61e515478b0b7e4a53cc", files: 7, bytes: 37976670004, manifest_sha256: "8a8fe42df11e55b06d89e35b3e3a25d311fbd0dd12a8df919679f230336a58ff", source: "hub-via-dir" },
   "ltx25-ic-lora-ingredients": { rev: "12040e4091ac2008d3906a594e31a7fb1ab9d546", files: 2, bytes: 1308813115, manifest_sha256: "cf5201a8f4dd1562503c743ddbf3a9c0a18f8e436b3d7eadae3038e1206f98ed", source: "hub-via-dir" },
+  "ltx25-extras": { rev: "426936f8b22dc28e4def61e515478b0b7e4a53cc", files: 17, bytes: 11341318857, manifest_sha256: "5901f5186ecbeaa7cdf9d40e718c01657b31b520ff2bff5a309d914ad66ec00c", source: "hub" },
+  "ltx25-ic-lora-upscaler": { rev: "0d85601add8298d431507144d370c9aa00ac7863", files: 2, bytes: 327328129, manifest_sha256: "fd3d0d7082a0da4af7b6e18200ee897b6fbc3200bef6144b9e3b011566bfc678", source: "hub" },
   "ltx25/text_encoder_fp8": { rev: "eu-20261011", files: 2, bytes: 12923849944, manifest_sha256: "1f4073f8533e21afb953048e5de9d6a6fcbdddc77b6dbe59415b7214baf5e490", source: "dir" },
   "mmaudio-44k-v2": { rev: "eu-20261011", files: 20, bytes: 21464170647, manifest_sha256: "a8ae41f45b0d9c6d277bea03f38746e715cbbf64612ffab83d1d78e65a5d71ff", source: "dir" },
   "sana-video-2b-480p": { rev: "db5f398b13ca086d09a50ce156c20527773841b1", files: 17, bytes: 14002542321, manifest_sha256: "740816ac489e4f93cff57a6217cdf13a532f0e69e278ecb716562e059a0d72f8", source: "hub-via-dir" },
