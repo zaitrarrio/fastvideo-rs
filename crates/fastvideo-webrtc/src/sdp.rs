@@ -435,6 +435,80 @@ impl Sdp {
         before - self.line_count()
     }
 
+    /// Rewrite every `a=candidate:` line into the one order str0m's SDP
+    /// grammar accepts, and drop what it cannot use. Returns the number of
+    /// lines changed or removed.
+    ///
+    /// str0m 0.24 parses the extension attributes of a candidate in a fixed
+    /// order (`raddr`/`rport`, `tcptype`, `generation`, `network-id`,
+    /// `ufrag`, `network-cost`) and a line in any other order is dropped
+    /// without an error: the answer is accepted, the agent has no remote
+    /// candidate and never sends a check. Cloudflare Stream's WHIP answer
+    /// writes `... typ host ufrag <64 hex> generation 0`, so a publisher
+    /// to it sat in `Checking` with zero bytes either way.
+    ///
+    /// - The extensions are re-emitted in str0m's order.
+    /// - `ufrag` is dropped: it repeats `a=ice-ufrag`, and Cloudflare's
+    ///   differs from it, which str0m also treats as a foreign candidate.
+    /// - Component 2 (RTCP) candidates are dropped: every SDP we handle
+    ///   multiplexes RTCP (`a=rtcp-mux`), and Cloudflare repeats its
+    ///   address for component 2.
+    pub fn normalize_candidates(&mut self) -> usize {
+        fn fix(line: &str) -> Option<Option<String>> {
+            let c = line.strip_prefix("a=candidate:")?;
+            let t: Vec<&str> = c.split_whitespace().collect();
+            // foundation component protocol priority address port "typ" type
+            if t.len() < 8 || t[6] != "typ" {
+                return None;
+            }
+            if t[1] != "1" {
+                return Some(None);
+            }
+            let mut ext: Vec<(&str, &str)> = Vec::new();
+            let mut i = 8;
+            while i + 1 < t.len() {
+                ext.push((t[i], t[i + 1]));
+                i += 2;
+            }
+            let mut out = format!("a=candidate:{}", t[..8].join(" "));
+            for key in [
+                "raddr",
+                "rport",
+                "tcptype",
+                "generation",
+                "network-id",
+                "network-cost",
+            ] {
+                for (k, v) in ext.iter().filter(|(k, _)| *k == key) {
+                    out.push_str(&format!(" {k} {v}"));
+                }
+            }
+            Some(Some(out))
+        }
+        let mut changed = 0;
+        let mut apply = |lines: &mut Vec<String>| {
+            let mut out = Vec::with_capacity(lines.len());
+            for l in lines.drain(..) {
+                match fix(&l) {
+                    None => out.push(l),
+                    Some(None) => changed += 1,
+                    Some(Some(n)) => {
+                        if n != l {
+                            changed += 1;
+                        }
+                        out.push(n);
+                    }
+                }
+            }
+            *lines = out;
+        };
+        apply(&mut self.session);
+        for m in &mut self.media {
+            apply(&mut m.lines);
+        }
+        changed
+    }
+
     fn line_count(&self) -> usize {
         self.session.len() + self.media.iter().map(|m| m.lines.len()).sum::<usize>()
     }
@@ -1019,6 +1093,31 @@ a=max-message-size:262144\r\n";
         assert_eq!(m.direction(), Direction::SendRecv);
         m.set_direction(Direction::SendOnly);
         assert_eq!(m.lines, vec!["a=mid:7", "a=sendonly", "a=rtcp-mux"]);
+    }
+
+    #[test]
+    fn normalizes_cloudflare_candidates_into_str0m_order() {
+        // Cloudflare Stream's WHIP answer (2026-12-06): ufrag before
+        // generation, a component 2 twin, a ufrag that is not a=ice-ufrag.
+        let uf = "33ad99981dc9138e582df7a4e7075e685c6fd9b0567bdee4dd983fe14ff35e81";
+        let answer = OFFER.replace(
+            "a=candidate:1 1 udp 2122260223 192.168.1.5 50000 typ host generation 0\r\n",
+            &format!(
+                "a=candidate:513273236 1 udp 2130648831 141.101.90.0 1473 typ host ufrag {uf} generation 0\r\n\
+a=candidate:513273236 2 udp 2130648831 141.101.90.0 1473 typ host ufrag {uf} generation 0\r\n"
+            ),
+        );
+        let mut sdp = Sdp::parse(&answer).unwrap();
+        assert_eq!(sdp.normalize_candidates(), 2);
+        assert_eq!(
+            sdp.candidates()[0],
+            "candidate:513273236 1 udp 2130648831 141.101.90.0 1473 typ host generation 0"
+        );
+        assert!(!sdp.candidates().iter().any(|c| c.contains(" 2 udp ")));
+        // Idempotent, and a line already in order is untouched.
+        assert_eq!(sdp.normalize_candidates(), 0);
+        let mut chrome = Sdp::parse(OFFER).unwrap();
+        assert_eq!(chrome.normalize_candidates(), 0);
     }
 
     #[test]
