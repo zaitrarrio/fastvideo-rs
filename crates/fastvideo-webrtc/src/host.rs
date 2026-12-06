@@ -1868,9 +1868,15 @@ fn accept_answer(slot: &mut PeerSlot, answer: &str) -> Result<Vec<MediaInfo>, We
     let pending = pending
         .take()
         .ok_or_else(|| WebrtcError::Rtc("answer already applied".into()))?;
-    let parsed = Sdp::parse(answer)?;
+    let mut parsed = Sdp::parse(answer)?;
     if parsed.media.is_empty() {
         return Err(sdp::SdpError::NoMedia.into());
+    }
+    // str0m drops candidates whose extensions are out of its order, which
+    // is how Cloudflare Stream writes them (see `normalize_candidates`).
+    let rewritten = parsed.normalize_candidates();
+    if rewritten > 0 {
+        tracing::debug!(rewritten, "answer candidates rewritten for str0m");
     }
     let ans = SdpAnswer::from_sdp_string(&parsed.to_string())
         .map_err(|e| WebrtcError::Rtc(e.to_string()))?;

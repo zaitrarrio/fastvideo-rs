@@ -33,6 +33,8 @@ struct Mock {
     seen: Arc<Mutex<Seen>>,
     peers: Arc<Mutex<Vec<Peer>>>,
     token: &'static str,
+    /// Write the answer's candidates the way Cloudflare Stream does.
+    cloudflare: bool,
 }
 
 fn header(h: &HeaderMap, k: &str) -> Option<String> {
@@ -61,10 +63,22 @@ async fn whip_post(State(m): State<Mock>, headers: HeaderMap, body: String) -> R
             .any(|x| x.kind() == MediaKind::Audio)
             .then_some(AudioLayout::Stereo)
     });
+    // A Cloudflare-style endpoint is ICE-lite: it never starts checks, it
+    // only answers them, so the publisher must find its candidate in the
+    // answer. Hide the offer's candidates from the mock so it cannot
+    // start its own checks toward the publisher.
+    let offer = if m.cloudflare {
+        body.split("\r\n")
+            .filter(|l| !l.starts_with("a=candidate:") && !l.starts_with("a=end-of-candidates"))
+            .map(|l| format!("{l}\r\n"))
+            .collect::<String>()
+    } else {
+        body.clone()
+    };
     match m
         .host
         .answer(
-            &body,
+            &offer,
             AnswerOptions {
                 audio,
                 channels: ChannelPolicy::none(),
@@ -76,6 +90,11 @@ async fn whip_post(State(m): State<Mock>, headers: HeaderMap, body: String) -> R
         .await
     {
         Ok((peer, answer)) => {
+            let answer = if m.cloudflare {
+                cloudflare_candidates(&answer)
+            } else {
+                answer
+            };
             let id = peer.id();
             m.peers.lock().unwrap().push(peer);
             // Relative Location, resolved by the client per RFC 3986.
@@ -106,7 +125,31 @@ async fn whip_delete(
     StatusCode::OK
 }
 
+/// Cloudflare Stream's WHIP answer (2026-12-06) writes each candidate as
+/// `... typ host ufrag <64 hex> generation 0`, once for component 1 and
+/// once for component 2. str0m's grammar wants `generation` first and
+/// silently drops a line in this order.
+fn cloudflare_candidates(answer: &str) -> String {
+    let uf = "33ad99981dc9138e582df7a4e7075e685c6fd9b0567bdee4dd983fe14ff35e81";
+    let mut out = String::new();
+    for l in answer.split("\r\n").filter(|l| !l.is_empty()) {
+        if l.starts_with("a=candidate:") {
+            let base = l.split(" ufrag ").next().unwrap_or(l);
+            let c1 = format!("{base} ufrag {uf} generation 0");
+            let c2 = c1.replacen(" 1 udp ", " 2 udp ", 1);
+            out.push_str(&format!("{c1}\r\n{c2}\r\n"));
+        } else {
+            out.push_str(&format!("{l}\r\n"));
+        }
+    }
+    out
+}
+
 async fn start_mock(token: &'static str) -> (Url, Mock) {
+    start_mock_with(token, false).await
+}
+
+async fn start_mock_with(token: &'static str, cloudflare: bool) -> (Url, Mock) {
     let host = RtcHost::bind(HostConfig::loopback(true, false))
         .await
         .unwrap();
@@ -115,6 +158,7 @@ async fn start_mock(token: &'static str) -> (Url, Mock) {
         seen: Default::default(),
         peers: Default::default(),
         token,
+        cloudflare,
     };
     let app = Router::new()
         .route("/live/whip", post(whip_post))
@@ -408,4 +452,39 @@ async fn offers_only_the_chosen_vpx_codec() {
         }
         let _ = publisher.teardown().await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn connects_when_the_answer_writes_candidates_like_cloudflare() {
+    let (url, _mock) = start_mock_with("tok", true).await;
+    let publisher_host = RtcHost::bind(HostConfig::loopback(true, false))
+        .await
+        .unwrap();
+    let mut publisher = WhipPublisher::publish(
+        &publisher_host,
+        WhipConfig::new(url, WhipAuth::Bearer("tok".into())),
+        WhipPublishOptions {
+            audio: None,
+            stun: vec![],
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    // Before the fix the answer's candidates were dropped by str0m, the
+    // agent had nothing to check, and this never left ICE `Checking`.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        match tokio::time::timeout_at(deadline, publisher.peer().next_event())
+            .await
+            .expect("ICE/DTLS did not connect to an answer written like Cloudflare's")
+        {
+            Some(PeerEvent::Connected) => break,
+            Some(PeerEvent::Closed(r)) => panic!("closed: {r:?}"),
+            Some(_) => {}
+            None => panic!("events ended"),
+        }
+    }
+    publisher.teardown().await.unwrap();
+    publisher_host.shutdown().await;
 }
