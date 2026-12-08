@@ -229,6 +229,10 @@ needs() {
       echo "$(needs h3-base) h3-turbo-loras:larry/minimax_h3_turbo_4step_ema_ckpt850.safetensors h3-turbo-loras:lightx2v/minimax_h3_fl2v_turbo_4step_v1.2_768p_bf16.safetensors h3-turbo-loras:lightx2v-v0.1/minimax_h3_fl2v_turbo_4step_v0.1.safetensors" ;;
     # The optional NCII prompt guard (fv-serve [moderation] ncii). Plus its sha: list.
     ncii-guard) echo ":auxiliary/ncii-light-guard/model.safetensors" ;;
+    # The avatar-rs roster (zaitrarrio/avatar-rs; weights-manifest.tsv avatar-rs/*): one weight file per tree.
+    avatar-rs)
+      local a=avatar-rs
+      echo ":$a/wav2vec2-base-960h/model.safetensors :$a/whisper-large-v3/model.safetensors :$a/flashhead-1.3b/Model_Pro/diffusion_pytorch_model.safetensors :$a/flashhead-1.3b/Model_Lite/diffusion_pytorch_model.safetensors :$a/avatar-forcing/model.pt :$a/wan22-s2v-14b/diffusion_pytorch_model-00001-of-00004.safetensors :$a/live-avatar/liveavatar.safetensors :$a/chanjing-avatar-14b/diffusion_pytorch_model.safetensors :$a/chanjing-avatar-v2v-5b/diffusion_pytorch_model.safetensors :$a/longcat-video-avatar-1.6/base_model/diffusion_pytorch_model-00001-of-00006.safetensors :$a/kandinsky-s2v-1.0-lite-distill/model/kandinsky_s2v_lite_distill.safetensors :$a/ditto-talkinghead/ditto_pytorch/models/decoder.pth :$a/ampixa-talkinghead/full/decoder.pth :$a/avtr-1/build_artifacts/avtr1.scripted.pt" ;;
     *) return 1 ;;
   esac
 }
@@ -237,7 +241,7 @@ CELLS=(fasth3-8step fasth3-trim-8step fasth3-trim-8step-nvfp4 fasth3-v2-nvfp4 fa
   wan22-ti2v-5b fastwan22-ti2v-5b wan21-t2v-14b sfwan21-1.3b mmaudio-44k-v2 fastwan21-1.3b-mmaudio sfwan21-1.3b-mmaudio hy15-480-t2v hy15-480-i2v hy15-720-t2v hy15-720-i2v aux text-fp8 dit-prequant upscalers
   ltx25-ic-lora-ingredients ltx25-ref2v ltx25-dev ltx25-extras ltx25-ic-lora-upscaler ltx25-ic-lora-hdr ltx25-lora-slowmo ltx25-a2v-guided ltx2 longlive-1.3b longlive2-5b longlive2-5b-nvfp4 longlive-plug
   history-forcing-1.3b sana-video-2b-480p wan21-t2v-1.3b wan22-t2v-a14b ltx23-hq lingbot-moe cosmos3-super upsampler-local
-  h3-turbo-loras ncii-guard)
+  h3-turbo-loras ncii-guard avatar-rs)
 
 # BEGIN GENERATED from families/*.toml by control/gen-configs.mjs; do not edit
 # variant_trees <variant id> -> the weight trees the variant reads (families/<family>.toml `trees`, as
