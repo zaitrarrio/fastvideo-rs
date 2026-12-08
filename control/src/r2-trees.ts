@@ -84,4 +84,5 @@ export const R2_TREES: Record<string, R2Tree> = {
   "avatar-rs/wan22-s2v-14b": { rev: "dab4e9c55bbe4c8c4d03db1c2c98c7f0ac9c454b", files: 21, bytes: 45744709478, manifest_sha256: "f0a38a06ae837c433a1b0761a1547c757aff6896a643d6617d88cef13fcca987", source: "hub" },
   "avatar-rs/wav2vec2-base-960h": { rev: "22aad52d435eb6dbaf354bdad9b0da84ce7d6156", files: 8, bytes: 377614784, manifest_sha256: "b04d0cb87dbf44aa01b5a16222c8ad7a9a3a6727dd5c4db8f91b48dbba11d217", source: "hub" },
   "avatar-rs/whisper-large-v3": { rev: "06f233fe06e710322aca913c1bc4249a0d71fce1", files: 12, bytes: 3091541593, manifest_sha256: "35c5829faff96cafca67a6a1eee3a0ab0ffa6d3868a7b06771c831900893e9dc", source: "hub" },
+  "avatar-rs/avtr-1": { rev: "4c9bd5550f2617d0409ac602f75378502f675731", files: 35, bytes: 1936028761, manifest_sha256: "32f4c0f0cb0d6165b86f1882199515ea32013b2645d936b903f346d1a25eb041", source: "hub" },
 };

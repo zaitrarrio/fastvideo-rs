@@ -232,7 +232,7 @@ needs() {
     # The avatar-rs roster (zaitrarrio/avatar-rs; weights-manifest.tsv avatar-rs/*): one weight file per tree.
     avatar-rs)
       local a=avatar-rs
-      echo ":$a/wav2vec2-base-960h/model.safetensors :$a/whisper-large-v3/model.safetensors :$a/flashhead-1.3b/Model_Pro/diffusion_pytorch_model.safetensors :$a/flashhead-1.3b/Model_Lite/diffusion_pytorch_model.safetensors :$a/avatar-forcing/model.pt :$a/wan22-s2v-14b/diffusion_pytorch_model-00001-of-00004.safetensors :$a/live-avatar/liveavatar.safetensors :$a/chanjing-avatar-14b/diffusion_pytorch_model.safetensors :$a/chanjing-avatar-v2v-5b/diffusion_pytorch_model.safetensors :$a/longcat-video-avatar-1.6/base_model/diffusion_pytorch_model-00001-of-00006.safetensors :$a/kandinsky-s2v-1.0-lite-distill/model/kandinsky_s2v_lite_distill.safetensors :$a/ditto-talkinghead/ditto_pytorch/models/decoder.pth :$a/ampixa-talkinghead/full/decoder.pth" ;;
+      echo ":$a/wav2vec2-base-960h/model.safetensors :$a/whisper-large-v3/model.safetensors :$a/flashhead-1.3b/Model_Pro/diffusion_pytorch_model.safetensors :$a/flashhead-1.3b/Model_Lite/diffusion_pytorch_model.safetensors :$a/avatar-forcing/model.pt :$a/wan22-s2v-14b/diffusion_pytorch_model-00001-of-00004.safetensors :$a/live-avatar/liveavatar.safetensors :$a/chanjing-avatar-14b/diffusion_pytorch_model.safetensors :$a/chanjing-avatar-v2v-5b/diffusion_pytorch_model.safetensors :$a/longcat-video-avatar-1.6/base_model/diffusion_pytorch_model-00001-of-00006.safetensors :$a/kandinsky-s2v-1.0-lite-distill/model/kandinsky_s2v_lite_distill.safetensors :$a/ditto-talkinghead/ditto_pytorch/models/decoder.pth :$a/ampixa-talkinghead/full/decoder.pth :$a/avtr-1/build_artifacts/avtr1.scripted.pt" ;;
     *) return 1 ;;
   esac
 }

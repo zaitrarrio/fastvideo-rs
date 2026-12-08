@@ -34,7 +34,7 @@ ltx25-ic-lora-ingredients upscaler h3-to-ltx auxiliary/tae auxiliary/lpips \
 fasth3-4step-vsa-nvfp4 fasth3-v2-nvfp4 fasth3-trim-8step vdn-h3-stage-b-2000 vdn-h3-dmd-250-turbo \
 h3-turbo-loras/larry h3-turbo-loras/lightx2v h3-turbo-loras/lightx2v-v0.1 fasth3-trim-8step-nvfp4 h3-8step"
 
-# avatar-rs (zaitrarrio/avatar-rs; owner decision 2026-12-08, "store to R2 and shared runpod volume"): the 12
+# avatar-rs (zaitrarrio/avatar-rs; owner decision 2026-12-08, "store to R2 and shared runpod volume"): the 13
 # avatar trees published in R2 (weights-r2.tsv) that the EU volume is to carry under weights/avatar-rs/. Not yet
 # written there (another account's pod held the volume and the balance was under the $8 floor on 2026-12-08):
 #   FV_FILL_TREES="$FV_EU_AVATAR_TREES" FV_FILL_SCRIPTS_REF=<pushed ref> r2-fill-volume.sh up bz0ofkfx45 fill
@@ -42,7 +42,7 @@ h3-turbo-loras/larry h3-turbo-loras/lightx2v h3-turbo-loras/lightx2v-v0.1 fasth3
 FV_EU_AVATAR_TREES="avatar-rs/wav2vec2-base-960h avatar-rs/whisper-large-v3 avatar-rs/flashhead-1.3b \
 avatar-rs/avatar-forcing avatar-rs/wan22-s2v-14b avatar-rs/live-avatar avatar-rs/chanjing-avatar-14b \
 avatar-rs/chanjing-avatar-v2v-5b avatar-rs/longcat-video-avatar-1.6 avatar-rs/kandinsky-s2v-1.0-lite-distill \
-avatar-rs/ditto-talkinghead avatar-rs/ampixa-talkinghead"
+avatar-rs/ditto-talkinghead avatar-rs/ampixa-talkinghead avatar-rs/avtr-1"
 
 FV_US_VOLUME_ID=""   # empty = US unavailable (was s2k01690bi, deleted)
 FV_US_VOLUME_NAME="" # empty = US unavailable (was fv-weights-b200-us, deleted)
