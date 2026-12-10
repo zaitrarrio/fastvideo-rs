@@ -157,10 +157,11 @@ fi\n";
     // The variants and convgate tiers (fv-lab's own, FV_LAB_OWN) fetch Wan
     // trees (and the Plug adapters) from R2 too, and convgate-r2 (weights
     // `r2`, §16.11) fetches its trees with no volume at all, as does
-    // wan-oracle-r2 (the Wan 2.2 oracle cells, §24).
+    // wan-oracle-r2 (the Wan 2.2 oracle cells, §24); sage-wan (own, WO-2b of
+    // ADR-0024 step 2) fetches fastwan22-ti2v-5b.
     assert_eq!(
-        r2_tiers, 30,
-        "six volume+r2 tiers (gold, oracle-r2, serve-engine, sfstream, mmaudio, wan), 20 sol-bench tiers, variants and convgate, and the r2 tiers convgate-r2 and wan-oracle-r2"
+        r2_tiers, 31,
+        "six volume+r2 tiers (gold, oracle-r2, serve-engine, sfstream, mmaudio, wan), 20 sol-bench tiers, variants, convgate and sage-wan, and the r2 tiers convgate-r2 and wan-oracle-r2"
     );
     // The sol-bench tiers' pods (ADR-0019 §23): the TAE fetch skipped (tae =
     // false), the self-delete at the 3900 s cap, the 3300 s cell cap; a

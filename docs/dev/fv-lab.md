@@ -196,7 +196,9 @@ centre with a PRO 6000 in stock, for when `EU-RO-1` has none (owner, 2026-11-30)
 tier's two Wan 2.2 module-parity oracle cells alone, the same way (`weights = "r2"`, `region = "any"`, `min_ram_gb = 64`
 instead of the `wan` tier's 256 for its 14B arms), with its upstream references made by the `fastvideo-wan22` stack of
 `lab/upstream.toml`, itself `region = "any"` with no volume: the oracle run no longer waits for an `EU-RO-1` host with
-192 GB or more of RAM (ADR-0019 §24, owner 2026-12-01).
+192 GB or more of RAM (ADR-0019 §24, owner 2026-12-01). `sage-wan` (the calibrated SageAttention2 gate per Wan model,
+WO-2b of `docs/plan/2026-11-24-adr24-step2-wo.md`; its verdict is offline, `scripts/gpu/sage-calib.py` over the
+fetched compares) is fv-lab's own too.
 
 ### `runpod-http.sh` for a retired tier
 
