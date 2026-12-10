@@ -49,6 +49,7 @@ export const R2_TREES: Record<string, R2Tree> = {
   "longlive2-5b": { rev: "8521079b863720a57c1a8d9b19c8d9e6ccb04c0f", files: 2, bytes: 9999858697, manifest_sha256: "c4b54b1ef3685e634a1ba447062d8061e945a5ba15ab4ef862013e73e673646b", source: "hub-via-dir" },
   "longlive2-5b-nvfp4-s2": { rev: "9ab6c9c70db97e1994d87bca3b8c4ed31e5b62e2", files: 2, bytes: 2945864769, manifest_sha256: "5bca387d262747baa0ab2d17c46d4eff88fe28954dadbf365ddcf228cb9ebbfb", source: "hub-via-dir" },
   "longlive2-5b-nvfp4-s4": { rev: "427ffb75f0a3ae82714cd4b3aaa7463839da38a7", files: 2, bytes: 2945864769, manifest_sha256: "5b0d24a0884e587c643d2f8db483aa372990b85b21ae41250f8305fff2704c79", source: "hub-via-dir" },
+  "longlive-rs": { rev: "564d3ef-20261206", files: 8, bytes: 19055911561, manifest_sha256: "489fc51ae04d8f3c4513f89c092fca9398b83a38bafb9a9165969d5aea80c2d5", source: "r2-adopted" },
   "ltx2": { rev: "dfcc2108383fe1aaa0584bdf55d368a4bdadd90c", files: 31, bytes: 94736690949, manifest_sha256: "1dad3430b5dcf7ad046f9abd77f41f98241c2a05cc399d6b566f6a7cc54a7e22", source: "hub-via-dir" },
   "ltx23": { rev: "22b09fb1860a944bf10fa21f033d957d9ab9ec20", files: 40, bytes: 71598345395, manifest_sha256: "a951c86bd3c24adb7269df49eb90dc49f110a7c0e715a287b5990fc210ae3d03", source: "hub-via-dir" },
   "ltx23-dev": { rev: "3c6a4e66e5d0a684231950b9c74dd4ded7b6fadc", files: 3, bytes: 54750595790, manifest_sha256: "3794e0c1bb4fce400c408382d0041f3b9bcfee84ed75ee160bf4b7558d7e94f9", source: "hub-via-dir" },

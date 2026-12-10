@@ -1153,6 +1153,95 @@ def cmd_compare_archive(s3, args):
     return 1 if bad else 0
 
 
+def cmd_adopt_r2(s3, args):
+    """A tree whose objects are already under weights/<dest>/<rev>/ (uploaded by another tool) but that has no
+    manifest: every object is read back from R2 and hashed part by part, checked against the tree's own
+    sha256.txt (`<sha256>  <path>` lines, every other file listed there), then each file's parts record and the
+    manifest are written with If-None-Match: *. Nothing is uploaded, replaced or deleted."""
+    dest, rev = args.dest, args.rev
+    ps = getattr(args, "part_size", PART_SIZE)
+    check_name(dest, rev)
+    mkey = manifest_key(args.prefix, dest, rev)
+    if s3.head(mkey) is not None:
+        raise Fail(f"{mkey} exists: {dest}@{rev} is already published")
+    base = obj_key(args.prefix, dest, rev, "")
+    objs = {k[len(base):]: n for k, n in s3.list(base) if n >= 0}
+    if not objs:
+        raise Fail(f"nothing under {base}")
+    sums_name = args.sums
+    if sums_name not in objs:
+        raise Fail(f"{base}{sums_name} missing: no recorded SHA-256 to check the objects against")
+    recorded = {}
+    for line in s3.get(base + sums_name).decode().splitlines():
+        if line.strip():
+            h, p = line.split(None, 1)
+            recorded[p.strip().lstrip("*").removeprefix("./")] = h.lower()
+    missing = sorted(p for p in objs if p != sums_name and p not in recorded)
+    if missing:
+        raise Fail(f"{sums_name} does not list: {', '.join(missing)}")
+    gone = sorted(p for p in recorded if p not in objs)
+    if gone:
+        raise Fail(f"{sums_name} lists files not in R2: {', '.join(gone)}")
+
+    def one(path):
+        size = objs[path]
+        key = base + path
+        n_parts = max(1, -(-size // ps)) if size else 0
+
+        def part(i):
+            off = i * ps
+            n = min(ps, size - off)
+            data = s3.get(key, f"bytes={off}-{off + n - 1}")
+            if data is None or len(data) != n:
+                raise Fail(f"{key}: short read at {off}")
+            return data
+
+        whole, parts = hashlib.sha256(), []
+        with concurrent.futures.ThreadPoolExecutor(args.window) as ex:
+            for data in ex.map(part, range(n_parts)):
+                whole.update(data)
+                parts.append(hashlib.sha256(data).hexdigest())
+        sha = whole.hexdigest()
+        checked = []
+        if path != sums_name:
+            if sha != recorded[path]:
+                raise Fail(f"{key}: sha256 {sha} != {sums_name}'s {recorded[path]}")
+            checked = [f"tree-{sums_name}"]
+        rec = {"path": path, "size": size, "sha256": sha, "part_size": ps, "parts": parts, "checked": checked, "adopted": True}
+        pkey = parts_key(args.prefix, dest, rev, path)
+        if not args.dry_run and not s3.put_new(pkey, json.dumps(rec).encode(), content_type="application/json"):
+            have = json.loads(s3.get(pkey))
+            if have.get("sha256") != sha or have.get("size") != size:
+                raise Fail(f"{pkey} exists and disagrees with the bytes: add-only, stopping")
+        log(f"  {path}: {size / 1e6:.1f} MB sha256 {sha[:16]}… {'checked' if checked else 'no recorded hash'}")
+        return rec
+
+    t0 = time.time()
+    recs = {}
+    with concurrent.futures.ThreadPoolExecutor(args.files) as ex:
+        for r in ex.map(one, sorted(objs, key=lambda p: -objs[p])):
+            recs[r["path"]] = r
+    total = sum(r["size"] for r in recs.values())
+    manifest = {
+        "format": MANIFEST_FORMAT,
+        "dest": dest,
+        "rev": rev,
+        "part_size": ps,
+        "prefix": base,
+        "source": {"kind": "r2-adopted", "note": args.note, "checked_against": sums_name},
+        "created_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "total_bytes": total,
+        "files": [{k: recs[p][k] for k in ("path", "size", "sha256", "parts")} for p in sorted(recs)],
+    }
+    if args.dry_run:
+        log(f"{dest}@{rev}: dry run, {len(recs)} files ({total / 1e9:.2f} GB) hash as recorded; nothing written")
+        return 0
+    if not s3.put_new(mkey, json.dumps(manifest, indent=1, sort_keys=True).encode(), content_type="application/json"):
+        raise Fail(f"{mkey} appeared while adopting: add-only, not replacing it")
+    log(f"{dest}@{rev}: PUBLISHED {mkey} ({total / 1e9:.2f} GB, {len(recs)} files, {time.time() - t0:.0f}s)")
+    return 0
+
+
 def cmd_create_bucket(args):
     tok = Path(args.cf_token_file).read_text().strip()
     acct = os.environ.get("FV_CF_ACCOUNT_ID", DEFAULT_ACCOUNT)
@@ -1230,6 +1319,14 @@ def main(argv=None):
     p.add_argument("--ttl", type=int, default=3600)
     p = sub.add_parser("rm-temp", help="delete the tmp/<prefix>* objects of a NON-weights bucket")
     p.add_argument("--prefix", dest="tmp_prefix", required=True)
+    p = sub.add_parser("adopt-r2", help="write the manifest of a tree already uploaded under weights/<dest>/<rev>/, checked against its sha256.txt")
+    p.add_argument("dest")
+    p.add_argument("rev")
+    p.add_argument("--sums", default="sha256.txt", help="the tree's own checksum file (sha256sum format)")
+    p.add_argument("--note", default="", help="where the tree came from (recorded in the manifest)")
+    p.add_argument("--files", type=int, default=2)
+    p.add_argument("--window", type=int, default=8, help="parts read at once per file (memory: files x window x 64 MiB)")
+    p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("create-bucket")
     p.add_argument("--location", default="wnam", help="R2 location hint: wnam enam weur eeur apac oc")
     args = ap.parse_args(argv)
@@ -1288,6 +1385,8 @@ def main(argv=None):
             return cmd_archive(s3, args)
         if args.cmd == "compare-archive":
             return cmd_compare_archive(s3, args)
+        if args.cmd == "adopt-r2":
+            return cmd_adopt_r2(s3, args)
         if args.cmd == "status":
             return cmd_status(s3, args) or 0
         if args.cmd == "list":

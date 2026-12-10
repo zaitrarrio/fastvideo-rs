@@ -92,6 +92,7 @@ python3 r2-weights.py status                         # every known tree: publish
 python3 r2-weights.py publish-hub h3-base            # Hub -> R2, streamed (HF_TOKEN for gated repos)
 python3 r2-weights.py publish-dir h3-base/text_encoder_fp8 /workspace/weights/h3-base/text_encoder_fp8 --rev eu-20261012
 python3 r2-weights.py verify --deep --record         # re-read every byte: part + file SHA-256; writes verified/…
+python3 r2-weights.py adopt-r2 longlive-rs 564d3ef-20261206 --note …   # objects already under weights/<dest>/<rev>/: hashed from R2 against the tree's sha256.txt, then parts records + manifest
 python3 r2-weights.py compare-dir ltx25 /workspace/weights/ltx25 [--sizes-only]   # the volume copy vs the manifest
 python3 r2-weights.py record >> weights-r2.tsv       # then: cd control && node gen-configs.mjs
 python3 r2-weights.py plan h3-base --ttl 3600 --out plan.json   # a presigned plan for r2-fetch.py (mode 600)
@@ -107,6 +108,11 @@ python3 r2-weights.py plan h3-base --ttl 3600 --out plan.json   # a presigned pl
 - **Idempotent.** A published manifest means nothing is done. A file already uploaded with its parts record is
   skipped (size and SHA-256 checked). Re-run after any failure.
 - `--prefix test/<x>/` puts everything under a test prefix (the tests and the staging trial used it).
+- **adopt-r2** is for a tree another tool already uploaded under `weights/<dest>/<rev>/` without a manifest (the
+  longlive-rs conversions, uploaded from the EU volume on 2026-12-06). It uploads nothing: every object is read back
+  in 64 MiB parts, its SHA-256 checked against the tree's own `sha256.txt` (which must list every other object), and
+  only then are the parts records and the manifest written, add-only. `longlive-rs@564d3ef-20261206` (8 files,
+  19.06 GB) was adopted and `verify --deep`ed this way on 2026-12-10 (54 s + 53 s from a cloud container).
 
 ## 4. Fetch on a pod (`weights_source r2`)
 

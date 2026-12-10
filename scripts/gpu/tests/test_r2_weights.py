@@ -231,6 +231,40 @@ class Publish(Base):
             self.publish("demo", "r2", src)
         self.assertEqual(self.st.objects[("fv-weights-test", "test/weights/demo/r2/config.json")][0], bytes(bad))
 
+    def test_adopt_r2_publishes_an_uploaded_tree_checked_against_its_sha256_txt(self):
+        files = {"a.safetensors": rnd(300_000, 7), "plug/b.safetensors": rnd(5000, 8)}
+        sums = "".join(f"{hashlib.sha256(d).hexdigest()}  {p}\n" for p, d in files.items()).encode()
+        for p, d in {**files, "sha256.txt": sums}.items():
+            self.st.objects[("fv-weights-test", f"test/weights/ll/r1/{p}")] = (d, {})
+        a = args_ns(dest="ll", rev="r1", sums="sha256.txt", note="t", files=2, window=3, part_size=PART)
+        W.cmd_adopt_r2(self.s3, a)
+        m = W.load_manifest(self.s3, "test/", "ll")
+        self.assertEqual(m["rev"], "r1")
+        self.assertEqual(sorted(f["path"] for f in m["files"]), ["a.safetensors", "plug/b.safetensors", "sha256.txt"])
+        big = next(f for f in m["files"] if f["path"] == "a.safetensors")
+        self.assertEqual(big["sha256"], hashlib.sha256(files["a.safetensors"]).hexdigest())
+        self.assertEqual(len(big["parts"]), -(-300_000 // PART))
+        self.assertEqual(big["parts"][0], hashlib.sha256(files["a.safetensors"][:PART]).hexdigest())
+        # published once: a second run refuses
+        with self.assertRaises(W.Fail):
+            W.cmd_adopt_r2(self.s3, a)
+        # the plan / fetch path reads it like any other tree
+        self.assertEqual(self.fetch(self.plan("ll"), self.tmp / "root"), 0)
+        self.assertEqual((self.tmp / "root" / "ll" / "a.safetensors").read_bytes(), files["a.safetensors"])
+
+    def test_adopt_r2_refuses_bytes_that_differ_from_sha256_txt(self):
+        d = rnd(9000, 9)
+        self.st.objects[("fv-weights-test", "test/weights/ll/r2/a.bin")] = (d, {})
+        self.st.objects[("fv-weights-test", "test/weights/ll/r2/sha256.txt")] = (("0" * 64 + "  a.bin\n").encode(), {})
+        with self.assertRaises(W.Fail):
+            W.cmd_adopt_r2(self.s3, args_ns(dest="ll", rev="r2", sums="sha256.txt", note="", files=1, window=2, part_size=PART))
+        self.assertNotIn(("fv-weights-test", "test/manifests/ll/r2.json"), self.st.objects)
+        # an object the file does not list is refused too
+        self.st.objects[("fv-weights-test", "test/weights/ll/r3/a.bin")] = (d, {})
+        self.st.objects[("fv-weights-test", "test/weights/ll/r3/sha256.txt")] = (b"", {})
+        with self.assertRaises(W.Fail):
+            W.cmd_adopt_r2(self.s3, args_ns(dest="ll", rev="r3", sums="sha256.txt", note="", files=1, window=2, part_size=PART))
+
     def test_existing_object_with_other_size_is_never_replaced(self):
         src = self.make_tree(TREE)
         self.st.objects[("fv-weights-test", "test/weights/demo/r1/config.json")] = (b"other bytes!", {})
