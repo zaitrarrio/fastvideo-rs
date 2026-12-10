@@ -434,6 +434,12 @@ fn every_tae_file_is_one_fetch_tae_sh_fetches() {
             ("sfstream", "sfstream-10min"),
             ("mmaudio", "wan13-audio"),
             ("mmaudio", "sfwan13-audio"),
+            // The wan-oracle-r2 tier (ADR-0019 §24): the wan tier's three
+            // oracle arms that read {tae}/taew2_2.safetensors, on a pod with
+            // no volume (fetch-tae.sh writes it to the container disk).
+            ("wan-oracle-r2", "wan5b-oracle"),
+            ("wan-oracle-r2", "wan5b-oracle-exact"),
+            ("wan-oracle-r2", "fw22-oracle"),
             // The variants tier's History Forcing cell: two `wan stream`
             // arms on taew2_1, like sfstream's (docs/ports/variants-parity.md).
             ("variants", "hf-30s"),
@@ -533,7 +539,14 @@ fn every_cell_file_belongs_to_exactly_one_tier() {
     // in the script's order. It shares exactly ltxvae's cells. And `hd5`
     // (§22, S2) is FV_PROMPTS=scripts/gpu/prompts-hd5.json runpod-matrix.sh
     // hd, whose 10 s arms that setting does not reach: it shares exactly hd's
-    // `hd-10s`. No other tier shares any.
+    // `hd-10s`. And `convgate-r2` (ADR-0019 §16.11) is the convgate tier's
+    // cells on a pod with no volume (the Wan cell since 4f26e92, the LTX
+    // cell since WO-3b-v K0, the audio cell since WO-3c): it shares exactly
+    // `convgate-ltx-1080p20s`, `convgate-wan22-704p` and `convgate-audio`.
+    // And `wan-oracle-r2` (ADR-0019 §24, owner 2026-12-01) is the wan tier's
+    // two module-parity oracle cells alone on a pod with no volume, in any
+    // data centre: it shares exactly `wan-wan22-ti2v-oracle` and
+    // `wan-fastwan22-ti2v-oracle`. No other tier shares any.
     let lab = Lab::load(&repo_root()).expect("lab/ parses");
     let cells = |t: &str| -> Vec<&str> {
         lab.tier(t)
@@ -565,13 +578,54 @@ fn every_cell_file_belongs_to_exactly_one_tier() {
             .collect::<Vec<_>>(),
         ["ltxvae-gen-4k5s", "ltxvae-gen-1080p20s"]
     );
+    let convgate_r2 = cells("convgate-r2");
+    assert_eq!(
+        convgate_r2,
+        [
+            "convgate-ltx-1080p20s",
+            "convgate-audio",
+            "convgate-wan22-704p"
+        ],
+        "convgate-r2: convgate's three cells"
+    );
+    for c in &convgate_r2 {
+        assert!(
+            cells("convgate").contains(c),
+            "convgate-r2 shares convgate's cell {c}"
+        );
+    }
+    assert_eq!(
+        lab.tier("convgate-r2").expect("convgate-r2").weights,
+        TierWeights::R2
+    );
+    let wan_oracle_r2 = cells("wan-oracle-r2");
+    assert_eq!(
+        wan_oracle_r2,
+        ["wan-wan22-ti2v-oracle", "wan-fastwan22-ti2v-oracle"],
+        "wan-oracle-r2: the wan tier's two oracle cells"
+    );
+    for c in &wan_oracle_r2 {
+        assert!(
+            cells("wan").contains(c),
+            "wan-oracle-r2 shares wan's cell {c}"
+        );
+        assert!(
+            lab.cells[*c].reference.is_some(),
+            "wan-oracle-r2's cell {c} reads an upstream reference"
+        );
+    }
+    let t = lab.tier("wan-oracle-r2").expect("wan-oracle-r2");
+    assert_eq!(t.weights, TierWeights::R2);
+    assert_eq!(t.region, fastvideo_lab::plan::ANY_REGION);
+    assert!(t.preflight.is_empty());
+    assert!(t.tae, "the oracle arms read {{tae}}/taew2_2.safetensors");
     let mut seen = BTreeSet::new();
-    for t in lab
-        .tiers
-        .tiers
-        .iter()
-        .filter(|t| t.name != "ltxvae-gen" && t.name != "hd5")
-    {
+    for t in lab.tiers.tiers.iter().filter(|t| {
+        !matches!(
+            t.name.as_str(),
+            "ltxvae-gen" | "hd5" | "convgate-r2" | "wan-oracle-r2"
+        )
+    }) {
         for c in t.all_cells() {
             assert!(
                 seen.insert(c.as_str()),

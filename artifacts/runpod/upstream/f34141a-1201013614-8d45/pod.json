@@ -1,0 +1,16 @@
+{
+  "id": "plao5kzghf4nyn",
+  "name": "fv-lab-upstream-f34141a-1201013614-8d45",
+  "family": "upstream",
+  "tag": "f34141a-1201013614-8d45",
+  "sha": "f34141a",
+  "image": "ghcr.io/zaitrarrio/fastvideo-rs-upstream-fastvideo@sha256:f393a3e756abf7cf0b4b1edd0323bbdf2e37a00081126dd8da8bcf859d8b38b3",
+  "url": "https://plao5kzghf4nyn-8000.proxy.runpod.net",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "usd_per_hr": 2.69,
+  "created_at": 1796088977.0137055,
+  "cap_s": 5400,
+  "min_ram_gb": 96,
+  "memory_gb": 188.0,
+  "vcpus": 16.0
+}

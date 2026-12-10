@@ -492,16 +492,9 @@ impl Probe for Live {
         sdpa_rule::auto_mode()
     }
 
+    #[cfg(feature = "cudnn-ref")]
     fn cudnn_has_plan(&self, bh: usize, sq: usize, sk: usize, d: usize) -> bool {
-        #[cfg(feature = "cuda")]
-        {
-            super::cudnn_sdpa::has_plan(bh, sq, sk, d)
-        }
-        #[cfg(not(feature = "cuda"))]
-        {
-            let _ = (bh, sq, sk, d);
-            false
-        }
+        super::cudnn_sdpa::has_plan(bh, sq, sk, d)
     }
 }
 

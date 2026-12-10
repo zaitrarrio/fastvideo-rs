@@ -3,7 +3,7 @@
 # .github/workflows/gpucheck-runtime-image.yml; see scripts/gpu/README.md.
 #
 # builder  Ubuntu 22.04 + Rust + CUDA 13.4 nvcc/NVRTC/tileiras. Builds `fv-gpucheck
-#          --features cuda` with per-SM cubins compiled ahead of time by
+#          --features cuda,cudnn-ref` with per-SM cubins compiled ahead of time by
 #          build.rs (cudarc still loads the CUDA *libraries* at run time), and
 #          runs everything that needs no GPU: unit tests, the compile gates,
 #          CPU-path reference dumps.
@@ -16,6 +16,8 @@
 #          shared base-cuda stack (pinned CUDA 13.4 libraries,
 #          scripts/gpu/cuda-13.pins) + CUPTI + ssh/rsync/curl/hf-fm + the
 #          binary and scripts, in thin layers. Layout: "Runtime images" below.
+#          (fv-gpucheck is built with `cudnn-ref`, ADR-0024 step 3d: cuDNN as the
+#          reference of its compare rows; it is the only image with cuDNN.)
 #
 # Prebuilt binaries (CI default, docs/serve/images.md "Prebuilt binaries"):
 # the build pod compiles and tests every Rust binary and the oxide cubins,
@@ -125,7 +127,7 @@ ENV FV_OXIDE_CUBIN_DIR=/oxide-cubins \
     FV_REQUIRE_OXIDE=100,120
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/target \
-    cargo build --release -p fastvideo-gpucheck --features cuda \
+    cargo build --release -p fastvideo-gpucheck --features cuda,cudnn-ref \
  && mkdir -p /out \
  && cp /target/release/fv-gpucheck /out/fv-gpucheck \
  && echo "$BUILD_ID" > /out/fv-gpucheck.build-id
@@ -157,8 +159,8 @@ RUN --mount=type=cache,id=fv-lab-cargo-registry,target=/usr/local/cargo/registry
 #   ubuntu:22.04 (pinned digest)        every image
 #   base-os: ca-certificates (+ libssl3) + x264/vpx/dav1d runtime libs (1 layer)
 #            + the minimal ffmpeg/ffprobe build below (1 layer; TLS + libsrt)
-#   base-cuda: CUDA 13.4 runtime libraries, four stable layers, largest first:
-#            cuBLASLt | cuDNN precompiled engines | cuDNN core | cuBLAS + NVRTC + cudart
+#   base-cuda: CUDA 13.4 runtime libraries, two stable layers, largest first:
+#            cuBLASLt | cuBLAS + NVRTC + cudart (no cuDNN: ADR-0024 step 3d)
 #   ── base-os / base-cuda end here. CI publishes them as
 #      fastvideo-rs-runtime:base-{os,cuda}-<hash> (scripts/ci/base-images.sh)
 #      and passes them back as named build contexts, so every image below,
@@ -168,7 +170,8 @@ RUN --mount=type=cache,id=fv-lab-cargo-registry,target=/usr/local/cargo/registry
 #            config: every launch sends one; owner decision 2026-10-25)
 #   serve-cpu: base-os + fv-serve without CUDA
 #   runtime (fv-gpucheck, benchmarks): base-cuda + debug tools (sshd, rsync,
-#            curl) + CUPTI + hf-fm + scripts/gpu + oxide + fv-gpucheck
+#            curl) + CUPTI + cuDNN (the cudnn-ref reference, two layers) + hf-fm
+#            + scripts/gpu + oxide + fv-gpucheck
 #   serve (`debug` flavour, fastvideo-rs-serve:latest/:sha-…): runtime +
 #            fv-serve + every config + deploy/vast/worker.py
 #
@@ -177,7 +180,8 @@ RUN --mount=type=cache,id=fv-lab-cargo-registry,target=/usr/local/cargo/registry
 # tileiras (only the AOT oxide build uses it; its package drags in nvcc,
 # libnvvm, libnvjitlink and build-essential); Ubuntu's ffmpeg and its ~190
 # shared-library packages; libcudnn_adv (legacy RNN / multi-head attention /
-# CTC API) and libcudnn_ext (causal-conv1d / GNN ops); libnvblas; CUPTI's
+# CTC API) and libcudnn_ext (causal-conv1d / GNN ops) (cuDNN is only in the runtime image, for the
+# `cudnn-ref` fv-gpucheck); libnvblas; CUPTI's
 # checkpoint / PC-sampling libraries; Python; compilers.
 #
 # >>> shared base: everything from here to "<<< shared base", the UBUNTU
@@ -242,14 +246,14 @@ RUN curl -fsSL -o /tmp/ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPE
 
 
 # ---- CUDA runtime libraries, collected into /out/<layer>/ (copied into
-# base-cuda without apt, the keyring or dpkg metadata). Only what fv-serve and
-# fv-gpucheck load: cudarc dlopens libnvrtc, libcublas(+Lt), libcudnn and
-# (FASTVIDEO_GPU_TRACE only) libcupti; libcudnn dlopens its graph/ops/cnn/
-# heuristic/engine libraries, and the runtime-compiled and tensor-IR engines
-# dlopen libnvrtc; plus the CUDA runtime libcudart (CUPTI dlopens it; for
-# anything linked against it). Their DT_NEEDED closure is glibc, libstdc++,
-# libgcc_s and zlib (Ubuntu base) and each other; the driver (libcuda) comes
-# from the host. base-cuda checks this with ldd. (CUPTI: the cupti-libs stage, outside the shared base.)
+# base-cuda without apt, the keyring or dpkg metadata). Only what fv-serve
+# loads: cudarc dlopens libnvrtc, libcublas(+Lt) and (FASTVIDEO_GPU_TRACE only)
+# libcupti; plus the CUDA runtime libcudart (CUPTI dlopens it; for anything
+# linked against it). No cuDNN (ADR-0024 step 3d: no served path calls it; the
+# `cudnn-ref` fv-gpucheck's copy is the cudnn-libs stage, outside the shared
+# base). Their DT_NEEDED closure is glibc, libstdc++, libgcc_s and zlib
+# (Ubuntu base) and each other; the driver (libcuda) comes from the host.
+# base-cuda checks this with ldd. (CUPTI: the cupti-libs stage, outside the shared base.)
 FROM ${UBUNTU} AS cuda-libs
 ARG DEBIAN_FRONTEND=noninteractive
 COPY scripts/gpu/cuda-13.pins scripts/gpu/cuda-13-runtime.pins /etc/fastvideo/
@@ -260,18 +264,12 @@ RUN apt-get update \
  && apt-get update \
  && . /etc/fastvideo/cuda-13.pins && . /etc/fastvideo/cuda-13-runtime.pins \
  && apt-get install -y --no-install-recommends --allow-downgrades \
-      "$CUDA_NVRTC_PKG" "$CUDA_CUBLAS_PKG" "$CUDA_CUDNN_PKG" "$CUDA_CUDART_PKG" \
+      "$CUDA_NVRTC_PKG" "$CUDA_CUBLAS_PKG" "$CUDA_CUDART_PKG" \
  && rm -rf /var/lib/apt/lists/* \
- && L=/usr/local/cuda-13.4/targets/x86_64-linux/lib G=/usr/lib/x86_64-linux-gnu \
- && mkdir -p /out/cublaslt /out/cudnn-engines /out/cudnn /out/cublas-nvrtc \
+ && L=/usr/local/cuda-13.4/targets/x86_64-linux/lib \
+ && mkdir -p /out/cublaslt /out/cublas-nvrtc \
  && cp -a "$L"/libcublasLt.so.* /out/cublaslt/ \
  && ln -s "$CUDA_CUBLASLT_SONAME" /out/cublaslt/libcublasLt.so \
- && cp -a "$G"/libcudnn_engines_precompiled.so.* /out/cudnn-engines/ \
- && for l in libcudnn libcudnn_graph libcudnn_ops libcudnn_cnn libcudnn_heuristic \
-             libcudnn_engines_runtime_compiled libcudnn_engines_tensor_ir; do \
-      cp -a "$G/$l".so.* /out/cudnn/; \
-    done \
- && ln -s "$CUDA_CUDNN_SONAME" /out/cudnn/libcudnn.so \
  && cp -a "$L"/libcublas.so.* "$L"/libnvrtc.so.* "$L"/libnvrtc-builtins.so.* "$L"/libcudart.so.* /out/cublas-nvrtc/ \
  && ln -s "$CUDA_CUBLAS_SONAME" /out/cublas-nvrtc/libcublas.so \
  && ln -s "$CUDA_CUDART_SONAME" /out/cublas-nvrtc/libcudart.so \
@@ -318,8 +316,6 @@ WORKDIR /opt/fastvideo-rs
 # scripts/gpu/remote.sh.
 FROM base-os AS base-cuda
 COPY --from=cuda-libs /out/cublaslt/ /usr/local/cuda-13.4/lib64/
-COPY --from=cuda-libs /out/cudnn-engines/ /usr/lib/x86_64-linux-gnu/
-COPY --from=cuda-libs /out/cudnn/ /usr/lib/x86_64-linux-gnu/
 COPY --from=cuda-libs /out/cublas-nvrtc/ /usr/local/cuda-13.4/lib64/
 COPY scripts/gpu/cuda-13.pins scripts/gpu/cuda-13-runtime.pins /etc/fastvideo/
 # /usr/local/cuda and targets/x86_64-linux/lib: the paths of NVIDIA's apt
@@ -329,11 +325,12 @@ RUN echo /usr/local/cuda-13.4/lib64 > /etc/ld.so.conf.d/fastvideo-nvidia.conf \
  && mkdir -p /usr/local/cuda-13.4/targets/x86_64-linux \
  && ln -s ../../lib64 /usr/local/cuda-13.4/targets/x86_64-linux/lib \
  && ldconfig \
- && ldconfig -p | grep -E 'libnvrtc\.so|libcublasLt\.so|libcublas\.so|libcudnn\.so|libcudart\.so' \
- && for n in libnvrtc.so libcublas.so libcublasLt.so libcudnn.so libcudart.so; do \
+ && ldconfig -p | grep -E 'libnvrtc\.so|libcublasLt\.so|libcublas\.so|libcudart\.so' \
+ && for n in libnvrtc.so libcublas.so libcublasLt.so libcudart.so; do \
       ldconfig -p | grep -qE "^[[:space:]]+$n " || { echo "missing $n"; exit 1; }; \
     done \
- && for f in /usr/local/cuda-13.4/lib64/*.so.* /usr/lib/x86_64-linux-gnu/libcudnn*.so.*; do \
+ && ! ldconfig -p | grep -q libcudnn \
+ && for f in /usr/local/cuda-13.4/lib64/*.so.*; do \
       if ldd "$f" | grep 'not found'; then echo "unresolved dependency of $f"; exit 1; fi; \
     done
 # The NVIDIA container runtime injects the driver (libcuda, and libnvidia-encode
@@ -362,6 +359,32 @@ RUN apt-get update \
  && cp -a "$L"/libcupti.so* "$L"/libnvperf_host.so "$L"/libnvperf_target.so /out/ \
  && ls -la /out
 
+# ---- cuDNN (runtime image only: the `cudnn-ref` fv-gpucheck's reference, ADR-0024 step 3d; no served image
+# carries it), collected as two layers like base-cuda used to: the precompiled engines (largest), then the core
+# and the graph / ops / cnn / heuristic / runtime-compiled / tensor-IR libraries it dlopens. Outside the shared
+# base: the pin stays in cuda-13.pins for fv-gpucheck's pods (scripts/gpu/remote.sh, runpod.sh, fv-lab).
+FROM ${UBUNTU} AS cudnn-libs
+ARG DEBIAN_FRONTEND=noninteractive
+COPY scripts/gpu/cuda-13.pins /etc/fastvideo/cuda-13.pins
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates wget \
+ && wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb \
+ && dpkg -i cuda-keyring_1.1-1_all.deb && rm cuda-keyring_1.1-1_all.deb \
+ && apt-get update \
+ && . /etc/fastvideo/cuda-13.pins \
+ && apt-get install -y --no-install-recommends --allow-downgrades "$CUDA_CUDNN_PKG" \
+ && rm -rf /var/lib/apt/lists/* \
+ && G=/usr/lib/x86_64-linux-gnu \
+ && mkdir -p /out/cudnn-engines /out/cudnn \
+ && cp -a "$G"/libcudnn_engines_precompiled.so.* /out/cudnn-engines/ \
+ && for l in libcudnn libcudnn_graph libcudnn_ops libcudnn_cnn libcudnn_heuristic \
+             libcudnn_engines_runtime_compiled libcudnn_engines_tensor_ir; do \
+      cp -a "$G/$l".so.* /out/cudnn/; \
+    done \
+ && ln -s "$CUDA_CUDNN_SONAME" /out/cudnn/libcudnn.so \
+ && ls -la /out/* \
+ && du -sh /out/*
+
 # ---- runtime: what a GPU box runs for fv-gpucheck, benchmarks and remote
 # debugging (ghcr.io/zaitrarrio/fastvideo-rs-runtime). base-cuda + thin layers,
 # most stable first. No Python, no PyTorch, no toolkit: hosts boot quickly.
@@ -377,7 +400,14 @@ RUN apt-get update \
 # CUPTI for FASTVIDEO_GPU_TRACE (cudarc `cupti`, loaded lazily; fv-serve's
 # variant images go without it).
 COPY --from=cupti-libs /out/ /usr/local/cuda-13.4/lib64/
-RUN ldconfig && ldconfig -p | grep -q 'libcupti\.so\.13 '
+# cuDNN for the `cudnn-ref` fv-gpucheck (the reference of its compare rows); cudarc dlopens libcudnn, which
+# dlopens its graph / ops / cnn / heuristic / engine libraries.
+COPY --from=cudnn-libs /out/cudnn-engines/ /usr/lib/x86_64-linux-gnu/
+COPY --from=cudnn-libs /out/cudnn/ /usr/lib/x86_64-linux-gnu/
+RUN ldconfig && ldconfig -p | grep -q 'libcupti\.so\.13 ' && ldconfig -p | grep -q 'libcudnn\.so\.9 ' \
+ && for f in /usr/lib/x86_64-linux-gnu/libcudnn*.so.*; do \
+      if ldd "$f" | grep 'not found'; then echo "unresolved dependency of $f"; exit 1; fi; \
+    done
 COPY --from=hf-fm /out/hf-fm /out/hf-fetch-model /usr/local/bin/
 COPY scripts/gpu /opt/fastvideo-rs/scripts/gpu
 # Provenance only: the cubins are already embedded in fv-gpucheck.
@@ -414,56 +444,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release -p fastvideo-serve --features "$FV_SERVE_FEATURES" \
  && mkdir -p /out \
  && cp /target/release/fv-serve /out/fv-serve \
- && echo "$FV_SERVE_FEATURES" > /out/fv-serve.features
-
-# static-build: the statically linked CUDA fv-serve (ADR-0024 step 4; owner decision 2026-11-24: shipped beside the
-# dynamically linked one). cudarc `static-linking` through fastvideo-serve's `cuda-static` feature: cuBLAS, cuBLASLt,
-# cudart, NVRTC (+ nvptxcompiler, builtins) and CUPTI from the toolkit's `*_static.a` (the -dev packages of the
-# pinned versions; the licence allows redistributing them unmodified), cuDNN still the shared library the image
-# carries (its licence allows only the runtime .so; the same runtime package here, for the link; fastvideo-cudarc's
-# build.rs links it by file name past the empty shim), libcuda from the driver stub
-# at link time and the host's at run time. The stage checks the binary needs no shared cuBLAS / NVRTC / cudart.
-FROM build AS static-build
-ARG FV_SERVE_STATIC_FEATURES=cuda-static,http-client
-ARG BUILD_ID=unknown
-ARG FV_GIT_SHA=unknown
-ARG FV_BUILD_TIME=
-COPY scripts/gpu/cuda-13-runtime.pins /etc/fastvideo/cuda-13-runtime.pins
-RUN apt-get update \
- && . /etc/fastvideo/cuda-13.pins && . /etc/fastvideo/cuda-13-runtime.pins \
- && apt-get install -y --no-install-recommends --allow-downgrades cmake \
-      "$(echo "$CUDA_CUBLAS_PKG" | sed 's/^libcublas-/libcublas-dev-/')" \
-      "$(echo "$CUDA_CUPTI_PKG" | sed 's/^cuda-cupti-/cuda-cupti-dev-/')" \
-      "$(echo "$CUDA_CUDART_PKG" | sed 's/^cuda-cudart-/cuda-cudart-dev-/')" \
-      "$CUDA_CUDNN_PKG" \
-      cuda-driver-dev-13-4 \
- && rm -rf /var/lib/apt/lists/* \
- && L=/usr/local/cuda-13.4/targets/x86_64-linux/lib \
- && for a in cublas_static cublasLt_static cudart_static nvrtc_static nvptxcompiler_static nvrtc-builtins_static culibos cupti_static; do \
-      test -f "$L/lib$a.a" || { echo "static-build: no lib$a.a"; exit 1; }; done \
- && test -f "$L/stubs/libcuda.so" \
- && test -f /usr/lib/x86_64-linux-gnu/libcudnn.so.9 \
- && mkdir -p /opt/fv-static-link/lib64 \
- && ln -s "$(c++ -print-file-name=libstdc++.a)" /opt/fv-static-link/lib64/libstdc++.a \
- && printf '!<arch>\n' > /opt/fv-static-link/lib64/libcudnn.a \
- && test -f /opt/fv-static-link/lib64/libstdc++.a
-# cudarc's static build searches the roots named by CUDA_HOME / CUDA_PATH / CUDA_ROOT / CUDA_TOOLKIT_ROOT_DIR (lib64,
-# lib64/stubs for the driver stub, ...) and asks for `static:+whole-archive=stdc++` and `=cudnn`, which rustc resolves
-# from that same list when it builds cudarc's rlib: a second root whose lib64 links the compiler's libstdc++.a and
-# holds an empty libcudnn.a (cuDNN stays the shared library: its licence allows only the runtime .so, ADR-0024;
-# fastvideo-cudarc's build.rs adds dylib=cudnn).
-ENV CUDA_ROOT=/usr/local/cuda-13.4 \
-    CUDA_TOOLKIT_ROOT_DIR=/opt/fv-static-link
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/target \
-    cargo build --release -p fastvideo-serve --features "$FV_SERVE_STATIC_FEATURES" \
- && mkdir -p /out \
- && cp /target/release/fv-serve /out/fv-serve \
- && echo "$FV_SERVE_STATIC_FEATURES" > /out/fv-serve.features \
- && if ldd /out/fv-serve | grep -E 'libcublas|libcublasLt|libnvrtc|libcudart|libcupti'; then \
-      echo "static-build: fv-serve still needs a shared CUDA library"; exit 1; fi \
- && ldd /out/fv-serve | grep -q libcudnn.so.9 \
- && ls -la /out/fv-serve
+ && echo "$FV_SERVE_FEATURES" > /out/fv-serve.features \
+ && if readelf -d /out/fv-serve | grep -q libcudnn; then echo "serve-build: fv-serve needs libcudnn (ADR-0024 step 3d)"; exit 1; fi
 
 # boot-build: fv-boot (docs/adr/0014-fv-boot.md), the serve images' entrypoint. No CUDA: one binary for the CUDA and
 # cpu images. Its own stage, so a tools release that carries it replaces only this (prebuilt.sh boot-build=…), and
@@ -594,33 +576,6 @@ LABEL org.opencontainers.image.description="fv-serve cuda: every preset, the wor
 EXPOSE 8000
 # fv-boot (docs/adr/0014-fv-boot.md; it replaced deploy/runpod/fv-entry.sh): driver check, config, weights plan,
 # the upsampler sidecar, then exec fv-serve with the entrypoint's arguments.
-ENTRYPOINT ["/opt/fastvideo-rs/bin/fv-boot"]
-
-
-# ---- serve-cuda-static: the statically linked CUDA serve image (ADR-0024 step 4; owner decision 2026-11-24): the
-# static-build fv-serve on the same base-cuda layer (cuDNN and its engines still load the shared cuBLASLt / NVRTC
-# until ADR-0024 step 3 removes cuDNN; the image then leaves base-cuda). Otherwise serve-cuda's twin: the same
-# sidecar, the same boot-time config contract, FV_VARIANT=cuda-static. No preset names it (a launch picks it by
-# image tag), and it serves no rented capacity before NVIDIA's written confirmation (ADR-0024 D4).
-FROM base-cuda AS serve-cuda-static
-RUN apt-get update \
- && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 curl \
- && rm -rf /var/lib/apt/lists/*
-COPY scripts/gpu/r2-fetch.py /opt/fastvideo-rs/bin/r2-fetch.py
-COPY --from=llama-server /llama-server /llama-server.version /opt/fastvideo-rs/bin/
-COPY deploy/runpod/fv-upsampler.sh /opt/fastvideo-rs/bin/fv-upsampler
-RUN if ldd /opt/fastvideo-rs/bin/llama-server | grep 'not found'; then echo "llama-server: unresolved libraries"; exit 1; fi \
- && cat /opt/fastvideo-rs/bin/llama-server.version
-COPY --from=static-build /out/fv-serve /out/fv-serve.features /opt/fastvideo-rs/bin/
-# The static binary names libcuda.so.1 in its DT_NEEDED (the dynamic one dlopens it), so it cannot start on a host
-# without the driver. The toolkit's driver stub, off the loader's path: only CI's no-GPU smoke check points
-# LD_LIBRARY_PATH at it (ci-images.sh smoke); on a GPU host the real libcuda.so.1 is on the default path.
-COPY --from=static-build /usr/local/cuda-13.4/targets/x86_64-linux/lib/stubs/libcuda.so /opt/fastvideo-rs/lib/driver-stub/libcuda.so.1
-COPY --from=boot-build /out/fv-boot /opt/fastvideo-rs/bin/
-COPY configs/serve/runpod-fake.toml /etc/fv/
-ENV FV_VARIANT=cuda-static
-LABEL org.opencontainers.image.description="fv-serve cuda-static: static cuBLAS / cuBLASLt / cudart / NVRTC / CUPTI (cuDNN shared), the worker config sent at boot (FV_WORKER_TOML_B64 / FV_WORKER_CONFIG)"
-EXPOSE 8000
 ENTRYPOINT ["/opt/fastvideo-rs/bin/fv-boot"]
 
 

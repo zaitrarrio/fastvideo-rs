@@ -35,6 +35,7 @@ median over prompts), run by the `pod.sh` cells `fv-fastwan13-dmd`,
 |---|---|---|
 | Decoder for distilled requests (DMD, rCM, causal DMD) | TAEHV (`taew2_1`) when found (`FASTVIDEO_TAEHV_WEIGHTS`, `FASTVIDEO_TAE_DIR`, `<weights>/taehv`, `<weights>/../taehv`, `~/.cache/fastvideo/taehv`; fetch with `scripts/gpu/fetch_taehv.sh`) | `FASTVIDEO_WAN_VAE=full` (`wan gen --full-vae`); `taehv` forces it |
 | Full Wan VAE latent frames per pass | 2 | `FASTVIDEO_VAE_CHUNK=1` |
+| Full Wan VAE decoder pass | the channels-last bf16 pass where the implicit GEMM is the served conv route (`wan/vae_fast.rs`: bf16 `[t, h, w, c]` frame rings between the convs, the TMA kernel's NDHWC entry, no cat / pad / narrow copies; WO-3b-iv B2, on by default since the oracle gate: 63.97 dB) | `FASTVIDEO_WAN_VAE_FAST=0`: f32 NCDHW (`Tensor::conv3d`, cuDNN or the implicit GEMM per `FASTVIDEO_CONV3D`) |
 | Text K/V, text embedding, time modulation | computed once (per denoise, per timestep vector) | `FASTVIDEO_WAN_COND_CACHE=0` |
 | UMT5 prompt disk cache | `wan gen`: `<clip dir>/../text-cache`; CLI: `~/.cache/fastvideo/wan-text` | `--no-text-cache`, `FASTVIDEO_WAN_TEXT_CACHE=off` |
 | Negative prompt | encoded only when a sampler reads it (not for DMD, rCM or guidance 1) | |

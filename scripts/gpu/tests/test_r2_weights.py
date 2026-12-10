@@ -120,6 +120,70 @@ class SigV4(unittest.TestCase):
         self.assertTrue(u.endswith("X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"))
 
 
+class OracleKey(unittest.TestCase):
+    """--key-prefix FV_ORACLE_R2: the oracle references' own bucket and key (ADR-0019 §24, owner 2026-12-02)."""
+
+    def creds(self, env, **kw):
+        from unittest import mock
+        ns = type("A", (), dict(key_prefix="FV_ORACLE_R2", bucket="", cf_token_file="/nonexistent", **kw))()
+        with mock.patch.dict(os.environ, env, clear=True):
+            return W.credentials(ns)
+
+    def test_its_own_key_and_the_default_bucket(self):
+        s3 = self.creds({"FV_ORACLE_R2_ACCESS_KEY_ID": "oid", "FV_ORACLE_R2_SECRET_ACCESS_KEY": "osec",
+                         "FV_WEIGHTS_R2_ACCESS_KEY_ID": "wid", "FV_WEIGHTS_R2_SECRET_ACCESS_KEY": "wsec", "FV_WEIGHTS_R2_BUCKET": "fv-weights"})
+        self.assertEqual((s3.bucket, s3.access, s3.secret), ("fv-oracle-refs", "oid", "osec"))
+
+    def test_the_bucket_is_configurable_but_never_the_weights_bucket(self):
+        env = {"FV_ORACLE_R2_ACCESS_KEY_ID": "oid", "FV_ORACLE_R2_SECRET_ACCESS_KEY": "osec"}
+        self.assertEqual(self.creds(dict(env, FV_ORACLE_R2_BUCKET="fv-oracle-test")).bucket, "fv-oracle-test")
+        with self.assertRaises(W.Fail):
+            self.creds(dict(env, FV_ORACLE_R2_BUCKET="fv-weights"))
+
+    def test_no_key_is_no_run_the_weights_key_and_the_token_file_never_stand_in(self):
+        for env in ({}, {"FV_WEIGHTS_R2_ACCESS_KEY_ID": "wid", "FV_WEIGHTS_R2_SECRET_ACCESS_KEY": "wsec"},
+                    {"FV_ORACLE_R2_ACCESS_KEY_ID": "oid"},
+                    {"FV_ORACLE_R2_ACCESS_KEY_ID": "{{ RUNPOD_SECRET_fv_oracle_r2_access_key_id }}", "FV_ORACLE_R2_SECRET_ACCESS_KEY": "x"}):
+            with self.assertRaises(W.Fail, msg=env):
+                self.creds(env)
+
+
+class OracleKeyCli(Base):
+    """The r2up: publish and the reference fetch's plan, by the CLI, in the references' bucket under their key."""
+
+    def main(self, env, *argv):
+        from unittest import mock
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, dict(env), clear=True), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = W.main(list(argv))
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_publish_dir_and_plan_go_to_the_oracle_bucket_with_the_oracle_key(self):
+        src = self.make_tree({"oracle-dump.tar": b"t" * 1000, "reference.json": b"{}"})
+        env = {"FV_ORACLE_R2_ACCESS_KEY_ID": fake_r2.ACCESS, "FV_ORACLE_R2_SECRET_ACCESS_KEY": fake_r2.SECRET,
+               "FV_ORACLE_R2_ENDPOINT": self.base, "FV_ORACLE_R2_PREFIX": "test/",
+               # the weights key, which must not be what is used
+               "FV_WEIGHTS_R2_ACCESS_KEY_ID": "weights-id", "FV_WEIGHTS_R2_SECRET_ACCESS_KEY": "weights-secret"}
+        rc, _, err = self.main(env, "--key-prefix", "FV_ORACLE_R2", "publish-dir", "oracle/t/1234567", str(src), "--rev", "1234567")
+        self.assertEqual(rc, 0, err)
+        buckets = {b for (b, _k) in self.st.objects}
+        self.assertEqual(buckets, {"fv-oracle-refs"})
+        plan = self.tmp / "plan.json"
+        rc, _, err = self.main(env, "--key-prefix", "FV_ORACLE_R2", "plan", "oracle/t/1234567@1234567", "--ttl", "60", "--out", str(plan))
+        self.assertEqual(rc, 0, err)
+        self.assertIn("/fv-oracle-refs/", plan.read_text())
+        self.assertNotIn(fake_r2.SECRET, plan.read_text())
+        # An unpublished tree: no manifest.
+        rc, _, err = self.main(env, "--key-prefix", "FV_ORACLE_R2", "plan", "oracle/t/7654321@7654321", "--out", str(plan))
+        self.assertNotEqual(rc, 0)
+        # Without the oracle key the weights' key does not stand in.
+        env2 = {k: v for k, v in env.items() if k.startswith("FV_WEIGHTS") or k.endswith("ENDPOINT")}
+        rc, _, err = self.main(env2, "--key-prefix", "FV_ORACLE_R2", "publish-dir", "oracle/t/2222222", str(src), "--rev", "2222222")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("no R2 credentials", err)
+        self.assertEqual({b for (b, _k) in self.st.objects}, {"fv-oracle-refs"})
+
+
 class Publish(Base):
     def test_publish_dir_manifest_and_idempotent(self):
         src = self.make_tree(TREE)

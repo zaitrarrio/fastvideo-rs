@@ -1,0 +1,2 @@
+[fv-lab] FAILED: no tier or cell named `wan-oracle-r2` (lab/tiers.toml, lab/cells/)
+matrix_exit=1

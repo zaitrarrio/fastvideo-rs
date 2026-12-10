@@ -46,6 +46,8 @@
 #   runpod-http-<f>.json       FV_FAMILY=<f> runpod-http.sh plan $SHA $TAG with
 #                              FV_POD_PREFIX=fv-lab: the PodCreateInput of the run (jq -S)
 # and once:
+#   runpod-http-upstream-fastvideo-wan22-r2up.json  the fastvideo-wan22 stack's body with its
+#                              r2up: publish steps (`fv-lab oracle --via r2`, §24)
 #   runpod-http-upstream-<s>.json  per stack <s> of lab/upstream.toml, runpod-http.sh
 #                              plan-upstream with oracle.sh's settings for that stack
 #                              (fv-lab oracle's upstream pods, ADR-0019 §19)
@@ -173,13 +175,21 @@ for FAMILY in $FAMILIES; do
   # A volume+r2 tier's pod (gold and the sol-bench tiers that fetch; oracle-r2, wan, serve-engine, sfstream and mmaudio frozen): its container
   # disk, idle limit and host-RAM floor as the script's settings.
   tv() { awk -v k="$1" -v n="name = \"$FAMILY\"" '/^\[\[tier\]\]/ { t = 0 } $0 == n { t = 1 } t && $1 == k && $2 == "=" { gsub(/"/, "", $3); print $3; exit }' "$ROOT/lab/tiers.toml"; }
+  # An r2 tier (weights "r2", ADR-0019 §16.11) has the same disk, idle limit
+  # and floor settings, and no volume: the script's RUNPOD_NO_VOLUME=1 body
+  # (no mounts, no dataCenterIds: any data centre with stock), whose start
+  # command still lists /workspace/weights and runs the preflight;
+  # tests/payload_golden.rs drops that block for the tier (Difference 3).
   r2_body=()
-  if [[ "$(tv weights)" == volume+r2 ]]; then
+  if [[ "$(tv weights)" == r2 ]]; then
+    r2_body=(RUNPOD_NO_VOLUME=1)
+  fi
+  if [[ "$(tv weights)" == volume+r2 || "$(tv weights)" == r2 ]]; then
     disk="$(tv container_disk_gb)"; cell="$(tv cell_timeout_s)"
     [[ "$disk" =~ ^[0-9]+$ && "$cell" =~ ^[0-9]+$ ]] || { echo "fv-lab-goldens: no container_disk_gb / cell_timeout_s for the $FAMILY tier" >&2; exit 2; }
     (( cell > 0 )) || cell=3600
     idle=$(( (600 + cell + 59) / 60 + 15 )); (( idle >= 30 )) || idle=30
-    r2_body=(FV_CONTAINER_DISK_GB="$disk" FV_IDLE_GPU_MIN="$idle" FV_IDLE_GPU_GRACE_MIN="$idle")
+    r2_body+=(FV_CONTAINER_DISK_GB="$disk" FV_IDLE_GPU_MIN="$idle" FV_IDLE_GPU_GRACE_MIN="$idle")
     # Its host-RAM floor (min_ram_gb, ADR-0019 §16.10) is the script's
     # FV_MIN_RAM_GB: gpu.minRamPerGpu (REST v2) in both bodies.
     ram="$(tv min_ram_gb)"
@@ -275,7 +285,7 @@ upstream_golden() { # <stack> [K=V …]
   FIXTURES+=("runpod-http-upstream-$stack.json")
 }
 STACKS="$(awk '/^\[\[stack\]\]/ { t = 1; next } t && /^name = "/ { gsub(/^name = "|"$/, ""); print; t = 0 }' "$ROOT/lab/upstream.toml")"
-[[ "$(echo $STACKS)" == "fastvideo sol-ltx25" ]] \
+[[ "$(echo $STACKS)" == "fastvideo fastvideo-wan22 sol-ltx25" ]] \
   || { echo "fv-lab-goldens: lab/upstream.toml's stacks are '$(echo $STACKS)': give each new stack its golden here" >&2; exit 2; }
 upstream_golden fastvideo UP_IMAGE_TARGET=fastvideo FV_CONTAINER_DISK_GB=150 FV_MIN_RAM_GB=192 \
   "UP_STEPS=info:box weights:h3-diffusers oracle:fasth3-4step-vsa" "FV_EXTRA_ENV=FASTVIDEO_DUMP_OPS=0,1,24,47"
@@ -287,15 +297,27 @@ upstream_golden sol-ltx25 UP_IMAGE_TARGET=sol-ltx25 FV_CONTAINER_DISK_GB=250 \
 # target's 180 GB disk, as oracle.sh's start_up passed them for sfwan13.
 upstream_golden fastvideo-sfwan13 UP_IMAGE_TARGET=fastvideo FV_CONTAINER_DISK_GB=180 FV_MIN_RAM_GB=192 \
   "UP_STEPS=info:box r2:sfwan21-1.3b oracle:sfwan13" "FV_EXTRA_ENV=FASTVIDEO_DUMP_OPS=0,1,24,47"
-# The fastvideo stack making the wan tier's two references (ADR-0019 §22, S6):
+# The fastvideo-wan22 stack making the two Wan 2.2 references (ADR-0019 §22
+# S6; its own stack since §24, owner 2026-12-01): the fastvideo image with
 # their r2:wan22-ti2v-5b and r2:fastwan22-ti2v-5b steps (the R2 key as Runpod
-# secret references) and their targets' 210 GB disk, as fv-lab oracle selects
-# both oracle cells of the wan tier (§22.18). scripts/gpu/oracle.sh never
-# drove these two targets (its fastvideo targets were fasth3-*, sfwan13 and
-# h3-ref2va-*): only fv-lab oracle starts this body.
-upstream_golden fastvideo-wan22 UP_IMAGE_TARGET=fastvideo FV_CONTAINER_DISK_GB=210 FV_MIN_RAM_GB=192 \
+# secret references), their targets' 210 GB disk, the stack's 96 GB host-RAM
+# floor, and no volume (region "any": the script's RUNPOD_NO_VOLUME=1 body, no
+# mounts, no dataCenterIds), as fv-lab oracle selects both oracle cells
+# (§22.18). scripts/gpu/oracle.sh never drove these two targets (its
+# fastvideo targets were fasth3-*, sfwan13 and h3-ref2va-*): only fv-lab
+# oracle starts this body.
+upstream_golden fastvideo-wan22 UP_IMAGE_TARGET=fastvideo FV_CONTAINER_DISK_GB=210 FV_MIN_RAM_GB=96 RUNPOD_NO_VOLUME=1 \
   "UP_STEPS=info:box r2:wan22-ti2v-5b r2:fastwan22-ti2v-5b oracle:wan22-ti2v,fastwan22-ti2v" \
   "FV_EXTRA_ENV=FASTVIDEO_DUMP_OPS=0,1,24,47"
+# The same stack under `fv-lab oracle --via r2` (§24): the reference's
+# r2up:<target>@<up7> publish steps add the oracle references' own key (the
+# Runpod secrets fv_oracle_r2_*, bucket fv-oracle-refs; owner 2026-12-02) to
+# the body's env and a second capture/handoff pair to its start command, the
+# weights' R2 key unchanged. The bucket, when not the default, rides in
+# FV_EXTRA_ENV.
+upstream_golden fastvideo-wan22-r2up UP_IMAGE_TARGET=fastvideo FV_CONTAINER_DISK_GB=210 FV_MIN_RAM_GB=96 RUNPOD_NO_VOLUME=1 \
+  "UP_STEPS=info:box r2:wan22-ti2v-5b r2:fastwan22-ti2v-5b oracle:wan22-ti2v,fastwan22-ti2v r2up:wan22-ti2v@1234567 r2up:fastwan22-ti2v@1234567" \
+  "FV_EXTRA_ENV=FASTVIDEO_DUMP_OPS=0,1,24,47 FV_UPSTREAM_IMAGE=ghcr.io/zaitrarrio/fastvideo-rs-upstream-fastvideo:latest"
 
 # 4. The frames digest: the script's own function, on a copy of the sample;
 #    from the frozen copy of runpod-matrix.sh since the script went (ADR-0019

@@ -1,0 +1,4 @@
+image_build_id=ffc5d9359af9affa
+NVIDIA RTX PRO 6000 Blackwell Server Edition, 97887 MiB, 595.112.07
+cpus=15 mem=1129G
+cgroup=v2 /sys/fs/cgroup pod_ram_limit_mib=153541 oom_kills=0

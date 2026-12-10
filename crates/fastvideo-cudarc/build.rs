@@ -57,6 +57,9 @@ const KERNEL_PARTS: &[&str] = &[
     "src/rt/kernels/dit_fusions.cu",
     "src/wan/kernels/block.cu",
     "src/rt/kernels/lora_fuse.cu",
+    "src/rt/kernels/conv_igemm.cu",
+    "src/wan/kernels/vae_fast.cu",
+    "src/rt/kernels/conv_direct.cu",
 ];
 /// The FP8 attention module (`rt::attn_fp8`): its own cubins, sm_89 and newer.
 const SRC_FP8: &str = "src/rt/attn_fp8.cu";
@@ -69,6 +72,11 @@ const DC_SRC: &str = "src/rt/attn_dc.cu";
 /// Sparse FP4 VSA attention (`rt::attn_fp4`, block-scaled `mma.sync` FP4):
 /// sm_120a only, built when 120 is in FV_CUBIN_SMS.
 const SRC_FP4: &str = "src/rt/attn_fp4.cu";
+/// The implicit-GEMM conv's warpgroup kernel (`rt::conv_igemm_wg`, WO-3b-v
+/// K3b): `setmaxnreg`, so arch-specific targets only (sm_90a, sm_100a,
+/// sm_120a), built for those whose SM is listed; no PTX to fall forward to.
+const SRC_WG: &str = "src/rt/conv_igemm_wg.cu";
+const WG_ARCHS: &[(u32, &str)] = &[(90, "sm_90a"), (100, "sm_100a"), (120, "sm_120a")];
 /// (SM, nvcc arch) pairs attn_dc.cu is built for, when their SM is in
 /// FV_CUBIN_SMS. sm_103a (B300) rides on 100: it is the same tcgen05 code,
 /// built so a B300 can opt in (`FASTVIDEO_DC_SM103=1`; never run on one).
@@ -226,32 +234,6 @@ fn write_aot(table: &Path, nvcc_entries: &str, oxide: &str, dc_entries: &str) {
     .expect("write aot.rs");
 }
 
-/// `link-static`: cudarc's `static-linking` build asks the linker for
-/// `libcudnn.a` (`static:+whole-archive=cudnn`), which NVIDIA's licence does
-/// not let us ship (ADR-0024), and for `static:+whole-archive=stdc++`. rustc
-/// resolves both when it builds cudarc's rlib, from cudarc's own search
-/// list, so the build (docker/gpucheck.Dockerfile `static-build`,
-/// scripts/dev/release-artifacts-pod.sh) points `CUDA_TOOLKIT_ROOT_DIR` at a
-/// root whose `lib64` holds an empty `libcudnn.a` (the ar magic alone is a
-/// valid archive: GNU ld, lld and mold accept it) and a link to the C++
-/// compiler's `libstdc++.a`. This crate then links the shared cuDNN by its
-/// exact file name (`-l:libcudnn.so.9`; a plain `-lcudnn` would find the
-/// empty shim first), so every cuDNN symbol resolves from the library the
-/// image carries: a `cuda-static` fv-serve links cuBLAS, cuBLASLt, cudart,
-/// NVRTC and CUPTI statically and loads libcudnn.so.9 as before (its own
-/// cuBLASLt / NVRTC needs stay with the shared libraries until ADR-0024
-/// step 3 removes cuDNN). The build host needs libcudnn.so.9 on the linker's
-/// path (the cuDNN runtime package).
-fn cudnn_shared() {
-    println!("cargo:rustc-link-lib=dylib:+verbatim=libcudnn.so.9");
-    match env::var("CUDA_TOOLKIT_ROOT_DIR") {
-        Ok(root) if Path::new(&root).join("lib64/libcudnn.a").is_file() => {}
-        _ => println!(
-            "cargo:warning=fastvideo-cudarc link-static: CUDA_TOOLKIT_ROOT_DIR does not name a root with lib64/libcudnn.a (the empty shim) and lib64/libstdc++.a; cudarc's rlib will not link (docs/serve/images.md, the cuda-static image)"
-        ),
-    }
-}
-
 fn main() {
     for part in KERNEL_PARTS {
         println!("cargo:rerun-if-changed={part}");
@@ -261,15 +243,11 @@ fn main() {
     println!("cargo:rerun-if-changed={SRC_VDN}");
     println!("cargo:rerun-if-changed={DC_SRC}");
     println!("cargo:rerun-if-changed={SRC_FP4}");
+    println!("cargo:rerun-if-changed={SRC_WG}");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=NVCC");
     println!("cargo:rerun-if-env-changed=FV_CUBIN_SMS");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_CUDA");
-    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_LINK_STATIC");
-    println!("cargo:rerun-if-env-changed=CUDA_TOOLKIT_ROOT_DIR");
-    if env::var_os("CARGO_FEATURE_LINK_STATIC").is_some() {
-        cudnn_shared();
-    }
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_OXIDE");
     println!("cargo:rerun-if-env-changed=FV_OXIDE_CUBIN_DIR");
     println!("cargo:rerun-if-env-changed=FV_REQUIRE_OXIDE");
@@ -282,6 +260,7 @@ fn main() {
     let sage_table = out.join("aot_attn_sage.rs");
     let vdn_table = out.join("aot_h3_vdn.rs");
     let fp4_table = out.join("aot_attn_fp4.rs");
+    let wg_table = out.join("aot_conv_wg.rs");
     let moe_table = out.join("aot_moe.rs");
     let moe_cu = write_moe_src(&out, &kernel_cu);
     let cuda_on = env::var_os("CARGO_FEATURE_CUDA").is_some();
@@ -322,6 +301,7 @@ fn main() {
         write_module_table(&sage_table, "AOT_ATTN_SAGE", "");
         write_module_table(&vdn_table, "AOT_H3_VDN", "");
         write_cubin_table(&fp4_table, "AOT_ATTN_FP4", "");
+        write_cubin_table(&wg_table, "AOT_CONV_WG", "");
         write_moe_table(&moe_table, "", None, "");
         write_aot(&table, "", &oxide, "");
         return;
@@ -434,6 +414,7 @@ fn main() {
         &precise_module_entries(&nvcc, &out, &sms, SRC_VDN, "h3_vdn"),
     );
     write_cubin_table(&fp4_table, "AOT_ATTN_FP4", &fp4_entries(&nvcc, &out, &sms));
+    write_cubin_table(&wg_table, "AOT_CONV_WG", &wg_entries(&nvcc, &out, &sms));
     let nvrtc = Nvrtc::load(&nvcc);
     let moe_nvrtc = nvrtc_version(&nvrtc);
     write_moe_table(
@@ -784,6 +765,55 @@ fn fp4_entries(nvcc: &Path, out: &Path, sms: &[u32]) -> String {
         "nvcc -cubin -arch=sm_120a failed for {SRC_FP4}:\n{text}"
     );
     format!("    (120, include_bytes!({:?})),\n", cubin.display())
+}
+
+/// `conv_igemm_wg.cu` as one cubin per arch-specific target whose SM is
+/// listed (WO-3b-v K3b), with the main module's precise-math options (its
+/// results must be the same bits as `tma`'s). `FV_DC_PTXAS_VERBOSE=1` reports
+/// registers / spills per target.
+fn wg_entries(nvcc: &Path, out: &Path, sms: &[u32]) -> String {
+    let verbose = env::var("FV_DC_PTXAS_VERBOSE").is_ok_and(|v| v == "1");
+    let mut entries = String::new();
+    for &(sm, arch) in WG_ARCHS.iter().filter(|(sm, _)| sms.contains(sm)) {
+        let cubin = out.join(format!("conv_igemm_wg_{arch}.cubin"));
+        let mut cmd = Command::new(nvcc);
+        cmd.args([
+            "-cubin",
+            "-arch",
+            arch,
+            "-O3",
+            "--fmad=true",
+            "--prec-div=true",
+            "--prec-sqrt=true",
+            "--ftz=false",
+        ]);
+        if verbose {
+            cmd.arg("-Xptxas=-v");
+        }
+        let res = cmd
+            .arg("-o")
+            .arg(&cubin)
+            .arg(SRC_WG)
+            .output()
+            .unwrap_or_else(|e| panic!("running {}: {e}", nvcc.display()));
+        let text = String::from_utf8_lossy(&res.stderr);
+        if verbose || !res.status.success() {
+            for line in text.lines().filter(|l| !l.trim().is_empty()) {
+                println!("cargo:warning=conv_igemm_wg {arch}: {line}");
+            }
+        }
+        assert!(
+            res.status.success(),
+            "nvcc -cubin -arch={arch} failed for {SRC_WG}:
+{text}"
+        );
+        entries.push_str(&format!(
+            "    ({sm}, include_bytes!({:?})),
+",
+            cubin.display()
+        ));
+    }
+    entries
 }
 
 fn write_module_table(table: &Path, name: &str, entries: &str) {

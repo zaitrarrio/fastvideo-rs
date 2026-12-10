@@ -320,7 +320,18 @@ pub struct UpOptions {
     pub smoke: Option<SmokeOptions>,
     /// Leave the instance running (the backstop still deletes it at the cap).
     pub keep: bool,
+    /// How long a create refused for want of capacity (`NoCapacity`: no
+    /// host for the GPU type at the quote) is retried, every
+    /// [`CAPACITY_RETRY_GAP`], counted from the first create (s). 0 (the
+    /// default everywhere but `fv-lab oracle`'s runtime side): one try, as
+    /// before. The balance is checked again before each retry; a readiness
+    /// cycle is not spent on a refused create.
+    pub capacity_wait_s: u64,
 }
+
+/// The gap between two creates while waiting for capacity
+/// (`UpOptions::capacity_wait_s`).
+pub const CAPACITY_RETRY_GAP: Duration = Duration::from_secs(75);
 
 /// One create of the replace rule.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -756,14 +767,40 @@ impl Deployer<'_> {
         let mut ready: Option<Instance> = None;
         let mut budget = g.ready_cycles;
         let mut n = 0;
+        let t0 = self.clock.now();
         while budget > 0 {
             n += 1;
             if (self.interrupted)() {
                 return Err(DeployError::Interrupted);
             }
             // The floor before every create (a replacement included).
-            let account = self.check_balance(g.min_balance_usd)?;
-            let inst = self.create_guarded(launch, &account, &mut budget)?;
+            let inst = loop {
+                let account = self.check_balance(g.min_balance_usd)?;
+                match self.create_guarded(launch, &account, &mut budget) {
+                    Err(DeployError::NoCapacity(why)) if opts.capacity_wait_s > 0 => {
+                        // No host now: wait and try again within the
+                        // capacity wait (the gap included), the balance
+                        // checked before each try.
+                        let waited = self.clock.now() - t0;
+                        let left = opts.capacity_wait_s as f64 - waited;
+                        if left < CAPACITY_RETRY_GAP.as_secs_f64() {
+                            return Err(DeployError::NoCapacity(format!(
+                                "{why} (after {waited:.0} s of the {} s capacity wait)",
+                                opts.capacity_wait_s
+                            )));
+                        }
+                        self.say(&format!(
+                            "no capacity: {why}; retrying in {} s ({left:.0} s of the capacity wait left)",
+                            CAPACITY_RETRY_GAP.as_secs()
+                        ));
+                        self.clock.sleep(CAPACITY_RETRY_GAP);
+                        if (self.interrupted)() {
+                            return Err(DeployError::Interrupted);
+                        }
+                    }
+                    r => break r?,
+                }
+            };
             let mut cycle = Cycle {
                 n,
                 instance: Some(inst.id.clone()),

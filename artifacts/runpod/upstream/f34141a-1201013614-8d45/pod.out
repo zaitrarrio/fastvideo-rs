@@ -1,0 +1,8 @@
+[01:38:36] pod.sh start steps: info:box r2:wan22-ti2v-5b oracle:wan22-ti2v
+[01:38:37] ▶ step info:box
+[01:38:37] ok step info:box  0s
+[01:38:37] ▶ step r2:wan22-ti2v-5b
+[01:39:08] ok step r2:wan22-ti2v-5b  31s
+[01:39:08] ▶ step oracle:wan22-ti2v
+[01:39:31] ok step oracle:wan22-ti2v  23s
+[01:39:31] pod.sh done

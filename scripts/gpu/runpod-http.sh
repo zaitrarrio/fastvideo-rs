@@ -400,6 +400,13 @@ upstream_start_cmd() {
     printf '%s\n' '_fvr2_id="${FV_WEIGHTS_R2_ACCESS_KEY_ID:-}" _fvr2_secret="${FV_WEIGHTS_R2_SECRET_ACCESS_KEY:-}"; unset FV_WEIGHTS_R2_ACCESS_KEY_ID FV_WEIGHTS_R2_SECRET_ACCESS_KEY'
     r2_env='FV_WEIGHTS_R2_ACCESS_KEY_ID="$_fvr2_id" FV_WEIGHTS_R2_SECRET_ACCESS_KEY="$_fvr2_secret" '
   fi
+  # An r2up:<target>@<up7> step (upstream_oracle_key): the oracle references'
+  # own key (fv_oracle_r2_*, bucket fv-oracle-refs) the same way
+  # (oracle::ORACLE_KEY_CAPTURE / ORACLE_KEY_HANDOFF).
+  if upstream_oracle_key; then
+    printf '%s\n' '_fvor2_id="${FV_ORACLE_R2_ACCESS_KEY_ID:-}" _fvor2_secret="${FV_ORACLE_R2_SECRET_ACCESS_KEY:-}"; unset FV_ORACLE_R2_ACCESS_KEY_ID FV_ORACLE_R2_SECRET_ACCESS_KEY'
+    r2_env+='FV_ORACLE_R2_ACCESS_KEY_ID="$_fvor2_id" FV_ORACLE_R2_SECRET_ACCESS_KEY="$_fvor2_secret" '
+  fi
   idle_watchdog net
   cat <<EOF
 set -u
@@ -460,17 +467,32 @@ upstream_r2_key() {
   [[ "$steps" == *" r2:"* ]]
 }
 
+# upstream_oracle_key: whether an upstream pod gets the oracle references' own
+# key (crates/fastvideo-lab weights::oracle_r2_env_refs; Runpod secrets
+# fv_oracle_r2_access_key_id / fv_oracle_r2_secret_access_key, never values):
+# when UP_STEPS or UP_STEPS_BG has an r2up:<target>@<up7> step
+# (scripts/gpu/upstream/pod.sh oracle_r2_publish; fv-lab oracle --via r2,
+# ADR-0019 §24). Not the weights' key: it cannot write the references' bucket.
+upstream_oracle_key() {
+  local steps
+  steps=" $(printf '%s %s' "${UP_STEPS:-}" "${UP_STEPS_BG:-}" | tr -s '[:space:]' ' ') "
+  [[ "$steps" == *" r2up:"* ]]
+}
+
 pod_payload() {
-  local image="$1" tag="$2" mode="$3" vol="$4" dc="$5" hub=false r2=false
+  local image="$1" tag="$2" mode="$3" vol="$4" dc="$5" hub=false r2=false or2=false
   [[ "$mode" == upstream ]] && upstream_hub_token && hub=true
   [[ "$mode" == upstream ]] && upstream_r2_key && r2=true
+  [[ "$mode" == upstream ]] && upstream_oracle_key && or2=true
   jq -n --arg name "${FV_POD_PREFIX:-fv}-$FAMILY-$tag" --arg image "$image" --arg vol "$vol" \
     --arg dc "$dc" --arg gpu "$GPU" --arg disk "${FV_CONTAINER_DISK_GB:-120}" --arg cmd "$(start_cmd "$image" "$tag" "$mode")" \
     --arg cloud "${RUNPOD_CLOUD_TYPE:-SECURE}" --arg cuda "${RUNPOD_ALLOWED_CUDA-$(fv_runpod_cuda)}" \
-    --arg ram "${FV_MIN_RAM_GB:-}" --argjson hub "$hub" --argjson r2 "$r2" '
+    --arg ram "${FV_MIN_RAM_GB:-}" --argjson hub "$hub" --argjson r2 "$r2" --argjson or2 "$or2" '
     ((if $hub then {HF_TOKEN: "{{ RUNPOD_SECRET_fv_hf_token }}"} else {} end)
       + (if $r2 then {FV_WEIGHTS_R2_ACCESS_KEY_ID: "{{ RUNPOD_SECRET_fv_r2_access_key_id }}",
-          FV_WEIGHTS_R2_SECRET_ACCESS_KEY: "{{ RUNPOD_SECRET_fv_r2_secret_access_key }}"} else {} end)) as $env
+          FV_WEIGHTS_R2_SECRET_ACCESS_KEY: "{{ RUNPOD_SECRET_fv_r2_secret_access_key }}"} else {} end)
+      + (if $or2 then {FV_ORACLE_R2_ACCESS_KEY_ID: "{{ RUNPOD_SECRET_fv_oracle_r2_access_key_id }}",
+          FV_ORACLE_R2_SECRET_ACCESS_KEY: "{{ RUNPOD_SECRET_fv_oracle_r2_secret_access_key }}"} else {} end)) as $env
     | {
       name: $name, image: $image, cloud: $cloud,
       gpu: ({id: $gpu, count: 1}

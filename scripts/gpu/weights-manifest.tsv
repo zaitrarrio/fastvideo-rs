@@ -52,6 +52,17 @@ ltx23	FastVideo/LTX-2.3-Distilled-Diffusers	tokenizer/* text_encoder/model-* tex
 ltx25-dev	Lightricks/LTX-2.5-Diffusers	transformer_full/*
 # ltx25-ic-lora-ingredients: gated (auto); fetched with fetch-ltx-iclora.sh @ 12040e4, LFS sha256 ff873a5b…8715e95
 ltx25-ic-lora-ingredients	Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients	ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors README.md
+# ltx25-extras: the LTX-2.5 bundle's components ltx-rs ported in round 4 (duration head, diffusion decoder, temporal
+# latent upsampler, prompt enhancer, processor) @ 426936f8b22dc28e4def61e515478b0b7e4a53cc; published Hub -> R2 with
+# r2-weights.py publish-hub (2026-12-04, owner request "port the rest and test on runpod"). Lives beside ltx25/.
+ltx25-extras	Lightricks/LTX-2.5-Diffusers	duration_head/* diffusion_decoder/* temporal_latent_upsampler/* prompt_enhancer/* processor/*
+# ltx25-ic-lora-upscaler: the Pixel-Spatial-Upscaler IC-LoRA (gated, access granted 2026-12-04 at the owner's request),
+# ltx-rs's `ltx dfr --lora` detailing pass; published Hub -> R2 with r2-weights.py publish-hub. R2 only.
+ltx25-ic-lora-upscaler	Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler	ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors README.md
+# ltx25-ic-lora-hdr / ltx25-lora-slowmo: the HDR IC-LoRA + its scene embeddings (ltx hdr) and the Slow-Motion-Control
+# LoRA (gated, access granted 2026-12-05 at the owner's request); published Hub -> R2 with r2-weights.py publish-hub. R2 only.
+ltx25-ic-lora-hdr	Lightricks/LTX-2.5-22b-IC-LoRA-SDR-To-HDR	ltx-2.5-22b-ic-lora-sdr-to-hdr-1.0.safetensors ltx-2.5-22b-ic-lora-sdr-to-hdr-scene-emb.safetensors README.md
+ltx25-lora-slowmo	Lightricks/LTX-2.5-22b-LoRA-Slow-Motion-Control	ltx-2.5-22b-lora-slow-motion-control-1.0.safetensors README.md
 hy15-480-t2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_t2v	tokenizer/* tokenizer_2/* text_encoder/* text_encoder_2/* transformer/* vae/* scheduler/*
 hy15-480-i2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_i2v_step_distilled	tokenizer/* tokenizer_2/* text_encoder/* text_encoder_2/* transformer/* vae/* scheduler/*
 hy15-720-t2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-720p_t2v	tokenizer/* tokenizer_2/* text_encoder/* text_encoder_2/* transformer/* vae/* scheduler/*
@@ -162,3 +173,24 @@ h3-turbo-loras/lightx2v	lightx2v/Minimax-h3-Turbo	README.md minimax_h3_fl2v_turb
 # h3-turbo-loras/lightx2v-v0.1: the lightx2v FL2VA/T2VA 4-step v0.1 file the Space folds (owner approval 2026-10-14, 1.38 GB).
 h3-turbo-loras/lightx2v-v0.1	lightx2v/Minimax-h3-Turbo	README.md minimax_h3_fl2v_turbo_4step_v0.1.safetensors
 auxiliary/ncii-light-guard	hfmlsoc/ncii-light-guard-v01	README.md config.json model.safetensors tokenizer.json tokenizer_config.json
+
+# avatar-rs (zaitrarrio/avatar-rs, docs/research/avatar-models.md; owner approval 2026-12-08 for every tree): the
+# talking-avatar roster. Hub revisions pinned in weights-revisions.tsv on 2026-12-08 from the Hub API. Format
+# duplicates (.bin / flax / fp32 shards / TensorRT engines) and demo assets are left out; the licence files travel
+# with every tree. ditto-talkinghead leaves out the InsightFace detectors (det_10g, 2d106det, insightface_det:
+# non-commercial research only) and the TensorRT engines; avtr-1 (gated, AVTR-1 Community License) takes the
+# weights and reference assets only, never renderer_runtime_artifacts (the renderer is PolyForm Noncommercial);
+# flashhead-1.3b's VAE_LTX is Open-RAIL-M (Lite only; owner decision 2026-12-08). R2 + the EU volume.
+avatar-rs/wav2vec2-base-960h	facebook/wav2vec2-base-960h	README.md config.json preprocessor_config.json feature_extractor_config.json tokenizer_config.json special_tokens_map.json vocab.json model.safetensors
+avatar-rs/whisper-large-v3	openai/whisper-large-v3	README.md config.json generation_config.json preprocessor_config.json model.safetensors tokenizer.json tokenizer_config.json vocab.json merges.txt normalizer.json added_tokens.json special_tokens_map.json
+avatar-rs/flashhead-1.3b	Soul-AILab/SoulX-FlashHead-1_3B	README.md config.json model_index.json Model_Pro/* Model_Lite/* VAE_Wan/* VAE_LTX/*
+avatar-rs/avatar-forcing	lycui/AvatarForcing	README.md model.pt ode_audio_init.pt
+avatar-rs/wan22-s2v-14b	Wan-AI/Wan2.2-S2V-14B	README.md config.json configuration.json diffusion_pytorch_model-0000?-of-00004.safetensors diffusion_pytorch_model.safetensors.index.json models_t5_umt5-xxl-enc-bf16.pth Wan2.1_VAE.pth google/umt5-xxl/* wav2vec2-large-xlsr-53-english/README.md wav2vec2-large-xlsr-53-english/config.json wav2vec2-large-xlsr-53-english/preprocessor_config.json wav2vec2-large-xlsr-53-english/special_tokens_map.json wav2vec2-large-xlsr-53-english/vocab.json wav2vec2-large-xlsr-53-english/alphabet.json wav2vec2-large-xlsr-53-english/model.safetensors
+avatar-rs/live-avatar	Quark-Vision/Live-Avatar	README.md liveavatar.safetensors
+avatar-rs/chanjing-avatar-14b	cicada-ai/Chanjing-Avatar-14B	README.md LICENSE SHA256SUMS config.json diffusion_pytorch_model.safetensors
+avatar-rs/chanjing-avatar-v2v-5b	cicada-ai/Chanjing-Avatar-V2V-5B	README.md config.json diffusion_pytorch_model.safetensors
+avatar-rs/longcat-video-avatar-1.6	meituan-longcat/LongCat-Video-Avatar-1.6	README.md config.json model_index.json scheduler/* base_model/* base_model_int8/* loraA/* loraB/* vocal_separator/* whisper-large-v3/README.md whisper-large-v3/config.json whisper-large-v3/generation_config.json whisper-large-v3/preprocessor_config.json whisper-large-v3/model.safetensors whisper-large-v3/tokenizer.json whisper-large-v3/tokenizer_config.json whisper-large-v3/vocab.json whisper-large-v3/merges.txt whisper-large-v3/normalizer.json whisper-large-v3/added_tokens.json whisper-large-v3/special_tokens_map.json
+avatar-rs/kandinsky-s2v-1.0-lite-distill	kandinskylab/Kandinsky-S2V-1.0-Lite-distill	README.md config.json model/*
+avatar-rs/ditto-talkinghead	digital-avatar/ditto-talkinghead	README.md LICENSE ditto_cfg/* ditto_pytorch/models/* ditto_pytorch/aux_models/hubert_streaming_fix_kv.onnx ditto_pytorch/aux_models/landmark203.onnx ditto_pytorch/aux_models/face_landmarker.task ditto_onnx/appearance_extractor.onnx ditto_onnx/blaze_face.onnx ditto_onnx/decoder.onnx ditto_onnx/face_mesh.onnx ditto_onnx/hubert.onnx ditto_onnx/landmark106.onnx ditto_onnx/landmark203.onnx ditto_onnx/lmdm_v0.4_hubert.onnx ditto_onnx/motion_extractor.onnx ditto_onnx/stitch_network.onnx ditto_onnx/warp_network.onnx ditto_onnx/warp_network_ori.onnx ditto_onnx/libgrid_sample_3d_plugin.so
+avatar-rs/ampixa-talkinghead	ampixa/talkinghead	README.md LICENSE NOTICE MANIFEST.json common/* full/* realtime/* onnx/* web/* coreml/*
+avatar-rs/avtr-1	avaturn-live/avtr-1	README.md LICENSE THIRD-PARTY-NOTICES.md build_artifacts/* avatars_artifacts/*

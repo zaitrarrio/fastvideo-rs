@@ -2318,6 +2318,54 @@ arm's 84.09 GB fetch not yet written back are charged to the same cgroup (item 5
   then fails the `pod up` as before. UNVERIFIED: how many EU-RO-1 PRO 6000 hosts give 256 GB or more (both gold pods
   got 283 GB at a 192 floor).
 
+#### 16.11 `weights = "r2"`: no volume, any data centre (2026-11-30)
+
+Status: accepted 2026-11-30 (owner: "yes we should have a third tier mode that uses weights-rs to download
+weights"); decision-id FVID-2026-11-30-fv-lab-r2-tier. CPU-tested (the goldens, `tests/payload_golden.rs`,
+`tests/own_tiers.rs`, `guard.rs`'s tests); the GPU check is the first `convgate-r2` run.
+
+*Why.* Every tier so far mounts the EU volume `bz0ofkfx45`, which exists in `EU-RO-1` alone, so every pod needs a
+PRO 6000 there. On 2026-11-30, during ADR-0024 WO-3b-iv A, `EU-RO-1` had none for hours while `EUR-IS-1` and
+`CA-MTL-3` had stock, and the `convgate` tier's Wan cell (`convgate-wan22-704p`) reads one tree, `fastwan22-ti2v-5b`,
+which is R2-only: the volume added nothing to that pod but its data centre. The run was done on a hand-built pod in
+`EUR-IS-1`, one-off, outside fv-lab's records.
+
+*Decision.* A third `TierWeights`, **`r2`**: the pod mounts no volume, every tree an arm reads comes from the R2
+weights store through the `volume+r2` machinery (§16.4: `r2-weights.py plan`, `r2-fetch.py`, per arm, under the
+arm's cap, the key as Runpod secret references, §16.5), and the tier's `region` may be **`any`** (or `eu`): a
+`Placement` with no region, no data centre and no volume, so the pod body carries no `mounts` and no
+`dataCenterIds` and Runpod places it wherever the GPU is in stock. fv-deploy's `check_region` accepts a Runpod
+launch with `weights == r2` and no volume, whatever its data centres; this supersedes, for `r2` launches only, the
+owner instruction of 2026-10-23 that a Runpod GPU instance mounts the EU weights volume. Volume tiers keep every
+rule (a `volume` or `volume+r2` tier must still be `eu`, mount the volume, run in `EU-RO-1`), and CLAUDE.md's
+weights rules (add-only volume writes, no US volume) are untouched: an `r2` pod never sees a volume.
+
+*What differs from `volume+r2`.*
+
+- `TreeSources::load_r2_only`: the R2 table alone, no `FV_EU_VOLUME_TREES`, so `source` never answers `Volume`,
+  `link_roots` is empty (the merged root `<scratch>/weights` holds fetched trees only, no symlink into
+  `/workspace/weights`, which does not exist) and `arm_r2` is every published tree the arm reads. A tree the table
+  lacks is still `Missing`: the arm's gate skips it (`weights incomplete`).
+- The start command (`pod-start.sh.in` `@VOLUME_PREFLIGHT@`): no `/workspace/weights` listing into `tree.txt` and no
+  `verify-weights.sh` preflight (`preflight` must be empty: `Tiers::validate`); the TAE fetch stays, and
+  `RunConfig::tae` never consults the volume's marker (the merged root's own, if R2 fetched `auxiliary/tae`, else
+  `<scratch>/tae`). A volume tier's command is byte-identical to before (the goldens did not change).
+- The pod body golden of an `r2` tier is `runpod-http.sh plan` with `RUNPOD_NO_VOLUME=1` (`fv-lab-goldens.sh`), and
+  `tests/payload_golden.rs` allows one more difference (3): the volume block the script still renders is dropped.
+- The idle watchdog, the R2 key references and the container-disk rule are `volume+r2`'s.
+
+*The tier.* `convgate-r2` (fv-lab's own, `FV_LAB_OWN`): `convgate`'s GPU, cloud and caps, `region = "any"`,
+`weights = "r2"`, `preflight = []`, `tae = false`, `cells = ["convgate-wan22-704p"]` (the LTX cell stays on
+`convgate`: its trees are the volume's). The only cell shared between two tiers besides `ltxvae-gen`'s and `hd5`'s
+(`tests/lab_files.rs`). `fv-lab pod up --sha <7> --family convgate-r2` prints a body with no `mounts`, no
+`dataCenterIds` and the two `FV_WEIGHTS_R2_*` secret references.
+
+*Not chosen.* Fetching R2 trees from inside a `volume+r2` pod placed elsewhere (the volume is the placement);
+a second EU volume in another data centre (Runpod no longer creates volumes in `EUR-IS-1`, and CLAUDE.md fixes the
+volume plan with the owner); fv-control's `weights_source r2` serve path (fv-lab's pods are not fv-control pods, §16.1).
+
+*Reversibility.* Cheap: the variant, the guard branch and the tier; nothing on any volume.
+
 ### 17. D1f: `fuse`, `attn3` and `ltx` as tiers; the B4 families stay; `h3` proposed for retirement
 
 Status: accepted 2026-10-26 for the three moved families: their GPU checks (§17.5) passed on `762ce4d`, and `fuse`,
@@ -7822,3 +7870,94 @@ follows §23.8's list item by item, and the h3-graphs precedent (§14.4). Its la
 Re-grep, after: `git grep -n -I -E 'sol-bench-pod\.sh|sol_bench_mirror|FV_POD_SCRIPT|FV_POD_FILES' -- . ':!artifacts'`
 leaves what is listed above as kept, the records, the "was" headers, the cells' and tiers' origin notes, and the new
 refusal and its tests.
+
+### 24. The Wan 2.2 oracle on its own tier and stack: `wan-oracle-r2`, `fastvideo-wan22` (2026-12-01)
+
+Status: accepted 2026-12-01 (owner: "for the wan oracle use a dedicated tier as proposed"); decision-id
+FVID-2026-12-01-wan-oracle-tier. CPU-tested (`tests/oracle_driver.rs`, `tests/own_tiers.rs`, `tests/lab_files.rs`,
+`tests/payload_golden.rs`, the goldens); the GPU check is the first `fv-lab oracle --family wan-oracle-r2` run
+(docs/perf/2026-11-25-conv-routes.md "The Wan 2.2 oracle on B2").
+
+*What.* A tier `wan-oracle-r2` (fv-lab's own, `FV_LAB_OWN`): the `wan` tier's two module-parity oracle cells
+(`wan-wan22-ti2v-oracle`, `wan-fastwan22-ti2v-oracle`) alone, `weights = "r2"`, `region = "any"`, `preflight = []`,
+`tae = true` (the arms read `{tae}/taew2_2.safetensors`; the pod's `fetch-tae.sh` writes it to `$SCRATCH/tae` on the
+container disk whether or not a volume is mounted), 120 GB, `min_ram_gb = 64`, $3.00/hr, a 7200 s cap and a 3600 s
+cell cap. A stack `fastvideo-wan22` in `lab/upstream.toml`: the `fastvideo` image with the two targets `wan22-ti2v` and
+`fastwan22-ti2v` moved out of the `fastvideo` stack, `region = "any"`, `min_ram_gb = 96`, 150 GB (210 with a target),
+the same caps and env. `Stack.region` may now be `any` when no target of the stack has a `weights:<view>` step (those
+read the volume; the Wan 2.2 references read their `r2` trees from the container disk, §21.2): `upstream_launch` then
+builds a `Placement` with no region, no data centre and no volume and weights source `r2`, which fv-deploy's
+`check_region` accepts as for an `r2` tier (§16.11); a `eu` stack is unchanged. The goldens:
+`runpod-http-upstream-fastvideo-wan22.json` is now `plan-upstream` with `RUNPOD_NO_VOLUME=1` and `FV_MIN_RAM_GB=96`,
+`runpod-http-wan-oracle-r2.json` and `wan-oracle-r2-dry-run.txt` are the tier's. The `wan` tier keeps both cells (its
+plan now picks the new stack too), so `tests/lab_files.rs` names `wan-oracle-r2` beside `convgate-r2` as a tier that
+shares cells. `fv-lab check` prints `upstream fastvideo: 6 target(s)` and `upstream fastvideo-wan22: 2 target(s)`.
+
+*Why.* The oracle run was pinned to `EU-RO-1` twice over: the `wan` tier mounts the EU volume and carries `min_ram_gb
+= 256` for its 14B arms, and the `fastvideo` stack carries `min_ram_gb = 192` for the H3 35B LoRA conversion, which the
+Wan 2.2 references never do. On 2026-11-30 and 12-01 the strict stock query (`lowestPrice(input:{gpuCount:1,
+dataCenterId:"EU-RO-1", secureCloud:true, minMemoryInGb:192})`) answered no stock for a day, and WO-3b-iv B's oracle
+decision point (docs/perf/2026-11-25-conv-routes.md "What B leaves open") stayed open. Neither pod needs the volume
+(both trees are R2-only, §22 S6) nor that much RAM (the 5B Diffusers pipeline; our runtime peaks at 36 GiB host RSS),
+so the owner chose a dedicated tier over waiting: the same cells, the same reference, two pods placed wherever a PRO
+6000 is in stock. Not chosen: lowering the `wan` tier's or the `fastvideo` stack's floors (their other arms need them);
+`extra_cells` on `convgate-r2` (a conv gate tier is not an oracle tier, and its cells read no reference). Reversible
+cheaply: a tier, a stack, a `Placement` branch.
+
+*Addendum (2026-12-01, coordinator): the capacity retry.* The first two runs showed stock of one PRO 6000 host at a
+time: the upstream pod takes it, and three minutes later the runtime pod's create is refused (`no capacity`) and the
+driver releases everything. fv-deploy's `UpOptions` gains `capacity_wait_s` (default 0, today's behaviour): a
+`NoCapacity` create is retried every `CAPACITY_RETRY_GAP` (75 s) for up to that long from the first create, the
+balance checked before each try, no readiness cycle spent on a refusal. `fv-lab pod up --capacity-wait-s N` exposes
+it, and `fv-lab oracle --capacity-wait-s N` passes it to the runtime side alone (`runtime_args`, only when positive,
+so every golden stays), requiring `N + 600 <= --stock-wait-s`; the upstream pods stay up on the driver's keepalive
+meanwhile. Tests: `lifecycle/tests.rs` (one try at 0; two refusals then a host; a wait too short for another gap),
+`tests/oracle_driver.rs` (the flag reaches the runtime side; the stock-wait rule).
+
+*Addendum 2 (2026-12-01, owner: "support both oracle flows"; decision-id FVID-2026-12-01-oracle-two-flows): the
+R2-staged flow.* `fv-lab oracle --via live|r2` (default `live`: today's plan and driver, byte for byte). With `r2`
+the upstream pod's `UP_STEPS` end with `r2up:<target>@<up7>` (`pod.sh`: the reference `oracle:<target>` wrote,
+published as the two-file tree `oracle/<target>/<up7>` at revision `<up7>` with `r2-weights.py publish-dir`:
+`oracle-dump.tar` and `reference.json`; add-only, idempotent, sha-verified; the result in
+`oracle-<target>/r2up.json`; a 403 named as the read-only pod key), its env carries `FV_UPSTREAM_IMAGE` for
+`reference.json`, and `drive_r2` runs one host at a time: a reference already published is reused and its pod not
+created (`OracleOps::reference_published`, answered from the driver's host only with an R2 key in its environment;
+`--refresh-reference` refuses it: the same `up_sha` is never overwritten), else the pod comes up, is polled for
+`ORACLE_DONE` and `r2up.json` (`OracleOps::upload_result`), and is fetched and deleted before the runtime side
+starts, with no keepalive and no hold (`--hold-upstream` and `--url-file` are refused). The runtime side gets
+`FV_ORACLE_R2=<up7>` instead of `FV_ORACLE_URL`: `Fetcher::fetch_r2` plans and fetches the tree with the pod's R2
+tools and key (so the tier must be `r2` or `volume+r2`; a `volume` tier is refused in the plan and in `pod up`) and
+unpacks the tar into `{ref}`. `UP_STEPS` may now hold `@`. Credentials: the Runpod secrets hold the store's
+read-only key (docs/ops/runpod-secrets.md), so the publish step fails with HTTP 403 until the owner adds a write key
+as a secret; the flow is complete and tested on the CPU (`tests/oracle_driver.rs`: the r2 plan and its refusals;
+the driver's publish-release-run order with no keepalive and no URL; reuse; refresh refused; a refused upload
+stops the run before the runtime side). Docs: docs/oracle.md "Two flows", docs/ops/r2-weights.md §2.1.
+
+*Addendum 3 (2026-12-02, owner: oracle references in a separate bucket with a write key scoped to it; decision-id
+FVID-2026-12-02-oracle-refs-bucket): where the references live.* The tree `oracle/<target>/<up7>` of addendum 2 is
+written to and fetched from the R2 bucket `fv-oracle-refs` (Cloudflare R2, default jurisdiction;
+`FV_ORACLE_R2_BUCKET` changes it, default `fv-oracle-refs`, never `fv-weights`: `weights::check_oracle_bucket`, the
+plan, `pod up`, the host and `r2-weights.py` all refuse it), not in `fv-weights`; the weights bucket gets no write
+key and no reference. The key is its own pair, the Runpod secrets `fv_oracle_r2_access_key_id` /
+`fv_oracle_r2_secret_access_key` (pod env `FV_ORACLE_R2_ACCESS_KEY_ID` / `FV_ORACLE_R2_SECRET_ACCESS_KEY`;
+`weights::oracle_r2_env_refs`, references only, never values), an Object Read & Write token scoped to that bucket
+(docs/ops/runpod-secrets.md). Who carries it: an upstream pod whose `UP_STEPS` has an `r2up:` step (fv-lab's
+`upstream_launch`, `runpod-http.sh`'s `upstream_oracle_key`), beside the weights' pair when it also has an `r2:<tree>`
+step; a runtime pod whose `--extra-env` has `FV_ORACLE_R2` (`pod::launch`), beside the tier's own weights pair; the
+driver's host for the reuse check (`reference_published`: the key from its environment, else it cannot ask and the
+pod's step finds the manifest itself). Containment as for the weights' pair (§21.2): `oracle::ORACLE_KEY_CAPTURE` /
+`ORACLE_KEY_HANDOFF` (the start command's lines after the weights' pair's, `_fvor2_*`), `pod.sh`'s `r2_key_init`
+reads both pairs first of all, unsets all four names at once and keeps the oracle pair in `O2_KEY_ID` /
+`O2_KEY_SECRET` for `oracle_r2_publish` alone, which hands it to `r2-weights.py --key-prefix FV_ORACLE_R2
+publish-dir` in that one command's environment and says in `box.txt` only whether there is one
+(`oracle_r2_key=`); `r2-weights.py --key-prefix FV_ORACLE_R2` reads `FV_ORACLE_R2_*` (key, `_BUCKET`, `_ENDPOINT`,
+`_PREFIX`), has no fallback to the weights' key or a Cloudflare token, and the runtime's fetcher and the driver's
+check remove the weights' names from the child they start with it. A 403 on the publish names the oracle secrets
+and the bucket. *Review of the key guard (CI check `upstream-r2`):* the check was red on this PR because
+`oracle_r2_publish` (addendum 2) read `R2_KEY_ID` / `R2_KEY_SECRET` outside `r2_key_init` / `weights_r2`, which the
+guard allows nowhere else; the cause was real (the weights' read key, which cannot write, was handed to the
+publish), and the fix is the separate key, not a looser guard: the guard is now a function run on `pod.sh` and on
+ten mutated copies (a command substitution before the call or before the unset, a name left in the environment,
+a key not cleared, the key read in a step, in an argv, echoed, or the weights' key in the publish) that each must
+fail it. Docs: docs/oracle.md "Two flows", docs/ops/runpod-secrets.md, docs/ops/r2-weights.md §2.1.
+

@@ -137,6 +137,19 @@ pub struct RunConfig {
     /// up`). An arm that could not finish in the time left is skipped
     /// (`wall cap near`); the others run under the time left.
     pub deadline: Option<f64>,
+    /// `FV_ORACLE_R2`: the upstream commit (7 hex) whose references are
+    /// published in the oracle references' R2 bucket (`fv-oracle-refs`) as the trees
+    /// `oracle/<target>/<up7>` (`fv-lab oracle --via r2`, ADR-0019 §24):
+    /// fetched with `r2-weights.py plan` + `r2-fetch.py` (the key, the
+    /// python and the state of `r2`) instead of over `FV_ORACLE_URL`.
+    pub oracle_r2: Option<String>,
+    /// `FV_ORACLE_R2`'s own key (`FV_ORACLE_R2_ACCESS_KEY_ID` /
+    /// `_SECRET_ACCESS_KEY`, Runpod secrets `fv_oracle_r2_*`) and bucket
+    /// (`FV_ORACLE_R2_BUCKET`, default `fv-oracle-refs`): the references'
+    /// bucket is not the weights store's, whose key does not reach it. Held in
+    /// memory, handed to the reference's plan step alone.
+    pub oracle_key: Option<weights::R2Key>,
+    pub oracle_bucket: Option<String>,
     /// `FV_ORACLE_URL`: the upstream pods' base URLs a `[reference]` is
     /// fetched from (space or comma separated; the first that has the target).
     pub oracle_urls: Vec<String>,
@@ -216,6 +229,9 @@ impl RunConfig {
             r2: None,
             deadline: None,
             oracle_urls: Vec::new(),
+            oracle_r2: None,
+            oracle_key: None,
+            oracle_bucket: None,
             oracle_wait_s: 10800,
             oracle_poll: Duration::from_secs(30),
             oracle_retry: Duration::from_secs(10),
@@ -243,10 +259,13 @@ impl RunConfig {
     /// A `volume+r2` run reads the marker on the volume itself: the merged
     /// root's link to it is made when the run starts, after the command
     /// lines are rendered, and the volume arms read the volume's
-    /// `auxiliary/tae` through it (ADR-0019 §16.3).
+    /// `auxiliary/tae` through it (ADR-0019 §16.3). An `r2` run (§16.11)
+    /// has no volume: its merged root's own marker, as a `volume` run's.
     pub fn tae(&self) -> PathBuf {
         let marker = match (&self.r2, &self.aux_dir) {
-            (Some(_), None) => self.volume_weights().join("auxiliary/tae/.complete"),
+            (Some(r), None) if r.sources.volume_backed() => {
+                self.volume_weights().join("auxiliary/tae/.complete")
+            }
             _ => self.aux().join("tae/.complete"),
         };
         match &self.tae_dir {
@@ -378,13 +397,21 @@ pub fn dry_run_lines(cfg: &RunConfig, steps: &[Step]) -> Vec<String> {
     out
 }
 
-/// `weights <root>: …`: a `volume+r2` run's weights, logged at its start.
+/// `weights <root>: …`: a `volume+r2` (or `r2`: no volume) run's weights,
+/// logged at its start.
 fn weights_line(cfg: &RunConfig, r: &R2Setup, p: &WeightsPlan) -> String {
+    let volume = if r.sources.volume_backed() {
+        format!(
+            "{} volume trees linked from {}",
+            r.sources.link_roots().len(),
+            cfg.volume_weights().display()
+        )
+    } else {
+        "no volume (weights r2)".to_owned()
+    };
     format!(
-        "weights {}: {} volume trees linked from {}; {} R2 trees ({}) fetched before the arms that read them, at most {} on the container disk at once",
+        "weights {}: {volume}; {} R2 trees ({}) fetched before the arms that read them, at most {} on the container disk at once",
         r.root.display(),
-        r.sources.link_roots().len(),
-        cfg.volume_weights().display(),
         p.fetched_trees().len(),
         gb(p.fetch_bytes),
         gb(p.peak_bytes),
@@ -821,10 +848,51 @@ impl Runner {
 
     /// What a background reference fetch needs of the runner.
     fn fetcher(&self) -> Fetcher {
+        let oracle_env = || -> Vec<(String, String)> {
+            let mut v: Vec<(String, String)> = self
+                .cfg
+                .oracle_key
+                .as_ref()
+                .map(|k| {
+                    k.oracle_env()
+                        .iter()
+                        .map(|(a, b)| (a.to_string(), b.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(b) = &self.cfg.oracle_bucket {
+                v.push((weights::ORACLE_R2_BUCKET_ENV.to_owned(), b.clone()));
+            }
+            v
+        };
+        let r2 = match (&self.cfg.oracle_r2, &self.cfg.r2) {
+            (Some(up7), Some(r)) => Some(R2RefFetch {
+                up7: up7.clone(),
+                python: r.python.clone(),
+                scripts: self.cfg.scripts(),
+                key_env: oracle_env(),
+                root: self.cfg.scratch.join("oracle-r2"),
+                state: self.cfg.scratch.join(R2_STATE_DIR),
+                timeout: self.cfg.timeout.clone(),
+                cap_s: weights::fetch_cap_s(self.cfg.cell_timeout_s),
+            }),
+            (Some(up7), None) => Some(R2RefFetch {
+                up7: up7.clone(),
+                python: String::new(),
+                scripts: self.cfg.scripts(),
+                key_env: Vec::new(),
+                root: self.cfg.scratch.join("oracle-r2"),
+                state: self.cfg.scratch.join(R2_STATE_DIR),
+                timeout: self.cfg.timeout.clone(),
+                cap_s: 0,
+            }),
+            (None, _) => None,
+        };
         Fetcher {
             family: self.cfg.family.clone(),
             log_path: self.log_path.clone(),
             env: self.env.clone(),
+            r2,
             urls: self.cfg.oracle_urls.clone(),
             wait_s: self.cfg.oracle_wait_s,
             poll: self.cfg.oracle_poll,
@@ -839,7 +907,7 @@ impl Runner {
         let mut c = Command::new(program);
         c.env_remove("FASTVIDEO_LTX2_WEIGHTS");
         // The R2 key reaches the plan step alone (`stage_r2`), never an arm.
-        for (k, _) in R2_KEY_ENV {
+        for (k, _) in R2_KEY_ENV.iter().chain(weights::ORACLE_R2_KEY_ENV.iter()) {
             c.env_remove(k);
         }
         for (k, v) in &self.env {
@@ -1072,7 +1140,8 @@ impl Runner {
 
     /// A `volume+r2` run's merged root (`<scratch>/weights`): one symlink per
     /// volume tree into `<work>/weights` (the volume is only read), made
-    /// once; the fetched trees land beside them.
+    /// once; the fetched trees land beside them. An `r2` run's sources have
+    /// no volume trees (ADR-0019 §16.11): the root alone, no link.
     fn link_volume(&self) -> Result<(), RunError> {
         let Some(r) = &self.cfg.r2 else {
             return Ok(());
@@ -1413,6 +1482,7 @@ impl Runner {
             return;
         }
         let left = Arc::new(AtomicUsize::new(targets.len()));
+        self.r2_ref_python();
         for (target, dir) in targets {
             let f = self.fetcher();
             let left = Arc::clone(&left);
@@ -1454,7 +1524,10 @@ impl Runner {
         }
         let ok = match self.prefetch.remove(target) {
             Some(h) => h.join().unwrap_or(false),
-            None => self.fetcher().fetch(target, dir),
+            None => {
+                self.r2_ref_python();
+                self.fetcher().fetch(target, dir)
+            }
         };
         if !ok {
             if let Some(first) = arms.first() {
@@ -2136,6 +2209,25 @@ impl Runner {
     /// bounded by [`APT_CAP_S`], which the pod's idle limit counts), with a
     /// 120 s dpkg lock wait, into `<runs>/r2-apt.log`. Only a success is
     /// remembered: after a failure the next fetching arm tries again.
+    /// Before an R2 reference fetch (`FV_ORACLE_R2`): the python the R2
+    /// tools need, installed once as for the trees; a failure is logged and
+    /// the fetch then fails on its own.
+    fn r2_ref_python(&mut self) {
+        if self.cfg.oracle_r2.is_none() {
+            return;
+        }
+        let Some(r) = self.cfg.r2.clone() else {
+            self.log("oracle: FV_ORACLE_R2 set but the tier has no R2 setup (weights r2 / volume+r2): references cannot be fetched from R2");
+            return;
+        };
+        let state = self.cfg.scratch.join(R2_STATE_DIR);
+        let _ = fs::create_dir_all(&state);
+        let _ = fs::set_permissions(&state, fs::Permissions::from_mode(0o700));
+        if let Err(e) = self.ensure_python(&r, &state) {
+            self.log(&format!("oracle: {e}"));
+        }
+    }
+
     fn ensure_python(&mut self, r: &R2Setup, state: &Path) -> Result<(), String> {
         if self.python_ok {
             return Ok(());
@@ -2626,6 +2718,8 @@ struct Fetcher {
     family: String,
     log_path: Option<PathBuf>,
     env: Vec<(String, String)>,
+    /// `FV_ORACLE_R2`: the references come from the oracle references' R2 bucket (`fv-oracle-refs`).
+    r2: Option<R2RefFetch>,
     urls: Vec<String>,
     wait_s: u64,
     poll: Duration,
@@ -2637,7 +2731,166 @@ struct Fetcher {
     fetch_log: PathBuf,
 }
 
+/// A reference fetch from the oracle references' R2 bucket (`fv-oracle-refs`) (`fv-lab oracle --via r2`,
+/// ADR-0019 §24): the tree `oracle/<target>/<up7>` at revision `<up7>`
+/// (`oracle-dump.tar`, `reference.json`), planned by `r2-weights.py plan`
+/// with the pod's key and fetched by `r2-fetch.py` (every part
+/// sha-verified) into `<scratch>/oracle-r2`, then the tar unpacked into the
+/// reference's directory as the HTTP fetch does.
+#[derive(Debug, Clone)]
+struct R2RefFetch {
+    up7: String,
+    python: String,
+    scripts: PathBuf,
+    key_env: Vec<(String, String)>,
+    root: PathBuf,
+    state: PathBuf,
+    timeout: String,
+    cap_s: u64,
+}
+
+impl R2RefFetch {
+    fn tree(&self, target: &str) -> String {
+        format!("oracle/{target}/{}", self.up7)
+    }
+}
+
 impl Fetcher {
+    /// The R2 path of [`Fetcher::fetch`]: plan, fetch, unpack; every
+    /// failure logged as `oracle: …` and the reference unavailable.
+    fn fetch_r2(&self, target: &str, dir: &Path) -> bool {
+        let Some(r) = &self.r2 else {
+            return false;
+        };
+        if r.python.is_empty()
+            || !r
+                .key_env
+                .iter()
+                .any(|(k, _)| k == weights::ORACLE_R2_KEY_ENV[0].0)
+        {
+            self.log(&format!(
+                "oracle: FV_ORACLE_R2={}: no R2 setup or no oracle key on this pod (a weights r2 / volume+r2 tier, and the Runpod secrets {} / {} as {} / {}); nothing fetched",
+                r.up7,
+                weights::ORACLE_R2_KEY_ENV[0].1,
+                weights::ORACLE_R2_KEY_ENV[1].1,
+                weights::ORACLE_R2_KEY_ENV[0].0,
+                weights::ORACLE_R2_KEY_ENV[1].0
+            ));
+            return false;
+        }
+        let tree = r.tree(target);
+        let _ = fs::create_dir_all(&self.fetch_log);
+        let _ = fs::create_dir_all(&r.state);
+        let _ = fs::set_permissions(&r.state, fs::Permissions::from_mode(0o700));
+        let flog = self.fetch_log.join(format!("{target}.fetch.log"));
+        let plan = r.state.join(format!("oracle-plan-{target}.json"));
+        let _ = fs::remove_file(&plan);
+        self.log(&format!("oracle: fetching {tree}@{} from R2", r.up7));
+        let cap = if r.cap_s == 0 { 3600 } else { r.cap_s };
+        let out = |l: &Path| OpenOptions::new().create(true).append(true).open(l).ok();
+        let mut c = Command::new(&r.python);
+        c.arg(r.scripts.join("r2-weights.py"))
+            .args(["--key-prefix", "FV_ORACLE_R2"])
+            .arg("plan")
+            .arg(format!("{tree}@{}", r.up7))
+            .arg("--ttl")
+            .arg((cap + 600).to_string())
+            .arg("--out")
+            .arg(&plan)
+            .stdin(Stdio::null());
+        // Only the oracle key reaches the plan step, never the weights'.
+        for (k, _) in R2_KEY_ENV {
+            c.env_remove(k);
+        }
+        for (k, v) in &r.key_env {
+            c.env(k, v);
+        }
+        if let Some(f) = out(&flog) {
+            c.stdout(f);
+        }
+        if let Some(f) = out(&flog) {
+            c.stderr(f);
+        }
+        if !c.status().is_ok_and(|s| s.success()) {
+            let _ = fs::remove_file(&plan);
+            self.log(&format!(
+                "oracle: {tree}@{}: r2-weights.py plan failed (not published, or the key cannot read it): {}",
+                r.up7,
+                last_line(&flog)
+            ));
+            return false;
+        }
+        let mut c = Command::new(&r.timeout);
+        // The fetch needs the plan's URLs alone: no key in its environment.
+        for (k, _) in R2_KEY_ENV.iter().chain(weights::ORACLE_R2_KEY_ENV.iter()) {
+            c.env_remove(k);
+        }
+        c.env_remove("FV_R2_SKIP_TREES")
+            .args(["--signal=TERM", "--kill-after=15", &cap.to_string()])
+            .arg(&r.python)
+            .arg(r.scripts.join("r2-fetch.py"))
+            .arg("--root")
+            .arg(&r.root)
+            .arg("--plan")
+            .arg(&plan)
+            .arg("--skip-trees")
+            .arg("")
+            .arg("--status")
+            .arg(self.fetch_log.join(format!("{target}.r2-fetch.json")))
+            .current_dir(&r.state)
+            .stdin(Stdio::null());
+        if let Some(f) = out(&flog) {
+            c.stdout(f);
+        }
+        if let Some(f) = out(&flog) {
+            c.stderr(f);
+        }
+        let fetched = c.status().is_ok_and(|s| s.success());
+        let _ = fs::remove_file(&plan);
+        if !fetched {
+            self.log(&format!(
+                "oracle: {tree}@{}: r2-fetch.py failed: {}",
+                r.up7,
+                last_line(&flog)
+            ));
+            return false;
+        }
+        let tar = r.root.join(&tree).join("oracle-dump.tar");
+        remove_path(dir);
+        let _ = fs::create_dir_all(dir);
+        let ok = self.quiet(
+            "tar",
+            &[
+                "-xf",
+                &tar.display().to_string(),
+                "-C",
+                &dir.display().to_string(),
+            ],
+            Some(&flog),
+        ) && dir.join("dump").is_dir();
+        if !ok {
+            self.log(&format!(
+                "oracle: {tree}@{}: {} did not unpack",
+                r.up7,
+                tar.display()
+            ));
+            return false;
+        }
+        // The tree's copy goes once unpacked (the dump dir is what the
+        // cell reads); reference.json stays beside it for the record.
+        let _ = fs::copy(
+            r.root.join(&tree).join("reference.json"),
+            dir.join("reference.json"),
+        );
+        remove_path(&r.root.join(&tree));
+        self.log(&format!(
+            "oracle: {target} reference from R2 ({tree}@{}) in {}",
+            r.up7,
+            dir.display()
+        ));
+        true
+    }
+
     fn log(&self, msg: &str) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2667,6 +2920,9 @@ impl Fetcher {
     /// into `dir` and unpack it (`dir/dump`), three attempts; logged as the
     /// script logs it.
     fn fetch(&self, target: &str, dir: &Path) -> bool {
+        if self.r2.is_some() {
+            return self.fetch_r2(target, dir);
+        }
         if self.urls.is_empty() {
             self.log("oracle: FV_ORACLE_URL unset");
             return false;
@@ -3098,10 +3354,14 @@ mod tests {
         let mut c = RunConfig::new("sfstream", Path::new("/opt/fastvideo-rs"));
         c.work = dir.join("work");
         c.scratch = dir.join("scratch");
+        // A volume+r2 tier's sources always hold the volume's trees
+        // (`TreeSources::load` refuses an empty list); without any they
+        // would be an r2 tier's.
         let sources = crate::weights::TreeSources {
-            volume: Vec::new(),
+            volume: vec!["auxiliary/tae".into()],
             r2: std::collections::BTreeMap::new(),
         };
+        assert!(sources.volume_backed());
         c.r2 = Some(crate::weights::R2Setup::new(sources, &c.scratch, None));
         let merged = dir.join("scratch/weights");
         assert_eq!(c.weights(), merged);
@@ -3127,6 +3387,40 @@ mod tests {
         // FV_TAE_DIR wins over everything.
         c.tae_dir = Some("/t".into());
         assert_eq!(c.tae(), Path::new("/t"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `RunConfig::tae` on an `r2` run (ADR-0019 §16.11): no volume, so the
+    /// volume's marker is never consulted (a stray `<work>/weights` copy
+    /// does not count); the merged root's own `auxiliary/tae/.complete`
+    /// (fetched from R2) does, else `<scratch>/tae`.
+    #[test]
+    fn an_r2_run_never_reads_the_volumes_tae_marker() {
+        let dir = std::env::temp_dir().join(format!("fv-lab-r2-only-tae-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut c = RunConfig::new("convgate-r2", Path::new("/opt/fastvideo-rs"));
+        c.work = dir.join("work");
+        c.scratch = dir.join("scratch");
+        let sources = crate::weights::TreeSources {
+            volume: Vec::new(),
+            r2: crate::weights::parse_r2_table("auxiliary/tae\tr\t4\t5\tsha\tdir\n").unwrap(),
+        };
+        assert!(!sources.volume_backed());
+        c.r2 = Some(crate::weights::R2Setup::new(sources, &c.scratch, None));
+        let merged = dir.join("scratch/weights");
+        assert_eq!(c.weights(), merged);
+        assert_eq!(c.tae(), dir.join("scratch/tae"));
+        let vol = dir.join("work/weights/auxiliary/tae");
+        std::fs::create_dir_all(&vol).unwrap();
+        std::fs::write(vol.join(".complete"), "").unwrap();
+        assert_eq!(
+            c.tae(),
+            dir.join("scratch/tae"),
+            "the volume's marker is not read"
+        );
+        std::fs::create_dir_all(merged.join("auxiliary/tae")).unwrap();
+        std::fs::write(merged.join("auxiliary/tae/.complete"), "").unwrap();
+        assert_eq!(c.tae(), merged.join("auxiliary/tae"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

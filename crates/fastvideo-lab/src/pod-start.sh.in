@@ -83,12 +83,7 @@ if [ -n "$drv" ] && [ "$drv" -lt @MIN_DRIVER@ ]; then
 fi
 # kernels mode needs no weights (and may run without a volume).
 if [ "run" != kernels ]; then
-( cd /workspace/weights && for d in *; do echo "== $d"; find -L "$d" -maxdepth 3 \( -name '*.safetensors' -o -name '*.json' \) -printf '%s %p\n' 2>/dev/null | head -60; done ) >"$OUT/tree.txt" 2>&1
-# A pod script (FV_POD_SCRIPT) gates each of its cells on its own trees.
-if [ -z "" ]; then
-FV_WEIGHTS=/workspace/weights bash /opt/fastvideo-rs/scripts/gpu/verify-weights.sh @PREFLIGHT@ >"$OUT/weights.log" 2>&1
-echo "exit=$?" >>"$OUT/weights.log"
-fi
+@VOLUME_PREFLIGHT@
 # Tiny-autoencoder weights (taeh3, taeltx2_3_wide) onto the container disk;
 # the matrix's *-taeh3 / *-taehv cells read them from $SCRATCH/tae.
 if [ "@SKIP_TAE@" != 1 ] && [ -f /opt/fastvideo-rs/scripts/gpu/fetch-tae.sh ]; then

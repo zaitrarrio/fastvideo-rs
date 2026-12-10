@@ -36,6 +36,14 @@ else S3 credentials derived from a Cloudflare API token with R2 rights
 token's id, secret = SHA-256 of the token; developers.cloudflare.com/r2/api/tokens).
 Endpoint FV_WEIGHTS_R2_ENDPOINT (default https://<FV_CF_ACCOUNT_ID>.r2.cloudflarestorage.com),
 bucket FV_WEIGHTS_R2_BUCKET (default fv-weights), --bucket overrides.
+
+The oracle references (fv-lab oracle --via r2, ADR-0019 §24) live in their own
+bucket (default fv-oracle-refs) under their own key, not the weights store's:
+--key-prefix FV_ORACLE_R2 reads FV_ORACLE_R2_ACCESS_KEY_ID /
+FV_ORACLE_R2_SECRET_ACCESS_KEY, FV_ORACLE_R2_BUCKET (default fv-oracle-refs,
+never fv-weights), FV_ORACLE_R2_ENDPOINT (default the account's) and
+FV_ORACLE_R2_PREFIX instead, and never falls back to the weights key or a
+Cloudflare token: no key, no run.
 """
 import argparse
 import concurrent.futures
@@ -66,6 +74,7 @@ MANIFEST_FORMAT = "fv-weights-manifest/1"
 PART_SIZE = 64 << 20
 DEFAULT_ACCOUNT = "0cd06fd37ee4e07de370821cb3852a8a"  # control/wrangler.toml [env.staging.vars] CF_ACCOUNT_ID
 DEFAULT_BUCKET = "fv-weights"
+DEFAULT_ORACLE_BUCKET = "fv-oracle-refs"
 HUB = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
 EMPTY_SHA = hashlib.sha256(b"").hexdigest()
 _print_lock = threading.Lock()
@@ -345,6 +354,21 @@ class S3:
 
 
 def credentials(args):
+    kp = args.key_prefix
+    if kp:
+        # A separate key and bucket (the oracle references): never the weights'.
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", kp):
+            raise Fail(f"--key-prefix {kp!r}: upper-case letters, digits and _")
+        access = os.environ.get(f"{kp}_ACCESS_KEY_ID", "").strip()
+        secret = os.environ.get(f"{kp}_SECRET_ACCESS_KEY", "").strip()
+        if not (access and secret) or "{{" in access + secret:
+            raise Fail(f"no R2 credentials: set {kp}_ACCESS_KEY_ID / {kp}_SECRET_ACCESS_KEY")
+        acct = os.environ.get("FV_CF_ACCOUNT_ID", DEFAULT_ACCOUNT)
+        endpoint = os.environ.get(f"{kp}_ENDPOINT") or os.environ.get("FV_WEIGHTS_R2_ENDPOINT") or f"https://{acct}.r2.cloudflarestorage.com"
+        bucket = args.bucket or os.environ.get(f"{kp}_BUCKET", "").strip() or DEFAULT_ORACLE_BUCKET
+        if bucket == DEFAULT_BUCKET:
+            raise Fail(f"--key-prefix {kp}: the bucket is the weights bucket {DEFAULT_BUCKET}; oracle references have their own ({DEFAULT_ORACLE_BUCKET})")
+        return S3(endpoint, bucket, access, secret)
     access = os.environ.get("FV_WEIGHTS_R2_ACCESS_KEY_ID", "")
     secret = os.environ.get("FV_WEIGHTS_R2_SECRET_ACCESS_KEY", "")
     if not (access and secret):
@@ -1146,7 +1170,8 @@ def cmd_create_bucket(args):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bucket", default="")
-    ap.add_argument("--prefix", default=os.environ.get("FV_WEIGHTS_R2_PREFIX", ""), help="a key prefix for tests (e.g. test/<name>/); empty in production")
+    ap.add_argument("--prefix", default=None, help="a key prefix for tests (e.g. test/<name>/); default FV_WEIGHTS_R2_PREFIX (FV_ORACLE_R2_PREFIX with --key-prefix FV_ORACLE_R2); empty in production")
+    ap.add_argument("--key-prefix", default="", help="read the key, bucket, endpoint and prefix from <KEY_PREFIX>_ACCESS_KEY_ID, _SECRET_ACCESS_KEY, _BUCKET, _ENDPOINT, _PREFIX (FV_ORACLE_R2: the oracle references' bucket and key)")
     ap.add_argument("--cf-token-file", default="/root/.config/fv/cf_api_token")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("publish-hub", "publish-dir"):
@@ -1208,6 +1233,8 @@ def main(argv=None):
     p = sub.add_parser("create-bucket")
     p.add_argument("--location", default="wnam", help="R2 location hint: wnam enam weur eeur apac oc")
     args = ap.parse_args(argv)
+    if args.prefix is None:
+        args.prefix = os.environ.get(f"{args.key_prefix}_PREFIX" if args.key_prefix else "FV_WEIGHTS_R2_PREFIX", "")
     if args.prefix and not args.prefix.endswith("/"):
         args.prefix += "/"
     try:

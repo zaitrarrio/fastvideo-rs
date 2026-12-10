@@ -1,0 +1,23 @@
+[01:14:16] [convgate-r2] lpips weights: /fvscratch/lpips
+[01:14:16] [convgate-r2] matrix start image=61e59bea3a46c28a
+GPU 0: NVIDIA RTX PRO 6000 Blackwell Server Edition (UUID: GPU-f65397f0-72d5-9276-ed45-84fe2ff00bd6)
+NVIDIA RTX PRO 6000 Blackwell Server Edition, 97887 MiB, 595.112.07
+[01:14:16] [convgate-r2] pod memory: cgroup v2 /sys/fs/cgroup, limit 179290 MiB, oom_kills 0
+[01:14:16] [convgate-r2] weights /fvscratch/weights: no volume (weights r2); 1 R2 trees (125.12 GB) fetched before the arms that read them, at most 125.12 GB on the container disk at once
+[01:14:16] [convgate-r2] r2: no python3 in the image: apt-get install python3 (r2-apt.log)
+[01:14:21] [convgate-r2] r2 convgate-ltx-1080p20s-cudnn: fetch ltx25@426936f8b22dc28e4def61e515478b0b7e4a53cc (125.12 GB) into /fvscratch/weights
+[01:22:54] [convgate-r2] r2 convgate-ltx-1080p20s-cudnn: weights ready: 1 tree(s), 125.12 GB fetched in 511.7s (244 MB/s); retries 40, bad parts 0, resumed parts 0, slow restarts 11
+[01:22:56] [convgate-r2] ▶ convgate-ltx-1080p20s-cudnn  env FASTVIDEO_CONV3D=cudnn-bf16 FASTVIDEO_LTX_VAE_CHECK=1 /opt/fastvideo-rs/target/release/fv-gpucheck --mode fast ltx2 vae-bench --weights /fvscratch/weights/ltx25 --workload 1080p20s --decoder fast --warm --clip /fvscratch/runs/convgate-r2/fd676a8-1201011359-081a/convgate-ltx-1080p20s-cudnn/frames  (wall cap 3600s; 0=none)
+[01:23:25] [convgate-r2] ok convgate-ltx-1080p20s-cudnn  29s  /fvscratch/runs/convgate-r2/fd676a8-1201011359-081a/convgate-ltx-1080p20s-cudnn/stderr.log:ltx2 vae-bench fast: decode 13.34s (vae 13.30s, rgb 0.73s, push 0.00s, wait 1.28s, mp4 tail 0.00s), png frames after 0.67s, peak Some(8626) MiB
+[01:23:25] [convgate-r2] ram convgate-ltx-1080p20s-cudnn: ram 2996 MiB of 179290 MiB, oom_kills 0
+[01:23:27] [convgate-r2] ▶ convgate-ltx-1080p20s-igemm  env FASTVIDEO_CONV3D=igemm FASTVIDEO_LTX_VAE_CHECK=1 /opt/fastvideo-rs/target/release/fv-gpucheck --mode fast ltx2 vae-bench --weights /fvscratch/weights/ltx25 --workload 1080p20s --decoder fast --warm --clip /fvscratch/runs/convgate-r2/fd676a8-1201011359-081a/convgate-ltx-1080p20s-igemm/frames  (wall cap 3600s; 0=none)
+[01:23:58] [convgate-r2] ok convgate-ltx-1080p20s-igemm  30s  /fvscratch/runs/convgate-r2/fd676a8-1201011359-081a/convgate-ltx-1080p20s-igemm/stderr.log:ltx2 vae-bench fast: decode 14.08s (vae 14.04s, rgb 0.74s, push 0.00s, wait 1.41s, mp4 tail 0.00s), png frames after 0.74s, peak Some(7026) MiB
+[01:23:58] [convgate-r2] ram convgate-ltx-1080p20s-igemm: ram 3247 MiB of 179290 MiB, oom_kills 0
+[01:24:10] [convgate-r2] compare convgate-ltx-1080p20s-cudnn--convgate-ltx-1080p20s-igemm exit=0 "psnr_mean":55.86960020121349 "max":0.00018750450165933873 "mean":0.00013663287515827547 
+[01:24:10] [convgate-r2] skip convgate-wan22-704p-cudnn (not in FV_CELLS)
+[01:24:10] [convgate-r2] skip convgate-wan22-704p-igemm (not in FV_CELLS)
+[01:24:10] [convgate-r2] skip convgate-wan22-704p-fast (not in FV_CELLS)
+[01:24:10] [convgate-r2] skip compare convgate-wan22-704p-cudnn--convgate-wan22-704p-igemm (frames missing)
+[01:24:10] [convgate-r2] skip compare convgate-wan22-704p-cudnn--convgate-wan22-704p-fast (frames missing)
+[01:24:10] [convgate-r2] matrix done
+matrix_exit=0

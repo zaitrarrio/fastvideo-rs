@@ -95,7 +95,7 @@
           "type": "string"
         },
         "region": {
-          "description": "`eu` only (the EU weights volume, CLAUDE.md).",
+          "description": "`eu` (the EU weights volume, CLAUDE.md), or `any` for a stack whose\ntargets read nothing from the volume (no `weights:<view>` step; their\ntrees are `r2`): the pod mounts no volume and names no data centre,\nso Runpod places it where the GPU is in stock (ADR-0019 §24, as an\n`r2` tier, §16.11).",
           "type": "string"
         },
         "target": {

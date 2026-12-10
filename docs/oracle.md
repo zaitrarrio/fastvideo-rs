@@ -149,6 +149,41 @@ with depth, no block where it jumps. A jump is bisected with the block's op
 dumps (`FASTVIDEO_DUMP_OPS=<i>`): the first op whose rel-L2 leaves the bf16
 floor is the divergent one.
 
+## Two flows: live and R2-staged (`fv-lab oracle --via live|r2`)
+
+Owner decision 2026-12-01 ("support both oracle flows", ADR-0019 §24, decision-log
+`FVID-2026-12-01-oracle-two-flows`). Both start the same upstream stack and the same
+runtime tier; they differ in how the reference reaches the runtime pod.
+
+| | `--via live` (default) | `--via r2` |
+|---|---|---|
+| reference | served over HTTP by the upstream pod (`FV_ORACLE_URL`), which stays up on the driver's keepalive until the runtime pod has fetched it | published by the upstream pod into the oracle references' R2 bucket `fv-oracle-refs`, the pod released at once; the runtime pod fetches it from there (`FV_ORACLE_R2=<up7>`) |
+| hosts | two at once (upstream and runtime), within minutes of each other; `--capacity-wait-s` retries the runtime create meanwhile | one at a time: the upstream pod ends before the runtime pod is created |
+| reuse | none: every run makes the reference again | a published reference is reused and no upstream pod is created; `--refresh-reference` refuses it instead (the same `up_sha` is the same reference and is never overwritten: a new reference needs a new `--up-sha`) |
+| when | stock is plentiful, or the reference changes with every commit of the upstream scripts | stock is one host at a time (2026-12-01), or the same reference is measured against many runtime commits |
+| needs | nothing beyond today | the references' own R2 key (read and write, scoped to `fv-oracle-refs`) as the Runpod secrets `fv_oracle_r2_access_key_id` / `fv_oracle_r2_secret_access_key` (`docs/ops/runpod-secrets.md`); without them the publish step fails ("no oracle R2 key", or "R2 write refused (HTTP 403)" for a key that cannot write) and the run stops before the runtime pod |
+
+**The R2 layout.** A reference is the two-file tree `oracle/<target>/<up7>` at revision `<up7>` in the bucket
+`fv-oracle-refs` (owner decision 2026-12-02: its own bucket and key, not `fv-weights`; `FV_ORACLE_R2_BUCKET` in the
+driver's environment changes the name, never to `fv-weights`; layout and add-only rules as `docs/ops/r2-weights.md` §2): `oracle-dump.tar` (what the upstream pod serves over HTTP in the live flow) and
+`reference.json` (`target`, `up_sha7`, `image` (the upstream image reference), `dump_sha256`, `dump_bytes`,
+`written`, `pod`). It is published by `scripts/gpu/upstream/pod.sh`'s step `r2up:<target>@<up7>` with
+`r2-weights.py publish-dir`, so it has the trees' guarantees: every part sha-verified on the way up, the manifest
+written last with `If-None-Match: *`, nothing overwritten, a published manifest left alone. The runtime pod
+(`FV_ORACLE_R2=<up7>`, a tier whose pod has the R2 tools: `weights = "r2"` or `"volume+r2"`; the pod carries the
+oracle key as well, from the same secrets) fetches it with `r2-weights.py --key-prefix FV_ORACLE_R2 plan` + `r2-fetch.py` (sha-verified) into `<scratch>/oracle-r2`, unpacks the tar into `{ref}` and keeps
+`reference.json` beside it. The step's result is `oracle-<target>/r2up.json` in the upstream run directory, which
+the driver reads; the reuse check from the driver's host needs the oracle key in its environment
+(`FV_ORACLE_R2_ACCESS_KEY_ID` / `FV_ORACLE_R2_SECRET_ACCESS_KEY`, the weights' key does not do), else the upstream pod
+is created and its step finds the published manifest itself (seconds). Neither side ever uses the weights' read-only key
+(`fv_r2_*`) for references, and the oracle key reaches no weight tree.
+
+```sh
+./fv-lab oracle --via r2 --family wan-oracle-r2 --sha <7> \
+  --cells wan5b-oracle,wan5b-oracle-diff,wan5b-oracle-exact,wan5b-oracle-exact-diff \
+  --capacity-wait-s 1800 --stock-wait-s 2700 --yes
+```
+
 ## Upstream cells: host RAM
 
 On 2026-10-26 the `fasth3-4step-vsa` reference (same image, FastVideo
@@ -854,4 +889,9 @@ inputs into ours and `compare-dumps` diffs them. H100, `wan/cfce899-09271307`:
 VAE decode PSNR 65.7 dB (rel-L2 1.8e-3; exact f32 mode 1.4e-4), encode
 rel-L2 1.8e-3, DiT output rel-L2 2.7e-2 (t2v) / 1.5e-2 (i2v per-frame
 timesteps), from 3e-3 at the patch embedding and block 0 with no jump.
-Details in [ports/wan.md](ports/wan.md).
+Details in [ports/wan.md](ports/wan.md). The cells are the `wan` tier's and,
+alone, the `wan-oracle-r2` tier's (`fv-lab oracle --family wan-oracle-r2`;
+ADR-0019 §24, owner 2026-12-01): their reference pod is the `fastvideo-wan22`
+stack, which, like the tier, mounts no volume (both trees come from R2) and
+needs no 192 GB host-RAM floor (`min_ram_gb = 96`), so neither pod waits for
+an EU-RO-1 host.

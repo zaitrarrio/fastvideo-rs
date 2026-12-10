@@ -18,6 +18,8 @@
 #                                      hy15-720-i2v aux text-fp8 dit-prequant upscalers
 #                                      ltx25-ic-lora-ingredients ltx25-ref2v
 #                                      ltx25-dev ltx25-a2v-guided ltx2
+#                                      ltx25-extras ltx25-ic-lora-upscaler ltx25-ic-lora-hdr
+#                                      ltx25-lora-slowmo
 #                                      longlive-1.3b longlive2-5b longlive2-5b-nvfp4
 #                                      longlive-plug history-forcing-1.3b
 #                                      wan21-t2v-1.3b wan22-t2v-a14b ltx23-hq
@@ -161,6 +163,17 @@ needs() {
     ltx25-ref2v) echo "$(needs ltx25-two-stage) $(needs ltx25-ic-lora-ingredients)" ;;
     # The LTX-2.5 dev transformer (weights-manifest.tsv ltx25-dev; fetch-hub-tree.sh).
     ltx25-dev) echo "ltx25-dev:transformer_full" ;;
+    # The rest of the LTX-2.5 bundle (ltx-rs round 4: duration head, diffusion decoder, temporal upsampler, prompt
+    # enhancer + processor) (weights-manifest.tsv row of the same name; R2 only).
+    ltx25-extras)
+      echo "ltx25-extras:duration_head ltx25-extras:diffusion_decoder ltx25-extras:temporal_latent_upsampler ltx25-extras:prompt_enhancer ltx25-extras:processor" ;;
+    # LTX-2.5 LoRA ltx-rs runs (weights-manifest.tsv row of the same name; R2 only).
+    ltx25-ic-lora-upscaler)
+      echo ":ltx25-ic-lora-upscaler/ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors" ;;
+    ltx25-ic-lora-hdr)
+      echo ":ltx25-ic-lora-hdr/ltx-2.5-22b-ic-lora-sdr-to-hdr-1.0.safetensors :ltx25-ic-lora-hdr/ltx-2.5-22b-ic-lora-sdr-to-hdr-scene-emb.safetensors" ;;
+    ltx25-lora-slowmo)
+      echo ":ltx25-lora-slowmo/ltx-2.5-22b-lora-slow-motion-control-1.0.safetensors" ;;
     # Guided audio-to-video (A2VidPipelineTwoStage): the two-stage bundle, the
     # dev transformer and the distilled LoRA beside the bundle.
     ltx25-a2v-guided)
@@ -216,15 +229,19 @@ needs() {
       echo "$(needs h3-base) h3-turbo-loras:larry/minimax_h3_turbo_4step_ema_ckpt850.safetensors h3-turbo-loras:lightx2v/minimax_h3_fl2v_turbo_4step_v1.2_768p_bf16.safetensors h3-turbo-loras:lightx2v-v0.1/minimax_h3_fl2v_turbo_4step_v0.1.safetensors" ;;
     # The optional NCII prompt guard (fv-serve [moderation] ncii). Plus its sha: list.
     ncii-guard) echo ":auxiliary/ncii-light-guard/model.safetensors" ;;
+    # The avatar-rs roster (zaitrarrio/avatar-rs; weights-manifest.tsv avatar-rs/*): one weight file per tree.
+    avatar-rs)
+      local a=avatar-rs
+      echo ":$a/wav2vec2-base-960h/model.safetensors :$a/whisper-large-v3/model.safetensors :$a/flashhead-1.3b/Model_Pro/diffusion_pytorch_model.safetensors :$a/flashhead-1.3b/Model_Lite/diffusion_pytorch_model.safetensors :$a/avatar-forcing/model.pt :$a/wan22-s2v-14b/diffusion_pytorch_model-00001-of-00004.safetensors :$a/live-avatar/liveavatar.safetensors :$a/chanjing-avatar-14b/diffusion_pytorch_model.safetensors :$a/chanjing-avatar-v2v-5b/diffusion_pytorch_model.safetensors :$a/longcat-video-avatar-1.6/base_model/diffusion_pytorch_model-00001-of-00006.safetensors :$a/kandinsky-s2v-1.0-lite-distill/model/kandinsky_s2v_lite_distill.safetensors :$a/ditto-talkinghead/ditto_pytorch/models/decoder.pth :$a/ampixa-talkinghead/full/decoder.pth :$a/avtr-1/build_artifacts/avtr1.scripted.pt" ;;
     *) return 1 ;;
   esac
 }
 
 CELLS=(fasth3-8step fasth3-trim-8step fasth3-trim-8step-nvfp4 fasth3-v2-nvfp4 fasth3-4step-vsa-nvfp4 vdn-h3 vdn-h3-8step h3-base fasth3-4step-vsa fasth3-4step-dense sol-h3 sol-h3-spark h3-ref2va h3-ref2va-turbo ltx25-two-stage ltx23 fastwan21-1.3b
   wan22-ti2v-5b fastwan22-ti2v-5b wan21-t2v-14b sfwan21-1.3b mmaudio-44k-v2 fastwan21-1.3b-mmaudio sfwan21-1.3b-mmaudio hy15-480-t2v hy15-480-i2v hy15-720-t2v hy15-720-i2v aux text-fp8 dit-prequant upscalers
-  ltx25-ic-lora-ingredients ltx25-ref2v ltx25-dev ltx25-a2v-guided ltx2 longlive-1.3b longlive2-5b longlive2-5b-nvfp4 longlive-plug
+  ltx25-ic-lora-ingredients ltx25-ref2v ltx25-dev ltx25-extras ltx25-ic-lora-upscaler ltx25-ic-lora-hdr ltx25-lora-slowmo ltx25-a2v-guided ltx2 longlive-1.3b longlive2-5b longlive2-5b-nvfp4 longlive-plug
   history-forcing-1.3b sana-video-2b-480p wan21-t2v-1.3b wan22-t2v-a14b ltx23-hq lingbot-moe cosmos3-super upsampler-local
-  h3-turbo-loras ncii-guard)
+  h3-turbo-loras ncii-guard avatar-rs)
 
 # BEGIN GENERATED from families/*.toml by control/gen-configs.mjs; do not edit
 # variant_trees <variant id> -> the weight trees the variant reads (families/<family>.toml `trees`, as

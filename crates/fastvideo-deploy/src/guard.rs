@@ -111,7 +111,11 @@ pub enum GuardError {
 
 /// Runpod GPU instances only with the EU weights volume `bz0ofkfx45` in
 /// `EU-RO-1` (CLAUDE.md; plan §1, owner instruction 2026-10-23); the deleted
-/// US volume is refused by id and by name; volume weights only (C3a). Vast
+/// US volume is refused by id and by name; volume weights only (C3a). The
+/// one exception: a launch whose weights source is `r2` mounts no volume and
+/// may name any data centres, none included (owner decision 2026-11-30: a
+/// fv-lab `weights = "r2"` tier fetches every tree from the R2 weights store
+/// and runs wherever there is stock, docs/adr/0019-fv-lab.md §16.11). Vast
 /// and GCP have their own weights rules (C3b, §8).
 pub fn check_region(l: &Launch) -> Result<(), GuardError> {
     if let Some(r) = &l.placement.region {
@@ -127,9 +131,20 @@ pub fn check_region(l: &Launch) -> Result<(), GuardError> {
         ProviderKind::Vast => return check_vast(l),
         ProviderKind::Gcp => return check_gcp(l),
     }
+    if l.weights == WeightsSource::R2 {
+        // Every tree comes from R2 (owner decision 2026-11-30): no volume,
+        // so no data centre to be near; the region stays `eu` or none (above).
+        return match &l.placement.volume {
+            None => Ok(()),
+            Some(v) => Err(GuardError::Region(format!(
+                "weights source r2 with volume {}: an r2 launch fetches every tree from the R2 weights store and mounts no volume (owner decision 2026-11-30)",
+                v.id
+            ))),
+        };
+    }
     let Some(v) = &l.placement.volume else {
         return Err(GuardError::Region(format!(
-            "a Runpod GPU instance mounts the EU weights volume {EU_VOLUME_ID} (owner instruction 2026-10-23); this launch mounts none"
+            "a Runpod GPU instance mounts the EU weights volume {EU_VOLUME_ID} (owner instruction 2026-10-23; weights source r2 excepted, 2026-11-30); this launch mounts none"
         )));
     };
     if v.id == US_DELETED_VOLUME_ID || v.id == US_DELETED_VOLUME_NAME {

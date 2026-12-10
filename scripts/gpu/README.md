@@ -20,7 +20,7 @@ Nothing is compared against another framework. The references are:
 |---|---|---|---|---|
 | preflight `local` | none (Docker) | unit tests, NVRTC compile of every kernel (needs only `libnvrtc`), and the release binary the rented box runs, all built in Docker | 10–15 min cold, ~2 min warm | free |
 | `run mathprobe` | any (pick with `FV_OFFER_QUERY_EXTRA=gpu_name=…`) | which cuBLAS math (FP32 / TF32 / bf16 compute / bf16 buffers) this GPU honors, with the image's cuBLAS and a newer one | ~5–7 min | ~$0.01–0.02 |
-| **T1** `run kernels` | cheapest Ampere+ ≥8 GB | CUDA context; every NVRTC kernel, cuBLAS GEMMs and bf16 linears, dense/flash attention, cuDNN conv2d/conv3d and temporal unfold vs plain-Rust math; random-weight UMT5/DiT/VAE/UniPC/DMD GPU vs CPU path (exact and fast) | 10–15 min | $0.02–0.04 |
+| **T1** `run kernels` | cheapest Ampere+ ≥8 GB | CUDA context; every NVRTC kernel, cuBLAS GEMMs and bf16 linears, dense/flash attention, conv2d/conv3d (cuDNN's under `cudnn-ref`) and temporal unfold vs plain-Rust math; random-weight UMT5/DiT/VAE/UniPC/DMD GPU vs CPU path (exact and fast) | 10–15 min | $0.02–0.04 |
 | **T2** `run parity` | ≥16 GB | T1, plus real 1.3B DiT forward, VAE decode and 2-step UniPC, GPU vs CPU path | 45–75 min (CPU reference is slow) | $0.10–0.30 |
 | **T3** `run clip` | ≥24 GB, ≥80 GB RAM | T2, plus real prompt embeddings from cudarc UMT5-XXL on the GPU; a probe that projects 8s-clip time and VRAM before committing; two 8s clips (129 frames, 448×832, FastWan DMD) with per-step NaN and time guards and video quality gates; exact vs fast drift on a 2s clip | 90–150 min | $0.30–0.90 |
 
@@ -54,12 +54,14 @@ FV_PROMPT="a golden retriever on a beach at sunset" scripts/gpu/validate.sh run 
 `gen` is the lean tier: deploy, encode one prompt, generate one clip — no
 kernel, model or parity validation.
 
-`FASTVIDEO_CONV3D` picks the 3-D conv backend: `auto` (default: cuDNN on
-bf16 under bf16 math, cuDNN f32 under f32 math, whatever the timing, so the
-output is the same in every run), `cudnn`, `unfold` or `cudnn-bf16`.
-`FASTVIDEO_CONV3D_TIMED=1` restores the old per-shape timing (bf16 only
-competes under fast mode); it is not reproducible run to run. Every other
-timed kernel pick is fixed the same way (docs/perf/determinism.md).
+`FASTVIDEO_CONV3D` picks the 3-D conv backend: `auto` (default: the in-tree
+implicit GEMM on sm_90+ where C_in is a multiple of 8, else the direct f32
+kernel; no cuDNN, so the output is the same in every run) or `igemm` (the
+kernel on sm_80+; ADR-0024 step 3). `cudnn`, `unfold`, `cudnn-bf16` and
+`FASTVIDEO_CONV3D_TIMED=1` (the old per-shape timing, not reproducible run to
+run) exist only in an fv-gpucheck built with `--features cuda,cudnn-ref`;
+every other build refuses them. Every other timed kernel pick is fixed the
+same way (docs/perf/determinism.md).
 
 `FASTVIDEO_VAE_CHUNK` decodes several latent frames per pass instead of one.
 `2` is ~9% faster on an 8s clip and produces identical frames; `4` runs out of

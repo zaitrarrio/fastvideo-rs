@@ -85,6 +85,11 @@ pub struct StartOptions {
     pub min_driver: u32,
     /// `FV_SKIP_TAE=1` (the tier's `tae = false`).
     pub skip_tae: bool,
+    /// The pod mounts the EU volume at `/workspace` (`volume`, `volume+r2`):
+    /// the start command lists its trees and runs the `verify-weights.sh`
+    /// preflight. An `r2` tier's pod mounts none (ADR-0019 §16.11), and the
+    /// command skips both.
+    pub volume: bool,
     /// The runner (`fv-lab` in the image).
     pub runner: String,
     /// The pod's own wall cap (`FV_POD_CAP_S`, the tier's `wall_cap_s`): the
@@ -114,14 +119,14 @@ pub fn wait_limit_s(cap_s: u64, elapsed_s: f64) -> u64 {
 }
 
 impl StartOptions {
-    /// `runpod-http.sh`'s defaults for a tier. A `volume+r2` tier's idle
-    /// watchdog waits [`crate::weights::r2_idle_min`] minutes (85 for 3600 s
-    /// cells), both before and after the GPU's first use: an R2 fetch keeps
-    /// the GPU at 0 % (ADR-0019 §16.6).
+    /// `runpod-http.sh`'s defaults for a tier. A `volume+r2` or `r2` tier's
+    /// idle watchdog waits [`crate::weights::r2_idle_min`] minutes (85 for
+    /// 3600 s cells), both before and after the GPU's first use: an R2 fetch
+    /// keeps the GPU at 0 % (ADR-0019 §16.6).
     pub fn for_tier(tier: &Tier, tag: &str) -> Self {
         let (idle_min, idle_grace_min) = match tier.weights {
             TierWeights::Volume => (10, 30),
-            TierWeights::VolumeR2 => {
+            TierWeights::VolumeR2 | TierWeights::R2 => {
                 let m = crate::weights::r2_idle_min(tier.cell_timeout_s);
                 (m, m)
             }
@@ -139,6 +144,7 @@ impl StartOptions {
             idle_net_bytes: 262_144,
             min_driver: 580,
             skip_tae: !tier.tae,
+            volume: tier.weights.mounts_volume(),
             runner: format!("{FV_LAB_BIN} run"),
             cap_s: tier.wall_cap_s,
             run_deadline: None,
@@ -187,10 +193,33 @@ impl StartOptions {
     }
 }
 
+/// The volume's tree listing and `verify-weights.sh` preflight of the start
+/// command (`@VOLUME_PREFLIGHT@` of the template), as `runpod-http.sh`
+/// renders them: on a pod that mounts the volume, byte for byte.
+const VOLUME_PREFLIGHT: &str = r#"( cd /workspace/weights && for d in *; do echo "== $d"; find -L "$d" -maxdepth 3 \( -name '*.safetensors' -o -name '*.json' \) -printf '%s %p\n' 2>/dev/null | head -60; done ) >"$OUT/tree.txt" 2>&1
+# A pod script (FV_POD_SCRIPT) gates each of its cells on its own trees.
+if [ -z "" ]; then
+FV_WEIGHTS=/workspace/weights bash /opt/fastvideo-rs/scripts/gpu/verify-weights.sh @PREFLIGHT@ >"$OUT/weights.log" 2>&1
+echo "exit=$?" >>"$OUT/weights.log"
+fi
+"#;
+
+/// What an `r2` tier's pod has there instead: no volume to list or check
+/// (ADR-0019 §16.11); each arm fetches and gates on its own trees.
+const NO_VOLUME_PREFLIGHT: &str = "# No volume (weights = \"r2\", docs/adr/0019-fv-lab.md §16.11): no tree listing, no preflight;\n# the runner fetches each arm's trees from R2 and gates on them.\n";
+
 /// The pod's start command (`cmd: ["/bin/bash", "-c", <this>]`, v1's `dockerStartCmd`).
 pub fn start_command(o: &StartOptions) -> Result<String, PodError> {
     o.check()?;
     let mut s = START_TEMPLATE.trim_end_matches('\n').to_owned();
+    s = s.replace(
+        "@VOLUME_PREFLIGHT@\n",
+        if o.volume {
+            VOLUME_PREFLIGHT
+        } else {
+            NO_VOLUME_PREFLIGHT
+        },
+    );
     if o.idle_min == 0 {
         // `idle_watchdog` prints nothing when FV_IDLE_GPU_MIN=0.
         s = s
@@ -366,10 +395,38 @@ pub fn pod_name(family: &str, tag: &str) -> String {
 }
 
 /// The `Launch` of `tier` at `sha7`: one pod with the start command, the
-/// EU volume at `/workspace`, the tier's caps under fv-deploy's guards.
+/// EU volume at `/workspace` (an `r2` tier: no volume, and any data centre
+/// with stock when its region is `any`, ADR-0019 §16.11), the tier's caps
+/// under fv-deploy's guards.
 pub fn launch(tier: &Tier, sha7: &str, start: &StartOptions) -> Result<Launch, PodError> {
     check_sha7(sha7)?;
     let cmd = start_command(start)?;
+    let placement = if tier.weights.mounts_volume() {
+        Placement {
+            region: Some(tier.region.clone()),
+            data_centers: vec![EU_DATA_CENTER.into()],
+            volume: Some(VolumeMount {
+                id: EU_VOLUME_ID.into(),
+                mount_path: POD_VOLUME_MOUNT.into(),
+            }),
+            cloud: tier.cloud,
+        }
+    } else {
+        // No volume (owner decision 2026-11-30): `any` is no fv-control
+        // region and no data centre (Runpod picks one with stock; the pod
+        // body carries no `dataCenterIds`); `eu` keeps the EU data centre.
+        let any = tier.region == crate::plan::ANY_REGION;
+        Placement {
+            region: (!any).then(|| tier.region.clone()),
+            data_centers: if any {
+                Vec::new()
+            } else {
+                vec![EU_DATA_CENTER.into()]
+            },
+            volume: None,
+            cloud: tier.cloud,
+        }
+    };
     Ok(Launch {
         schema: LAUNCH_SCHEMA,
         name: pod_name(&tier.name, &start.tag),
@@ -378,13 +435,26 @@ pub fn launch(tier: &Tier, sha7: &str, start: &StartOptions) -> Result<Launch, P
         image: tier.image.image(sha7),
         entrypoint: Vec::new(),
         args: vec!["/bin/bash".into(), "-c".into(), cmd],
-        // A `volume+r2` tier's runner fetches the trees the volume lacks: the
-        // R2 key as Runpod secret references, never values (ADR-0019 §16).
+        // A `volume+r2` tier's runner fetches the trees the volume lacks, an
+        // `r2` tier's every tree: the R2 key as Runpod secret references,
+        // never values (ADR-0019 §16).
         env: {
             let mut env = match tier.weights {
                 TierWeights::Volume => std::collections::BTreeMap::new(),
-                TierWeights::VolumeR2 => crate::weights::r2_env_refs(),
+                TierWeights::VolumeR2 | TierWeights::R2 => crate::weights::r2_env_refs(),
             };
+            // `FV_ORACLE_R2=<up7>` (fv-lab oracle --via r2): the references
+            // are fetched from their own bucket with their own key, the
+            // Runpod secrets `fv_oracle_r2_*` (never the weights' key;
+            // owner 2026-12-02), as references, never values.
+            if start
+                .extra_env
+                .iter()
+                .flat_map(|e| e.split_whitespace())
+                .any(|e| e.starts_with("FV_ORACLE_R2="))
+            {
+                env.extend(crate::weights::oracle_r2_env_refs());
+            }
             if let Some(d) = start.run_deadline {
                 env.insert("FV_RUN_DEADLINE".into(), d.to_string());
             }
@@ -399,15 +469,7 @@ pub fn launch(tier: &Tier, sha7: &str, start: &StartOptions) -> Result<Launch, P
             // The tier's host-RAM floor (`gpu.minRamPerGpu`), when it sets one.
             min_ram_gb: tier.min_ram_gb,
         },
-        placement: Placement {
-            region: Some(tier.region.clone()),
-            data_centers: vec![EU_DATA_CENTER.into()],
-            volume: Some(VolumeMount {
-                id: EU_VOLUME_ID.into(),
-                mount_path: POD_VOLUME_MOUNT.into(),
-            }),
-            cloud: tier.cloud,
-        },
+        placement,
         disk: Disk {
             container_gb: tier.container_disk_gb,
             volume_gb: 0,
@@ -1499,6 +1561,124 @@ cells = ["c"]
                 .collect::<Vec<_>>(),
             [("FV_RUN_DEADLINE".to_owned(), "5".to_owned())]
         );
+    }
+
+    /// `FV_ORACLE_R2=<up7>` (`fv-lab oracle --via r2`, owner 2026-12-02): the
+    /// runtime pod also gets the oracle references' own key as Runpod secret
+    /// references (`fv_oracle_r2_*`), beside the weights' R2 key; without it
+    /// (the live flow) it does not.
+    #[test]
+    fn an_oracle_r2_launch_carries_the_oracle_key_as_secret_references_only() {
+        let t = Tier {
+            weights: TierWeights::R2,
+            region: "any".into(),
+            preflight: Vec::new(),
+            ..tier()
+        };
+        let mut o = StartOptions::for_tier(&t, "abcdef1-10241200");
+        assert_eq!(
+            launch(&t, "abcdef1", &o).unwrap().env,
+            crate::weights::r2_env_refs()
+        );
+        o.extra_env = vec![
+            "FV_ORACLE_R2=1234567".into(),
+            "FV_ORACLE_R2_BUCKET=fv-oracle-test".into(),
+        ];
+        let l = launch(&t, "abcdef1", &o).unwrap();
+        let mut want = crate::weights::r2_env_refs();
+        want.extend(crate::weights::oracle_r2_env_refs());
+        assert_eq!(l.env, want);
+        assert!(l
+            .env
+            .iter()
+            .filter(|(k, _)| k.starts_with("FV_ORACLE_R2_"))
+            .all(|(_, v)| v.starts_with("{{ RUNPOD_SECRET_fv_oracle_r2_") && v.ends_with(" }}")));
+    }
+
+    /// An `r2` tier's launch (ADR-0019 §16.11, owner 2026-11-30): no volume,
+    /// weights source `r2`, no data centre when its region is `any` (the pod
+    /// body then has no `mounts` and no `dataCenterIds`: Runpod picks any
+    /// with stock), the EU data centre when it is `eu`; the R2 key as secret
+    /// references and the R2 idle limits as on a `volume+r2` tier; the start
+    /// command without the volume's tree listing and preflight, else the
+    /// same; fv-deploy's region guard passes it.
+    #[test]
+    fn an_r2_launch_mounts_no_volume_and_takes_any_data_centre() {
+        use fastvideo_deploy::provider::runpod::pod_create_body;
+        let t = Tier {
+            weights: TierWeights::R2,
+            region: "any".into(),
+            preflight: Vec::new(),
+            ..tier()
+        };
+        let o = StartOptions::for_tier(&t, "abcdef1-10241200");
+        assert!(!o.volume);
+        assert_eq!((o.idle_min, o.idle_grace_min), (85, 85));
+        let l = launch(&t, "abcdef1", &o).unwrap();
+        assert_eq!(l.weights, fastvideo_deploy::provider::WeightsSource::R2);
+        assert_eq!(l.placement.volume, None);
+        assert_eq!(l.placement.region, None);
+        assert!(l.placement.data_centers.is_empty());
+        assert_eq!(guard::check_region(&l), Ok(()));
+        assert!(guard::check_guards(&l.guards).is_ok());
+        let body = pod_create_body(&l);
+        assert!(body.get("mounts").is_none(), "{body}");
+        assert!(body.get("dataCenterIds").is_none(), "{body}");
+        assert_eq!(
+            l.env.keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "FV_WEIGHTS_R2_ACCESS_KEY_ID",
+                "FV_WEIGHTS_R2_SECRET_ACCESS_KEY"
+            ]
+        );
+        assert!(l
+            .env
+            .values()
+            .all(|v| v.starts_with("{{ RUNPOD_SECRET_fv_r2_") && v.ends_with(" }}")));
+        let cmd = &l.args[2];
+        assert!(!cmd.contains("/workspace/weights"), "{cmd}");
+        assert!(!cmd.contains("verify-weights.sh"), "{cmd}");
+        assert!(!cmd.contains("PREFLIGHT@"), "{cmd}");
+        assert!(cmd.contains("fetch-tae.sh"), "the TAE fetch stays: {cmd}");
+        assert!(cmd.contains("fv-lab run rtx6000 >\"$OUT/matrix.out\""));
+        // The same command as the volume+r2 tier's but for that block.
+        let vr2 = Tier {
+            weights: TierWeights::VolumeR2,
+            ..tier()
+        };
+        let vl = launch(
+            &vr2,
+            "abcdef1",
+            &StartOptions::for_tier(&vr2, "abcdef1-10241200"),
+        )
+        .unwrap();
+        assert_eq!(
+            cmd.replace(
+                NO_VOLUME_PREFLIGHT,
+                &VOLUME_PREFLIGHT.replace("@PREFLIGHT@", "sol-h3")
+            ),
+            vl.args[2]
+        );
+        // `eu`: the EU data centre, still no volume.
+        let eu = Tier {
+            region: "eu".into(),
+            ..t.clone()
+        };
+        let l = launch(
+            &eu,
+            "abcdef1",
+            &StartOptions::for_tier(&eu, "abcdef1-10241200"),
+        )
+        .unwrap();
+        assert_eq!(l.placement.region.as_deref(), Some("eu"));
+        assert_eq!(l.placement.data_centers, ["EU-RO-1"]);
+        assert_eq!(l.placement.volume, None);
+        assert_eq!(guard::check_region(&l), Ok(()));
+        assert_eq!(
+            pod_create_body(&l)["dataCenterIds"],
+            serde_json::json!(["EU-RO-1"])
+        );
+        assert!(pod_create_body(&l).get("mounts").is_none());
     }
 
     #[test]

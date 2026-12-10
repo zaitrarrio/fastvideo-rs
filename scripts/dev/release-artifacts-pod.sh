@@ -8,14 +8,12 @@
 #
 #   set            what (Dockerfile stage it replaces)                    tarball root
 #   oxide          Tile-IR NVFP4 cubins, fv-oxide-aot --sm 100,120 (oxide)  out/oxide/
-#   gpucheck       fv-gpucheck --features cuda + oxide embedded (binary)   fv-gpucheck, .build-id, out/fv-lab
+#   gpucheck       fv-gpucheck --features cuda,cudnn-ref + oxide embedded   fv-gpucheck, .build-id, out/fv-lab
 #                  and fv-lab --features cli (lab-build, ADR-0019; no CUDA)
 #   gpucheck-vast  vast-pytorch.Dockerfile's fv-gpucheck: no nvcc on the
 #                  builder there, so no AOT/oxide cubins (binary)          fv-gpucheck, .build-id
 #   hf-fm          cargo install hf-fetch-model --features cli (hf-fm)     out/hf-fm, out/hf-fetch-model
 #   serve-cuda     fv-serve --features $FV_SERVE_FEATURES (serve-build)    out/fv-serve, out/fv-serve.features, out/fv-boot
-#   serve-cuda-static  fv-serve --features $FV_STATIC_FEATURES (static-build): static cuBLAS / cuBLASLt / cudart /
-#                  NVRTC / CUPTI from $CUDA_HOME's *_static.a, cuDNN shared  out/fv-serve, out/fv-serve.features, out/fv-boot
 #   serve-cpu      fv-serve --features $FV_CPU_FEATURES (cpu-build)     out/fv-serve, out/fv-serve.features, out/fv-boot
 #   serve-fake     serve-compat.yml's debug fv-serve --features fake,full  fv-serve
 #   gpucheck-tests gpucheck-t0.yml's `cargo test -p fastvideo-gpucheck
@@ -45,11 +43,10 @@ log() { printf '[rel %s] %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 die() { log "FATAL: $*"; exit 2; }
 : "${FV_REL_SHA:?FV_REL_SHA}" "${FV_BUILD_ID:?FV_BUILD_ID}" "${FV_GIT_SHA:?FV_GIT_SHA}" "${CARGO_TARGET_DIR:?CARGO_TARGET_DIR}" "${CUDA_HOME:?CUDA_HOME}"
 [[ "$FV_REL_SHA" =~ ^[0-9a-f]{40}$ ]] || die "FV_REL_SHA must be a full sha"
-ALL_SETS="oxide gpucheck gpucheck-vast hf-fm serve-cuda serve-cuda-static serve-cpu serve-fake gpucheck-tests"
+ALL_SETS="oxide gpucheck gpucheck-vast hf-fm serve-cuda serve-cpu serve-fake gpucheck-tests"
 SETS=" ${FV_REL_SETS:-$ALL_SETS} "
 SERVE_FEATURES="${FV_SERVE_FEATURES:-cuda,http-client}"
 CPU_FEATURES="${FV_CPU_FEATURES:-http-client}"
-STATIC_FEATURES="${FV_STATIC_FEATURES:-cuda-static,http-client}"
 MAX_GLIBC="${FV_REL_MAX_GLIBC:-2.35}"
 SRC="$PWD"
 T="$CARGO_TARGET_DIR"
@@ -157,8 +154,8 @@ build_oxide() {
 with_oxide() { FV_OXIDE_CUBIN_DIR="$OXIDE_DIR" FV_REQUIRE_OXIDE=100,120 "$@"; }
 
 build_gpucheck() {
-  log "gpucheck: cargo build --release -p fastvideo-gpucheck --features cuda"
-  with_oxide cargo build --release -p fastvideo-gpucheck --features cuda >&2
+  log "gpucheck: cargo build --release -p fastvideo-gpucheck --features cuda,cudnn-ref"
+  with_oxide cargo build --release -p fastvideo-gpucheck --features cuda,cudnn-ref >&2
   # The image smoke check, minus the GPU: NVRTC compile gate, AOT cubins and
   # the oxide cubins for both SMs embedded (the job env has libnvrtc).
   "$T/release/fv-gpucheck" --out "$OUT/nvrtc" nvrtc >&2
@@ -185,7 +182,7 @@ build_gpucheck_vast() {
   log "gpucheck-vast: same build without nvcc and oxide (as vast-pytorch.Dockerfile)"
   env -u FV_OXIDE_CUBIN_DIR -u FV_REQUIRE_OXIDE NVCC=/usr/local/cuda-13.0/bin/nvcc \
     PATH="$(tr ':' '\n' <<<"$PATH" | grep -v "^$CUDA_HOME/bin$" | paste -sd:)" CARGO_TARGET_DIR="$T/vast" \
-    cargo build --release -p fastvideo-gpucheck --features cuda >&2
+    cargo build --release -p fastvideo-gpucheck --features cuda,cudnn-ref >&2
   grep -qs "no nvcc found" "$T"/vast/release/build/fastvideo-cudarc-*/output || die "gpucheck-vast: expected the no-nvcc build"
   mkdir -p "$STAGE/gpucheck-vast"
   cp "$T/vast/release/fv-gpucheck" "$STAGE/gpucheck-vast/fv-gpucheck"
@@ -275,35 +272,19 @@ check_glibc() {
   log "glibc: every ELF needs <= GLIBC_$MAX_GLIBC"
 }
 
+# ADR-0024 step 3d: no served binary needs cuDNN.
+needed_of() { readelf -d "$1" 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'; }
+assert_no_cudnn() {
+  # DT_NEEDED, and the dlopen name (cudarc's cudnn module names libcudnn.so.9 in the binary when it is compiled in).
+  if needed_of "$1" | grep -q libcudnn || grep -aq libcudnn "$1"; then
+    die "$1 needs or loads libcudnn (a cudnn-ref build?): $(needed_of "$1" | tr '\n' ' ')"
+  fi
+}
 # ---- build ------------------------------------------------------------------
 OXIDE_DIR=""; OXIDE_KEY=""; HF_FM_VERSION=""
-if want oxide || want gpucheck || want serve-cuda || want serve-cuda-static || want serve-cpu; then build_oxide; fi
+if want oxide || want gpucheck || want serve-cuda || want serve-cpu; then build_oxide; fi
 want gpucheck && build_gpucheck
-want serve-cuda && build_serve serve-cuda "$SERVE_FEATURES"
-if want serve-cuda-static; then
-  # The static link (ADR-0024 step 4) takes the toolkit's *_static.a and the driver stub from CUDA_HOME
-  # (docker/gpucheck.Dockerfile static-build installs the same -dev packages); the binary must need no shared
-  # cuBLAS / NVRTC / cudart / CUPTI.
-  for a in cublas_static cublasLt_static cudart_static nvrtc_static nvptxcompiler_static nvrtc-builtins_static culibos cupti_static; do
-    [[ -f "$CUDA_HOME/lib64/lib$a.a" || -f "$CUDA_HOME/targets/x86_64-linux/lib/lib$a.a" ]] || die "serve-cuda-static: no lib$a.a in $CUDA_HOME (install the -dev packages: libcublas-dev, cuda-cupti-dev, cuda-cudart-dev)"
-  done
-  # cudarc also asks for `static:+whole-archive=stdc++` and `=cudnn`, resolved from the same root list when its rlib
-  # is built: a second root whose lib64 links the compiler's libstdc++.a and holds an empty libcudnn.a (cuDNN stays
-  # the shared library; fastvideo-cudarc's build.rs adds dylib=cudnn).
-  # (the loader cache may predate the package's install in a fresh image: refresh it, then look at the usual places)
-  ldconfig 2>/dev/null || true
-  if ! ldconfig -p 2>/dev/null | grep -q 'libcudnn\.so\.9 ' \
-     && [[ ! -f /usr/lib/x86_64-linux-gnu/libcudnn.so.9 && ! -f /usr/lib64/libcudnn.so.9 && ! -f "$CUDA_HOME/lib64/libcudnn.so.9" ]]; then
-    die "serve-cuda-static: no libcudnn.so.9 for the link (cuDNN stays shared: install the cuDNN runtime package; looked in the loader cache, /usr/lib/x86_64-linux-gnu, /usr/lib64, $CUDA_HOME/lib64)"
-  fi
-  static_root="$STAGE/static-link-root"
-  mkdir -p "$static_root/lib64" && ln -sfn "$(c++ -print-file-name=libstdc++.a)" "$static_root/lib64/libstdc++.a"
-  printf '!<arch>\n' > "$static_root/lib64/libcudnn.a"
-  CUDA_TOOLKIT_ROOT_DIR="$static_root" build_serve serve-cuda-static "$STATIC_FEATURES"
-  if ldd "$STAGE/serve-cuda-static/out/fv-serve" | grep -E 'libcublas|libnvrtc|libcudart|libcupti'; then
-    die "serve-cuda-static: fv-serve still needs a shared CUDA library"
-  fi
-fi
+want serve-cuda && { build_serve serve-cuda "$SERVE_FEATURES"; assert_no_cudnn "$STAGE/serve-cuda/out/fv-serve"; }
 want serve-cpu && build_serve serve-cpu "$CPU_FEATURES"
 want serve-fake && build_serve_fake
 want gpucheck-tests && build_gpucheck_tests
@@ -317,14 +298,15 @@ mtime="@$(date -d "${FV_BUILD_TIME:-1970-01-01T00:00:00Z}" +%s 2>/dev/null || ec
 sets_json='{}'
 for d in "$STAGE"/*/; do
   set="$(basename "$d")"
+  want "$set" || die "pack: $set under $STAGE is not a requested set (SETS:$SETS)"
   tar -C "$d" --sort=name --owner=0 --group=0 --numeric-owner --mtime="$mtime" -cf - . | gzip -n -6 >"$OUT/$set.tar.gz"
   files="$(cd "$d" && find . -type f -printf '%P\n' | LC_ALL=C sort | while IFS= read -r p; do
       printf '%s\t%s\t%s\t%s\n' "$p" "$(sha256sum "$p" | cut -d' ' -f1)" "$(stat -c %s "$p")" "$(stat -c %a "$p")"; done \
     | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: {sha256: .[1], size: (.[2]|tonumber), mode: .[3]}}) | from_entries')"
   feats=""
   case "$set" in
-    serve-cuda) feats="$SERVE_FEATURES" ;; serve-cuda-static) feats="$STATIC_FEATURES" ;; serve-cpu) feats="$CPU_FEATURES" ;;
-    serve-fake) feats="fake,full" ;; gpucheck|gpucheck-vast) feats="cuda" ;; hf-fm) feats="cli" ;;
+    serve-cuda) feats="$SERVE_FEATURES" ;; serve-cpu) feats="$CPU_FEATURES" ;;
+    serve-fake) feats="fake,full" ;; gpucheck|gpucheck-vast) feats="cuda,cudnn-ref" ;; hf-fm) feats="cli" ;;
   esac
   needed="$(while IFS= read -r -d '' f; do
         if is_host_elf "$f"; then readelf -d "$f" 2>/dev/null || true; fi

@@ -39,6 +39,7 @@ default = []
 # Device checks (nvrtc, device, kernels) and GPU runs of every other stage.
 cuda = [
     "fastvideo-cudarc/cuda",
+    "fastvideo-cudarc/gpu-trace",
     "fastvideo-cudarc/link-dynamic",
     # The nvfp4_gemm / nvfp4_linear groups and the nvrtc report's oxide cubins.
     "fastvideo-cudarc/oxide",
@@ -50,6 +51,13 @@ cuda = [
     "dep:fastvideo-media",
     "dep:tokio",
 ]
+
+# The cuDNN reference (ADR-0024 step 3d): the cuDNN SDPA graphs and convolution
+# routes the compare rows (`attn3*`, `attn2`'s cudnn_sdpa rows, `conv`'s
+# `cudnn_conv2d_*` / `cudnn_conv3d_*`, `conv_routes`) measure the in-tree
+# kernels against. Without it those rows are skipped with a note, not failed,
+# and the binary needs no cuDNN. `cuda` alone does not turn it on.
+cudnn-ref = ["cuda", "fastvideo-cudarc/cudnn-ref"]
 
 [lints.rust]
 # Kernel-level parity checks launch NVRTC kernels directly (`unsafe fn`).

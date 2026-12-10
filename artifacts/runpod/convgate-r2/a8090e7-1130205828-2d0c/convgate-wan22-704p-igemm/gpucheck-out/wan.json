@@ -1,0 +1,144 @@
+{
+  "checks": [
+    {
+      "limits": {},
+      "name": "load",
+      "ok": true,
+      "values": {
+        "dit_residency": "resident",
+        "mem_used_mib": 21794,
+        "moe": null,
+        "seconds": 34.498933546
+      }
+    },
+    {
+      "limits": {},
+      "name": "cold_generation",
+      "ok": true,
+      "values": {
+        "audio_generate_s": 0.0,
+        "audio_s": 0.0,
+        "decode_s": 13.278598427,
+        "decoder": "wan-vae",
+        "denoise_s": 4.639554178,
+        "step_s": [
+          1.621197323,
+          1.5073034779999999,
+          1.510757514
+        ],
+        "text_cache": "miss",
+        "text_s": 0.443670192,
+        "total_s": 18.500112163,
+        "video_encode_s": 0.123123464,
+        "video_push_s": 0.00009794199999999999,
+        "video_rgb_s": 0.10694259500603653,
+        "video_vae_s": 13.14290510559082,
+        "video_wait_s": 2.119879861,
+        "write_s": 0.103941309
+      }
+    },
+    {
+      "limits": {},
+      "name": "timings",
+      "ok": true,
+      "values": {
+        "audio_generate_s": 0.0,
+        "audio_s": 0.0,
+        "decode_s": 13.264128433,
+        "decoder": "wan-vae",
+        "denoise_s": 4.559876268,
+        "frames_sha256": "3f46c2f293969c0e5e8dd723ce8b3fe13a66a4255fb25edb9f9c60cc7a4de382",
+        "peak_mib": 62276,
+        "step_s": [
+          1.5179274409999999,
+          1.520816322,
+          1.520886653
+        ],
+        "text_cache": "hit",
+        "text_s": 0.001969571,
+        "total_s": 17.860629312,
+        "video_encode_s": 0.113405039,
+        "video_push_s": 0.00007661299999999999,
+        "video_rgb_s": 0.0898582289995286,
+        "video_vae_s": 13.142545585632325,
+        "video_wait_s": 2.124930215,
+        "write_s": 0.087374792
+      }
+    },
+    {
+      "limits": {
+        "expected": 121
+      },
+      "name": "frames",
+      "ok": true,
+      "values": {
+        "decoded": 121,
+        "written": 121
+      }
+    },
+    {
+      "limits": {
+        "std_min": 0.02
+      },
+      "name": "middle_frame_not_flat",
+      "ok": true,
+      "values": {
+        "frame": "/fvscratch/runs/convgate-r2/a8090e7-1130205828-2d0c/convgate-wan22-704p-igemm/frames/frame-060.png",
+        "mean": 0.41562940219182326,
+        "std": 0.23630582996225444
+      }
+    }
+  ],
+  "context": {
+    "benchmark_json": "/fvscratch/runs/convgate-r2/a8090e7-1130205828-2d0c/convgate-wan22-704p-igemm/benchmark.json",
+    "cuda_feature": true,
+    "device": {
+      "compute_capability": [
+        12,
+        0
+      ],
+      "free_mib": 96545,
+      "name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "spec": "cuda",
+      "total_mib": 97251
+    },
+    "mode": "fast",
+    "request": {
+      "cond_cache": true,
+      "dmd": true,
+      "dmd_steps": [
+        1000,
+        757,
+        522
+      ],
+      "flow_shift": 5.0,
+      "guidance": 1.0,
+      "guidance_2": null,
+      "height": 704,
+      "num_frames": 121,
+      "plug": null,
+      "preset": "fast_wan_2_2_ti2v_5b",
+      "prompt_set": null,
+      "step_distill": null,
+      "steps": 3,
+      "text_cache": "/fvscratch/runs/convgate-r2/a8090e7-1130205828-2d0c/convgate-wan22-704p-igemm/text-cache",
+      "unipc_sigmas": "fastvideo",
+      "vae": "full",
+      "vsa": false,
+      "warm": true,
+      "weights": "/fvscratch/weights/fastwan22-ti2v-5b",
+      "width": 1280
+    }
+  },
+  "elapsed_s": 71.676948038,
+  "env": {
+    "FASTVIDEO_CONV2D_IGEMM": "0",
+    "FASTVIDEO_CONV3D": "igemm",
+    "FASTVIDEO_CONV_BIAS_FUSED": "0",
+    "FASTVIDEO_WAN_VAE": "full"
+  },
+  "error": null,
+  "git_sha": null,
+  "stage": "wan",
+  "status": "pass"
+}

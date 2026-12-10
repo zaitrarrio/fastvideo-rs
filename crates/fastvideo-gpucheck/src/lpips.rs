@@ -24,7 +24,7 @@
 //!    spatial mean. The score is the sum over the five layers.
 //!
 //! Two backends: plain Rust on the CPU (the reference; tests) and the device
-//! (the convolutions on cuDNN, the cheap elementwise rest on the host), which
+//! (the convolutions on the GPU, the cheap elementwise rest on the host), which
 //! the matrix uses.
 
 use std::path::{Path, PathBuf};
@@ -299,7 +299,8 @@ fn layer_distance_host(a: &[f32], b: &[f32], lin: &[f32], c: usize, hw: usize) -
 
 // ---------------------------------------------------------------- device
 
-/// The five convolutions on the GPU (cuDNN, f32); bias + ReLU, the max pools
+/// The five convolutions on the GPU (`conv_direct`, f32 FMA; cuDNN f32 before
+/// ADR-0024 WO-3c); bias + ReLU, the max pools
 /// and the distance stay on the host, where they are a few MB of work. No
 /// runtime-compiled kernel: NVRTC PTX can be newer than the pod's driver
 /// accepts (CUDA_ERROR_UNSUPPORTED_PTX_VERSION), and the crate's embedded
@@ -337,13 +338,15 @@ impl DeviceNet {
                 (x, h, w) = (p, ph, pw);
             }
             let xd = s.memcpy_stod(&x)?;
-            let (y, shape) = fastvideo_cudarc::rt::conv::cudnn_conv(
+            let (y, shape) = fastvideo_cudarc::rt::conv_direct::conv_direct(
                 &xd,
                 &[1, c, h, w],
                 &self.convs[j],
                 &[conv.cout, conv.cin, conv.k, conv.k],
                 &[conv.pad, conv.pad],
                 &[conv.stride, conv.stride],
+                &[1, 1],
+                1,
             )
             .map_err(|e| anyhow::anyhow!("lpips conv{}: {e}", j + 1))?;
             let mut y = s.memcpy_dtov(&y)?;
@@ -409,7 +412,7 @@ impl Lpips {
     pub fn backend(&self) -> &'static str {
         #[cfg(feature = "cuda")]
         if self.dev.is_some() {
-            return "cuda (cuDNN conv)";
+            return "cuda (direct conv)";
         }
         "cpu"
     }

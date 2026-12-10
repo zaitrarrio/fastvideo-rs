@@ -1,0 +1,278 @@
+{
+  "checks": [
+    {
+      "limits": {},
+      "name": "text_encoder",
+      "ok": true,
+      "values": {
+        "chosen": "streamed",
+        "device_gib": 0.0,
+        "free_gib_before_load": 94.28082275390625,
+        "load_seconds": 0.0,
+        "requested": "Streamed"
+      }
+    },
+    {
+      "limits": {},
+      "name": "load",
+      "ok": true,
+      "values": {
+        "audio_vae_s": 0.15730399,
+        "dit_residency": "resident",
+        "dit_s": 6.403413242,
+        "refiner_s": 0.208274118,
+        "seconds": 18.545732694,
+        "text_encoder_s": 0.0,
+        "video_vae_s": 2.778402786
+      }
+    },
+    {
+      "limits": {},
+      "name": "cold_generation",
+      "ok": true,
+      "values": {
+        "audio_decode_s": 0.238814182,
+        "decode_s": 2.2591177510000002,
+        "denoise_s": 6.285332952,
+        "refine_s": 0.005545639,
+        "step_s": [
+          1.6282979736328125,
+          1.571773193359375,
+          1.54131787109375,
+          1.5436728515625
+        ],
+        "text_cache": "miss",
+        "text_encoder": "streamed",
+        "text_s": 4.92924511,
+        "total_s": 13.56555963,
+        "video_decode_s": 2.020303569,
+        "video_encode_s": 0.056289919,
+        "video_push_s": 0.000025719,
+        "video_rgb_s": 0.042822716000392794,
+        "video_vae_s": 1.9566779754459855,
+        "video_wait_s": 0.15804532799999998,
+        "write_s": 0.043643304
+      }
+    },
+    {
+      "limits": {},
+      "name": "timings",
+      "ok": true,
+      "values": {
+        "audio_decode_s": 0.237611262,
+        "decode_s": 2.263985486,
+        "denoise_s": 6.242938347,
+        "load_s": 18.545732694,
+        "peak_mib": 38630,
+        "refine_s": 0.000453859,
+        "step_s": [
+          1.591732666015625,
+          1.5484265136718751,
+          1.550488525390625,
+          1.5520543212890625
+        ],
+        "text_cache": "hit",
+        "text_encoder": "cache",
+        "text_s": 0.182294588,
+        "total_s": 8.767600503,
+        "video_decode_s": 2.026374224,
+        "video_encode_s": 0.049492968,
+        "video_push_s": 0.000032368,
+        "video_rgb_s": 0.04008905099761516,
+        "video_vae_s": 1.9690258148014546,
+        "video_wait_s": 0.159251543,
+        "warm": true,
+        "write_s": 0.038537111
+      }
+    },
+    {
+      "limits": {
+        "expected": "hit (or disabled)"
+      },
+      "name": "warm_text_is_a_cache_hit",
+      "ok": true,
+      "values": {
+        "text_cache": "hit",
+        "text_s": 0.182294588
+      }
+    },
+    {
+      "limits": {
+        "expected": 124
+      },
+      "name": "frames",
+      "ok": true,
+      "values": {
+        "decoded": 124
+      }
+    },
+    {
+      "limits": {
+        "std_min": 0.02
+      },
+      "name": "middle_frame_not_flat",
+      "ok": true,
+      "values": {
+        "frame": "/fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-h3-direct/frames/frame-062.png",
+        "mean": 0.5003052013963039,
+        "std": 0.27012450827235995
+      }
+    },
+    {
+      "limits": {
+        "expected": "output.mp4 with an audio track"
+      },
+      "name": "mp4_written",
+      "ok": true,
+      "values": {
+        "mp4": "/fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-h3-direct/frames/output.mp4"
+      }
+    }
+  ],
+  "context": {
+    "benchmark_json": "/fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-h3-direct/benchmark.json",
+    "cuda_feature": true,
+    "device": {
+      "compute_capability": [
+        12,
+        0
+      ],
+      "free_mib": 96543,
+      "name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "spec": "cuda",
+      "total_mib": 97251
+    },
+    "device_budget_gib": null,
+    "memory_plan": {
+      "resident": {
+        "peak_gib": 53.87927266955376,
+        "stages": [
+          {
+            "gib": 51.905614107847214,
+            "stage": "text"
+          },
+          {
+            "gib": 48.275975435972214,
+            "stage": "refine"
+          },
+          {
+            "gib": 53.87927266955376,
+            "stage": "denoise"
+          },
+          {
+            "gib": 46.546623677015305,
+            "stage": "audio_decode"
+          },
+          {
+            "gib": 49.436656683683395,
+            "stage": "video_decode"
+          }
+        ]
+      },
+      "streamed": {
+        "peak_gib": 11.871074885129929,
+        "stages": [
+          {
+            "gib": 7.503166675567627,
+            "stage": "text"
+          },
+          {
+            "gib": 5.309156894683838,
+            "stage": "refine"
+          },
+          {
+            "gib": 10.91245412826538,
+            "stage": "denoise"
+          },
+          {
+            "gib": 2.3855392932891846,
+            "stage": "audio_decode"
+          },
+          {
+            "gib": 11.871074885129929,
+            "stage": "video_decode"
+          }
+        ]
+      }
+    },
+    "mode": "fast",
+    "output": {
+      "audio_samples_per_channel": 165600,
+      "frames": 124,
+      "mp4": "/fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-h3-direct/frames/output.mp4",
+      "sequence_length": 14890,
+      "text_tokens": 46,
+      "wav": "/fvscratch/runs/convgate-r2/69126fa-1201063231-7eba/convgate-audio-h3-direct/frames/audio.wav"
+    },
+    "request": {
+      "attention": "vsa-h3 + to_gate_compress",
+      "height": 480,
+      "num_frames": 124,
+      "prompt": "A man in his thirties talking to the camera in a bright living room, medium close-up, natural expressions and hand gestures, soft window light. He says: <d>Hello, this was generated entirely in Rust.</d>",
+      "prompt_set": null,
+      "seconds": 5,
+      "seed": 1024,
+      "techniques": {
+        "plan": [
+          "vsa (sparsity recipe, group default)"
+        ],
+        "profile": null,
+        "settings": [],
+        "sources": [
+          {
+            "from": "recipe",
+            "seam": "attention_backend"
+          }
+        ]
+      },
+      "text_cache": "/fvscratch/h3-text-cache",
+      "text_weights": "/fvscratch/weights/h3-base",
+      "video_vae": "official",
+      "warm": true,
+      "width": 832
+    },
+    "stage_memory": {
+      "dit_residency": "resident",
+      "stages": [
+        {
+          "end_used_gib": 32.43589452654123,
+          "peak_reserved_gib": 32.59375,
+          "peak_used_gib": 32.43589452654123,
+          "stage": "text"
+        },
+        {
+          "end_used_gib": 32.43635515123606,
+          "peak_reserved_gib": 32.59375,
+          "peak_used_gib": 32.441422022879124,
+          "stage": "refine"
+        },
+        {
+          "end_used_gib": 32.44110444933176,
+          "peak_reserved_gib": 36.65625,
+          "peak_used_gib": 36.16414459049702,
+          "stage": "denoise"
+        },
+        {
+          "end_used_gib": 32.44110444933176,
+          "peak_reserved_gib": 32.71875,
+          "peak_used_gib": 32.57275680452585,
+          "stage": "audio_decode"
+        },
+        {
+          "end_used_gib": 32.446265019476414,
+          "peak_reserved_gib": 33.6875,
+          "peak_used_gib": 33.24116865545511,
+          "stage": "video_decode"
+        }
+      ]
+    }
+  },
+  "elapsed_s": 41.270605525,
+  "env": {
+    "FASTVIDEO_CONV1D": "direct"
+  },
+  "error": null,
+  "git_sha": null,
+  "stage": "h3",
+  "status": "pass"
+}

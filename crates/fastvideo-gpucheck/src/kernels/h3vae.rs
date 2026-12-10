@@ -240,6 +240,7 @@ fn sdpa(c: &mut Ctx<'_>, t: usize) -> StageResult<()> {
     for (kname, kernel) in [
         ("v1", FlashKernel::V1),
         ("v2", FlashKernel::V2),
+        #[cfg(feature = "cudnn-ref")]
         ("cudnn", FlashKernel::Cudnn),
     ] {
         let s = median3(&mut || {
@@ -285,6 +286,7 @@ fn sdpa(c: &mut Ctx<'_>, t: usize) -> StageResult<()> {
         "v1_vs_v2_mismatches".into(),
         json!(mism(&outs["v1"], &outs["v2"])),
     );
+    #[cfg(feature = "cudnn-ref")]
     row.insert(
         "cudnn_vs_v2_rel_l2".into(),
         json!(rel_l2(&outs["cudnn"], &outs["v2"])),

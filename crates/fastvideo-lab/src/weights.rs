@@ -1,7 +1,10 @@
 //! Weights by tree for a `weights = "volume+r2"` tier (docs/adr/0019-fv-lab.md
 //! §16): every tree an arm reads comes from the EU volume when the volume
 //! holds it (`scripts/gpu/volumes.sh` `FV_EU_VOLUME_TREES`), else from the R2
-//! weights store when it is published there (`scripts/gpu/weights-r2.tsv`),
+//! weights store when it is published there (`scripts/gpu/weights-r2.tsv`);
+//! and for a `weights = "r2"` tier (§16.11), whose pod mounts no volume: the
+//! same sources with no volume trees ([`TreeSources::load_r2_only`]), so
+//! every published tree is fetched and nothing is linked. The R2 part is
 //! fetched onto the container disk before the arm by the repository's own
 //! tools (`r2-weights.py plan`, then `r2-fetch.py`, the fetcher fv-boot runs);
 //! a tree in neither is not fetched, and the arm's gate records it as skipped
@@ -74,6 +77,58 @@ pub const R2_KEY_ENV: [(&str, &str); 2] = [
     ("FV_WEIGHTS_R2_SECRET_ACCESS_KEY", "fv_r2_secret_access_key"),
 ];
 
+/// The oracle references' own R2 key (ADR-0019 §24, owner 2026-12-02): the
+/// bucket `fv-oracle-refs` is not the weights store's, so the weights' read
+/// key does not reach it. The env names it goes by on the pod (what
+/// `r2-weights.py --key-prefix FV_ORACLE_R2` reads) and the Runpod secret each
+/// is filled from (`docs/ops/runpod-secrets.md`).
+pub const ORACLE_R2_KEY_ENV: [(&str, &str); 2] = [
+    ("FV_ORACLE_R2_ACCESS_KEY_ID", "fv_oracle_r2_access_key_id"),
+    (
+        "FV_ORACLE_R2_SECRET_ACCESS_KEY",
+        "fv_oracle_r2_secret_access_key",
+    ),
+];
+
+/// The oracle references' bucket: `FV_ORACLE_R2_BUCKET` (not a secret),
+/// default [`DEFAULT_ORACLE_BUCKET`]; never the weights bucket.
+pub const ORACLE_R2_BUCKET_ENV: &str = "FV_ORACLE_R2_BUCKET";
+pub const DEFAULT_ORACLE_BUCKET: &str = "fv-oracle-refs";
+/// The weights store's bucket, which the oracle references never go to.
+pub const WEIGHTS_BUCKET: &str = "fv-weights";
+
+/// `FV_ORACLE_R2_BUCKET`'s value: an R2 bucket name (3-63 of lowercase
+/// letters, digits and hyphens, not starting or ending with a hyphen) that is
+/// not the weights bucket.
+pub fn check_oracle_bucket(b: &str) -> Result<(), String> {
+    let ok = (3..=63).contains(&b.len())
+        && b.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        && !b.starts_with('-')
+        && !b.ends_with('-');
+    if !ok {
+        return Err(format!(
+            "{ORACLE_R2_BUCKET_ENV} `{b}` is not an R2 bucket name (3-63 of a-z, 0-9, -)"
+        ));
+    }
+    if b == WEIGHTS_BUCKET {
+        return Err(format!(
+            "{ORACLE_R2_BUCKET_ENV} `{b}` is the weights bucket: oracle references go to their own ({DEFAULT_ORACLE_BUCKET})"
+        ));
+    }
+    Ok(())
+}
+
+/// The oracle references' key as Runpod secret references, never values: the
+/// env of an upstream pod that publishes a reference (`r2up:` step) and of a
+/// runtime pod that fetches one (`FV_ORACLE_R2`).
+pub fn oracle_r2_env_refs() -> BTreeMap<String, String> {
+    ORACLE_R2_KEY_ENV
+        .iter()
+        .map(|(k, s)| ((*k).to_owned(), format!("{{{{ RUNPOD_SECRET_{s} }}}}")))
+        .collect()
+}
+
 /// A `volume+r2` pod's env: the R2 key as Runpod secret references (the
 /// mechanism of the serve templates and `segments-pod.sh`'s R2 mode), never
 /// values. The endpoint and bucket are `r2-weights.py`'s defaults (the
@@ -112,6 +167,28 @@ impl R2Key {
             id: read(R2_KEY_ENV[0].0)?,
             secret: read(R2_KEY_ENV[1].0)?,
         })
+    }
+
+    /// The oracle references' key from `get` ([`ORACLE_R2_KEY_ENV`]), with the
+    /// same rules as [`R2Key::from_env`].
+    pub fn oracle_from_env(get: impl Fn(&str) -> Option<String>) -> Option<R2Key> {
+        let read = |k: &str| {
+            get(k)
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty() && !v.contains("{{"))
+        };
+        Some(R2Key {
+            id: read(ORACLE_R2_KEY_ENV[0].0)?,
+            secret: read(ORACLE_R2_KEY_ENV[1].0)?,
+        })
+    }
+
+    /// `(name, value)` for the oracle key's step ([`ORACLE_R2_KEY_ENV`]).
+    pub fn oracle_env(&self) -> [(&'static str, &str); 2] {
+        [
+            (ORACLE_R2_KEY_ENV[0].0, self.id.as_str()),
+            (ORACLE_R2_KEY_ENV[1].0, self.secret.as_str()),
+        ]
     }
 
     /// `(name, value)` for the plan step's environment.
@@ -231,7 +308,8 @@ pub enum Source<'a> {
     Missing,
 }
 
-/// The trees of the EU volume and of the R2 weights store.
+/// The trees of the EU volume and of the R2 weights store. An `r2` tier's
+/// sources ([`TreeSources::load_r2_only`]) have no volume trees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeSources {
     pub volume: Vec<String>,
@@ -239,6 +317,27 @@ pub struct TreeSources {
 }
 
 impl TreeSources {
+    /// `<root>/scripts/gpu/weights-r2.tsv` alone, for a `weights = "r2"`
+    /// tier (ADR-0019 §16.11): the pod mounts no volume, so no tree is the
+    /// volume's ([`TreeSources::source`] never answers `Volume`, there are
+    /// no [`TreeSources::link_roots`]) and every published tree an arm reads
+    /// is fetched.
+    pub fn load_r2_only(root: &Path) -> Result<TreeSources, String> {
+        let p = root.join(R2_TABLE);
+        let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        Ok(TreeSources {
+            volume: Vec::new(),
+            r2: parse_r2_table(&text)?,
+        })
+    }
+
+    /// Whether a volume backs these sources (`volume`, `volume+r2`): the
+    /// runner links its trees and reads its TAE marker. An `r2` tier's do
+    /// not.
+    pub fn volume_backed(&self) -> bool {
+        !self.volume.is_empty()
+    }
+
     /// `<root>/scripts/gpu/volumes.sh` and `<root>/scripts/gpu/weights-r2.tsv`.
     pub fn load(root: &Path) -> Result<TreeSources, String> {
         let read = |rel: &str| {
@@ -468,6 +567,36 @@ mod tests {
         assert!(parse_r2_table("a\tr\t1\tx\n").is_err());
         assert!(parse_r2_table("../a\tr\t1\t2\n").is_err());
         assert!(parse_r2_table("a\tr/x\t1\t2\n").is_err());
+    }
+
+    /// An `r2` tier's sources (ADR-0019 §16.11): the table alone, no volume
+    /// tree, so nothing is linked, every published tree an arm reads is
+    /// fetched (a volume tree of the `volume+r2` sources included), and a
+    /// tree nowhere is still missing.
+    #[test]
+    fn r2_only_sources_fetch_every_published_tree_and_link_nothing() {
+        let dir = std::env::temp_dir().join(format!("fv-lab-r2-only-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scripts/gpu")).unwrap();
+        std::fs::write(dir.join(R2_TABLE), TABLE).unwrap();
+        let s = TreeSources::load_r2_only(&dir).unwrap();
+        assert!(!s.volume_backed());
+        assert!(sources().volume_backed());
+        assert!(s.link_roots().is_empty());
+        assert_eq!(s.r2, parse_r2_table(TABLE).unwrap());
+        assert_eq!(s.source("vol"), Source::R2(&s.r2["vol"]));
+        assert_eq!(s.source("big/nested/x"), Source::R2(&s.r2["big/nested"]));
+        assert_eq!(s.source("nowhere"), Source::Missing);
+        let need = s
+            .arm_r2("a", &v(&["vol", "small", "loras/a/x", "nowhere"]))
+            .unwrap();
+        assert_eq!(
+            need.iter().map(|t| t.dest.as_str()).collect::<Vec<_>>(),
+            ["loras/a", "small", "vol"]
+        );
+        // No volumes.sh is read: `load` would need one.
+        assert!(TreeSources::load(&dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -83,6 +83,7 @@ dry run show what will run.
 | `sfstream` | `sfstream-rollout` | 2 | SF-Wan 1.3B's open-ended causal rollout (`fv-gpucheck wan stream`, TAEHV per block): `--parity` against the bounded 81-frame path, a 120 s rebased sink-15 run, keep / reset prompt switches (`sfstream-main`); a 600 s memory-growth run (`sfstream-10min`) | D1 S4 ([§22](../adr/0019-fv-lab.md)); its arms read `{tae}` without a TAE gate (Addition 16), the script's `export FASTVIDEO_TAE_DIR` moved into each arm's env in lockstep; weights `volume+r2` (`sfwan21-1.3b` from R2), 150 GB; `FV_SFSTREAM_RUNS`, `FV_SF_PROMPT`, `FV_SF_SWITCH` refused (the cell is their defaults); retired after its GPU check (§22.14, §22.19) |
 | `mmaudio` | `mmaudio-sidecar` | 3 | the MMAudio V2A sidecar (`wan gen --audio mmaudio`) on FastWan 1.3B DMD and SF-Wan 1.3B at 480x832x81 (`wan13-audio`, `sfwan13-audio`), then our port alone on the FastWan clip, timed (`ours-v2a`); no upstream parity | D1 S5 ([§22](../adr/0019-fv-lab.md)); the script's branch cut to these arms in lockstep (the upstream, inject and waveform arms gone; their results stand at `778c65e`), its `export`s moved into each Wan arm's env, composite gates (`fastwan21-1.3b-mmaudio`, `sfwan21-1.3b-mmaudio`); weights `volume+r2` (all three trees from R2), 180 GB; `FV_MMAUDIO_PROMPT` refused; retired after its GPU check (§22.16, §22.19) |
 | `wan` | `wan-fastwan21-1.3b`, `wan-wan21-t2v-14b`, `wan-wan22-ti2v-oracle`, `wan-wan22-ti2v-5b`, `wan-fastwan22-ti2v-oracle`, `wan-fastwan22-ti2v-5b` | 49 | the Wan family's kernel, decoder, cache and parity regression check: FastWan2.1 1.3B (VSA / dense, the kernel arms with lossy and exact gates, full VAE, no-cache identity, Sol, TeaCache), `kernels-wan` (ungated), SF-Wan 1.3B 81 frames, the TI2V-5B / T2V-14B kernel A/B, T2V-14B's caches and Sol at 50 steps, the TI2V-5B recipe, two module-parity oracle cells (`FV_ORACLE_URL`), fal's canvases, wan-turbo's CLI / engine pair | D1 S6 ([§22](../adr/0019-fv-lab.md)); its `export FASTVIDEO_TAE_DIR` moved into each gated arm's env and `engine-fw22`'s `--tae-dir` dropped in lockstep; weights `volume+r2` (every Wan tree from R2, eleven fetches in a full run, at most 80.41 GB at once), 210 GB, `min_ram_gb = 256`; `FV_SFWAN_CELLS` refused; retired in S8 with `sfwan` (§22.18, §22.20) |
+| `wan-oracle-r2` | `wan-wan22-ti2v-oracle`, `wan-fastwan22-ti2v-oracle` | 6 | the `wan` tier's two Wan 2.2 module-parity oracle cells alone (Wan2.2 TI2V-5B and FastWan2.2 TI2V-5B against the Diffusers references, `FV_ORACLE_URL`), on a pod with no volume in any data centre with stock | fv-lab's own ([§24](../adr/0019-fv-lab.md); owner 2026-12-01); weights `r2` (both trees from R2, at most 34.20 GB at once), 120 GB, `min_ram_gb = 64`, `region = "any"`; its upstream pod is the `fastvideo-wan22` stack of `lab/upstream.toml`, also `any` and without a volume; `fv-lab oracle --family wan-oracle-r2 --cells …` |
 | `gold` | `gold-*` (32) | 32 | every gold variant's canonical cell: the served variant through the serve engine at its gold canvas | fv-lab's own, generated from `lab/gold/` ([below](#the-gold-files-ci-and-the-tier-table)); weights `volume+r2` ([below](#weights-from-the-volume-and-r2-volumer2)) |
 | `h3-graphs` | `h3-graphs-turbo{-trace,}` | 4 | h3-turbo at 768p: a traced process with the step graphs on, then per-step sync, the lazy step clock and CUDA graphs of the steps, timed warm, `--off-identity` against lazy | D1e: was `scripts/gpu/experiments/h3-graphs-*.sh` (`FV_CKS=turbo`, deleted after the GPU check, §14.4), [below](#port-one-offs-the-experiment-tiers) |
 | `sol-bench-<set>` (22) | `sol-bench-<set>` | 57 in all | sol-engine's model cells on our stack, one tier per `FV_SOL_SET` of `sol-bench-pod.sh` (`a1` … `g2`), `volume` for `a1` / `a3` and `volume+r2` for the rest, no TAE, a 65-min cap | owner, 2026-10-28: was `scripts/gpu/sol-bench-pod.sh` (deleted after the GPU check, ADR-0019 §23.7, §23.10), [below](#port-one-offs-the-experiment-tiers) |
@@ -184,9 +185,20 @@ FV_LAB_WRITE=crates/fastvideo-lab cargo test -p fastvideo-lab --test own_tiers  
 
 `tests/own_tiers.rs` holds the dry run and `tests/payload_golden.rs` the pod body; a change to the tier's cells
 changes the dry-run fixture in the same PR. `runpod-http.sh` refuses `run` / `all` for it (`fv-lab pod up --sha <7>
---family <tier> --yes --wait` runs it) and `plan` writes its body. The first is `variants` (docs/ports/variants-parity.md); `sage-wan` (the calibrated
-SageAttention2 gate per Wan model, WO-2b of `docs/plan/2026-11-24-adr24-step2-wo.md`; its verdict is offline,
-`scripts/gpu/sage-calib.py` over the fetched compares) is the second.
+--family <tier> --yes --wait` runs it) and `plan` writes its body. The first is `variants` (docs/ports/variants-parity.md);
+`convgate` is ADR-0024 step 3's conv gate (`docs/plan/2026-11-25-adr24-step3-wo.md`, WO-3b): the decoders on the
+in-tree implicit GEMM (`FASTVIDEO_CONV3D=igemm`) against cuDNN, frames compared: the LTX-2.5 fast decoder at
+1080p20s (`convgate-ltx-1080p20s`, `ltx2 vae-bench`) and FastWan2.2 TI2V-5B at 704x1280x121 with the full Wan 2.2
+VAE (`convgate-wan22-704p`, `wan gen` at 3 steps, which reports the decode time apart from the denoise; its tree
+is R2-only, so the tier's weights are `volume+r2`). `convgate-r2` is that Wan cell alone on a pod with **no volume**
+(`weights = "r2"`, `region = "any"`, [below](#weights-from-r2-alone-r2-any-data-centre)): the Wan decode gate runnable in any data
+centre with a PRO 6000 in stock, for when `EU-RO-1` has none (owner, 2026-11-30). `wan-oracle-r2` is the `wan`
+tier's two Wan 2.2 module-parity oracle cells alone, the same way (`weights = "r2"`, `region = "any"`, `min_ram_gb = 64`
+instead of the `wan` tier's 256 for its 14B arms), with its upstream references made by the `fastvideo-wan22` stack of
+`lab/upstream.toml`, itself `region = "any"` with no volume: the oracle run no longer waits for an `EU-RO-1` host with
+192 GB or more of RAM (ADR-0019 §24, owner 2026-12-01). `sage-wan` (the calibrated SageAttention2 gate per Wan model,
+WO-2b of `docs/plan/2026-11-24-adr24-step2-wo.md`; its verdict is offline, `scripts/gpu/sage-calib.py` over the
+fetched compares) is fv-lab's own too.
 
 ### `runpod-http.sh` for a retired tier
 
@@ -661,10 +673,21 @@ RUNPOD_API_KEY=… ./fv-lab pod up --sha <7> --family wan \
   --cells wan13-dmd,wan13-dmd-dense,kernels-wan,cli-fw22,engine-fw22 --wall-cap-s 3600 \
   --fetch-tree --fetch-skip '\.png$|\.cache$' --yes --wait
 # (the script's side of the GPU check, FV_R2_TREES on runpod-http.sh run, went with the script path in S8, §22.20)
-# the two oracle cells: one fastvideo upstream pod making both references (ADR-0019 §22.18)
+# the two oracle cells: one fastvideo-wan22 upstream pod making both references (ADR-0019 §22.18, §24)
 RUNPOD_API_KEY=… ./fv-lab oracle --family wan --sha <7> \
   --cells wan5b-oracle,wan5b-oracle-diff,wan5b-oracle-exact,wan5b-oracle-exact-diff,fw22-oracle,fw22-oracle-diff --yes
+# the same cells on the dedicated tier: no volume on either pod, any data centre with stock (§24);
+# --capacity-wait-s: the runtime pod's create retried every 75 s for up to 1800 s when no host has
+# capacity (the upstream pod holds the only one when stock is a single host), inside --stock-wait-s
+RUNPOD_API_KEY=… ./fv-lab oracle --family wan-oracle-r2 --sha <7> \
+  --cells wan5b-oracle,wan5b-oracle-diff,wan5b-oracle-exact,wan5b-oracle-exact-diff \
+  --stock-wait-s 2700 --capacity-wait-s 1800 --yes
 ```
+
+`fv-lab pod up --capacity-wait-s N` (default 0: one try, as before) is the same retry for any tier: fv-deploy's
+`UpOptions::capacity_wait_s`, a `NoCapacity` create retried every `CAPACITY_RETRY_GAP` (75 s) within N seconds of the
+first, the balance checked before each try and no readiness cycle spent on a refusal. `fv-lab oracle` passes it to the
+runtime side only; `--capacity-wait-s` plus the 600 s readiness timeout must fit `--stock-wait-s`.
 
 ## Retired with no tier (D1g)
 
@@ -902,6 +925,22 @@ tree from the R2 weights store onto the container disk, right before the first a
 
 The full gold run, its smoke run and the cost: ADR-0019 §16.7 (about 1.5-3.1 h, $3.70-$7.70, at most $9.96 at the 4 h
 cap).
+
+## Weights from R2 alone: `r2`, any data centre
+
+Design: [ADR-0019 §16.11](../adr/0019-fv-lab.md#1611-weights--r2-no-volume-any-data-centre-2026-11-30) (owner,
+2026-11-30). A tier's `weights = "r2"` mounts no volume: every tree its arms read is fetched from the R2 weights store
+as a `volume+r2` tier fetches the trees the volume lacks (same per-arm plan, cap, key references, idle watchdog and
+disk rule), and nothing is linked from `/workspace/weights`. Because no volume pins the pod to `EU-RO-1`, the tier's
+`region` may be `any`: the pod body has no `mounts` and no `dataCenterIds`, and Runpod places it wherever the GPU is
+in stock (`eu` keeps `EU-RO-1`). fv-deploy's region guard accepts such a launch (weights source `r2`, no volume) and
+refuses every other Runpod launch without the EU volume, as before. The start command skips the volume's tree listing
+and the `verify-weights.sh` preflight (`preflight` must be empty); a tree `weights-r2.tsv` does not publish skips its
+arm (`weights incomplete`). Such tiers: `convgate-r2` (`fv-lab pod up --sha <7> --family convgate-r2`) and
+`wan-oracle-r2` (`fv-lab oracle --family wan-oracle-r2 …`, ADR-0019 §24); their pod body golden is `runpod-http.sh plan`
+with `RUNPOD_NO_VOLUME=1`. An upstream stack of `lab/upstream.toml` may be `region = "any"` the same way when none of
+its targets has a `weights:<view>` step (`fastvideo-wan22`): its pod has no volume, no region and no `dataCenterIds`,
+weights source `r2`, and its golden is `plan-upstream` with `RUNPOD_NO_VOLUME=1`.
 
 ## Keeping it equal to the scripts
 

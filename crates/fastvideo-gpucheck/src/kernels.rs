@@ -8,12 +8,14 @@
 //! blocks, chunked attention, rank-6 permutes and B=2.
 
 use cudarc::driver::CudaSlice;
+#[cfg(feature = "cudnn-ref")]
+use fastvideo_cudarc::rt::conv;
 use fastvideo_cudarc::rt::device::GemmMath;
 use fastvideo_cudarc::rt::fused::Rope;
 use fastvideo_cudarc::rt::nn::Linear;
 use fastvideo_cudarc::rt::ops::{self, host, BcastOp};
 use fastvideo_cudarc::rt::sdpa;
-use fastvideo_cudarc::rt::{attn, conv, device, kernels as k, vsa};
+use fastvideo_cudarc::rt::{attn, device, kernels as k, vsa};
 use fastvideo_cudarc::CudaTensor;
 use serde_json::json;
 
@@ -187,6 +189,44 @@ fn ref_sdpa(
 
 /// Naive 3-D cross-correlation (`kt=1` gives conv2d) with symmetric padding.
 #[allow(clippy::too_many_arguments)]
+/// [`ref_conv3d`] with groups: each group's channels convolve separately
+/// (`w` is `[oc, ic / groups, kt, kh, kw]`), the outputs concatenated along
+/// the channel axis per batch.
+#[allow(clippy::too_many_arguments)]
+fn ref_conv3d_groups(
+    x: &[f32],
+    w: &[f32],
+    bias: Option<&[f32]>,
+    (n, ic, it, ih, iw): (usize, usize, usize, usize, usize),
+    (oc, kt, kh, kw): (usize, usize, usize, usize),
+    pad: (usize, usize, usize),
+    stride: (usize, usize, usize),
+    groups: usize,
+) -> (Vec<f32>, [usize; 3]) {
+    let (cg, og) = (ic / groups, oc / groups);
+    let (vol, taps) = (it * ih * iw, kt * kh * kw);
+    let mut parts = Vec::with_capacity(n * groups);
+    let mut dims = [0usize; 3];
+    for b in 0..n {
+        for g in 0..groups {
+            let xg = &x[(b * ic + g * cg) * vol..(b * ic + (g + 1) * cg) * vol];
+            let wg = &w[g * og * cg * taps..(g + 1) * og * cg * taps];
+            let (y, d) = ref_conv3d(
+                xg,
+                wg,
+                bias.map(|b| &b[g * og..(g + 1) * og]),
+                (1, cg, it, ih, iw),
+                (og, kt, kh, kw),
+                pad,
+                stride,
+            );
+            dims = d;
+            parts.push(y);
+        }
+    }
+    (parts.concat(), dims)
+}
+
 fn ref_conv3d(
     x: &[f32],
     w: &[f32],
@@ -1494,6 +1534,76 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                     op,
                 )?;
             }
+            // WO-3c: the other 1-D routes. A pointwise conv is the shared-left
+            // GEMM; a dense conv with C >= 256 (a vocoder resblock, dilated,
+            // and a strided one the TMA kernel can take) goes to the implicit
+            // GEMM under reduced-precision math (bf16 operands: the conv_routes
+            // tolerance) and to the direct kernel under f32 math; a dilated
+            // transposed conv with output padding stays on the direct kernel.
+            {
+                let (ch, oc, l) = (40usize, 24usize, 33usize);
+                let x = c.rand(2 * ch * l, 1.0);
+                let w = c.rand(oc * ch, 0.2);
+                let got = t(x.clone(), &[2, ch, l])?.conv1d(
+                    &t(w.clone(), &[oc, ch, 1])?,
+                    None,
+                    0,
+                    1,
+                    1,
+                    1,
+                )?;
+                let (want, _) = ops::host::conv1d(&x, (2, ch, l), &w, (oc, 1), 0, 1, 1, 1);
+                c.cmp("conv1d_pointwise_gemm", &host_of(&got)?, &want, gemm)?;
+            }
+            let wide_igemm = fastvideo_cudarc::rt::conv_direct::conv1d_igemm_route(256, 1);
+            c.report
+                .note("conv1d_dense_c256_route", json!({"igemm": wide_igemm}));
+            let wide_tol = if wide_igemm { op.max(5e-3) } else { op };
+            for (name, k, pad, stride, dil, l) in [
+                ("k7_d3", 7usize, 9usize, 1usize, 3usize, 300usize),
+                ("k3_s2", 3, 1, 2, 1, 257),
+            ] {
+                let (ch, oc) = (256usize, 64usize);
+                let x = c.rand(ch * l, 1.0);
+                let w = c.rand(oc * ch * k, 0.05);
+                let b = c.rand(oc, 0.1);
+                let got = t(x.clone(), &[1, ch, l])?.conv1d(
+                    &t(w.clone(), &[oc, ch, k])?,
+                    Some(&t(b.clone(), &[oc])?),
+                    pad,
+                    stride,
+                    dil,
+                    1,
+                )?;
+                let (mut want, lo) =
+                    ops::host::conv1d(&x, (1, ch, l), &w, (oc, k), pad, stride, dil, 1);
+                for (i, v) in want.iter_mut().enumerate() {
+                    *v += b[(i / lo) % oc];
+                }
+                c.cmp(
+                    &format!("conv1d_dense_c256_{name}"),
+                    &host_of(&got)?,
+                    &want,
+                    wide_tol,
+                )?;
+            }
+            {
+                let (ch, og, k, l) = (16usize, 8usize, 4usize, 50usize);
+                let x = c.rand(2 * ch * l, 1.0);
+                let w = c.rand(ch * og * k, 0.2);
+                let got = t(x.clone(), &[2, ch, l])?.conv_transpose1d(
+                    &t(w.clone(), &[ch, og, k])?,
+                    None,
+                    1,
+                    2,
+                    2,
+                    1,
+                    1,
+                )?;
+                let (want, _) =
+                    ops::host::conv_transpose1d(&x, (2, ch, l), &w, (og, k), 1, 2, 2, 1, 1);
+                c.cmp("conv_transpose1d_dilated", &host_of(&got)?, &want, op)?;
+            }
         }
         {
             // Frame output: the device packer must produce byte-for-byte what
@@ -2437,8 +2547,15 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
     // H3 video VAE ops at real shapes (opt-in: `--groups h3vae_bench`).
     group(&mut c, "h3vae_bench", h3vae::bench)?;
 
+    // The conv rows' name prefix: with `cudnn-ref` the Tensor convs they run are
+    // cuDNN's (the reference); in a served build they are the in-tree kernels.
+    const CONV_REF: &str = if cfg!(feature = "cudnn-ref") {
+        "cudnn_"
+    } else {
+        ""
+    };
     group(&mut c, "conv", |c| {
-        // cuDNN conv2d (patch embed, VAE resample): pad/stride variants + bias.
+        // conv2d (patch embed, VAE resample): pad/stride variants + bias.
         let (n, ci, h, w, co) = (2usize, 3usize, 17usize, 20usize, 6usize);
         let x = c.rand(n * ci * h * w, 1.0);
         let wt = c.rand(co * ci * 9, 0.2);
@@ -2460,7 +2577,7 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                 (1, stride, stride),
             );
             c.cmp(
-                &format!("cudnn_conv2d_p{pad}_s{stride}"),
+                &format!("{CONV_REF}conv2d_p{pad}_s{stride}"),
                 &host_of(&got)?,
                 &want,
                 gemm.max(op),
@@ -2504,21 +2621,25 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
             let tag = format!("{n}x{ic}x{it}x{ih}x{iw}_s{}", stride[1]);
             let got = xt.conv3d(&wt, Some(&t(bias.clone(), &[oc])?), [0, 1, 1], stride)?;
             c.cmp(
-                &format!("cudnn_conv3d_{tag}"),
+                &format!("{CONV_REF}conv3d_{tag}"),
                 &host_of(&got)?,
                 &want,
                 gemm.max(op),
             )?;
-            let (x_dev, w_dev) = (xt.device_slice().unwrap(), wt.device_slice().unwrap());
-            let (y, y_shape) =
-                conv::conv3d_unfold(x_dev, &xt.shape, w_dev, &wt.shape, [1, 1], stride)?;
-            let got = CudaTensor::from_device_slice(y, y_shape)?.add_bias(&t(bias, &[oc])?, 1)?;
-            c.cmp(
-                &format!("unfold_conv3d_{tag}"),
-                &host_of(&got)?,
-                &want,
-                gemm.max(op),
-            )?;
+            #[cfg(feature = "cudnn-ref")]
+            {
+                let (x_dev, w_dev) = (xt.device_slice().unwrap(), wt.device_slice().unwrap());
+                let (y, y_shape) =
+                    conv::conv3d_unfold(x_dev, &xt.shape, w_dev, &wt.shape, [1, 1], stride)?;
+                let got =
+                    CudaTensor::from_device_slice(y, y_shape)?.add_bias(&t(bias, &[oc])?, 1)?;
+                c.cmp(
+                    &format!("unfold_conv3d_{tag}"),
+                    &host_of(&got)?,
+                    &want,
+                    gemm.max(op),
+                )?;
+            }
         }
         // 1×1×1 conv3d → GEMM path.
         let (n, ic, tt, hh, ww, oc) = (1usize, 6usize, 3usize, 5usize, 7usize, 4usize);
@@ -2540,6 +2661,193 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
             (1, 1, 1),
         );
         c.cmp("conv3d_1x1x1_gemm", &host_of(&got)?, &want, gemm.max(op))?;
+
+        // WO-3c: a k = s, pad 0 conv (a patch embed) is space-to-depth plus
+        // the GEMM: Wan's 2x2 per frame (with an odd tail the conv drops) and
+        // H3 vision's k = s = [2, 16, 16] from 3 channels, vs the f64 reference
+        // at the GEMM's tolerance.
+        {
+            let (n, ci, h, w, co) = (2usize, 16usize, 13usize, 15usize, 64usize);
+            let x = c.rand(n * ci * h * w, 1.0);
+            let wt = c.rand(co * ci * 4, 0.2);
+            let bias = c.rand(co, 0.1);
+            let got = t(x.clone(), &[n, ci, h, w])?.conv2d(
+                &t(wt.clone(), &[co, ci, 2, 2])?,
+                Some(&t(bias.clone(), &[co])?),
+                0,
+                2,
+            )?;
+            let (want, _) = ref_conv3d(
+                &x,
+                &wt,
+                Some(&bias),
+                (n, ci, 1, h, w),
+                (co, 1, 2, 2),
+                (0, 0, 0),
+                (1, 2, 2),
+            );
+            c.cmp("patch_conv_wan", &host_of(&got)?, &want, gemm.max(op))?;
+        }
+        {
+            let (n, ci, tt, h, w, co) = (3usize, 3usize, 4usize, 32usize, 48usize, 96usize);
+            let x = c.rand(n * ci * tt * h * w, 1.0);
+            let wt = c.rand(co * ci * 2 * 16 * 16, 0.05);
+            let bias = c.rand(co, 0.1);
+            let got = t(x.clone(), &[n, ci, tt, h, w])?.conv3d(
+                &t(wt.clone(), &[co, ci, 2, 16, 16])?,
+                Some(&t(bias.clone(), &[co])?),
+                [0, 0, 0],
+                [2, 16, 16],
+            )?;
+            let (want, _) = ref_conv3d(
+                &x,
+                &wt,
+                Some(&bias),
+                (n, ci, tt, h, w),
+                (co, 2, 16, 16),
+                (0, 0, 0),
+                (2, 16, 16),
+            );
+            c.cmp("patch_conv_h3", &host_of(&got)?, &want, gemm.max(op))?;
+        }
+
+        // WO-3c: the direct f32 kernel (`conv_direct`), device vs the f64
+        // reference at the f32 tolerance: a dense 2-D conv with stride and
+        // padding, a dilated one (the reference takes the zero-dilated
+        // filter), grouped and depthwise 2-D convs (TAEHV, Sana) through
+        // `conv2d_groups`, and the depthwise temporal / grouped strided 3-D
+        // convs (Spark, encoders) through `conv3d_groups`.
+        {
+            let (n, ci, h, w, co) = (2usize, 5usize, 17usize, 20usize, 6usize);
+            let x = c.rand(n * ci * h * w, 1.0);
+            let wt = c.rand(co * ci * 9, 0.2);
+            let (xt, wtt) = (
+                t(x.clone(), &[n, ci, h, w])?,
+                t(wt.clone(), &[co, ci, 3, 3])?,
+            );
+            for (name, pad, stride, dil) in [("s2_p1", 1usize, 2usize, 1usize), ("dil2", 2, 1, 2)] {
+                let (y, shape) = fastvideo_cudarc::rt::conv_direct::conv_direct(
+                    xt.device_slice().unwrap(),
+                    &xt.shape,
+                    wtt.device_slice().unwrap(),
+                    &wtt.shape,
+                    &[pad, pad],
+                    &[stride, stride],
+                    &[dil, dil],
+                    1,
+                )?;
+                let got = CudaTensor::from_device_slice(y, shape)?;
+                // A dilated 3x3 filter is a (2 dil + 1)^2 filter with zeros between the taps.
+                let kd = 2 * dil + 1;
+                let mut wd = vec![0f32; co * ci * kd * kd];
+                for o in 0..co * ci {
+                    for dy in 0..3 {
+                        for dx in 0..3 {
+                            wd[(o * kd + dy * dil) * kd + dx * dil] = wt[(o * 3 + dy) * 3 + dx];
+                        }
+                    }
+                }
+                let (want, _) = ref_conv3d(
+                    &x,
+                    &wd,
+                    None,
+                    (n, ci, 1, h, w),
+                    (co, 1, kd, kd),
+                    (0, pad, pad),
+                    (1, stride, stride),
+                );
+                c.cmp(
+                    &format!("conv_direct_2d_{name}"),
+                    &host_of(&got)?,
+                    &want,
+                    op,
+                )?;
+            }
+        }
+        for (name, ci, co, groups, pad, stride, h, w) in [
+            (
+                "groups4", 8usize, 12usize, 4usize, 1usize, 1usize, 11usize, 13usize,
+            ),
+            ("depthwise_s2", 8, 8, 8, 1, 2, 11, 13),
+        ] {
+            let n = 2usize;
+            let x = c.rand(n * ci * h * w, 1.0);
+            let wt = c.rand(co * (ci / groups) * 9, 0.2);
+            let bias = c.rand(co, 0.1);
+            let got = t(x.clone(), &[n, ci, h, w])?.conv2d_groups(
+                &t(wt.clone(), &[co, ci / groups, 3, 3])?,
+                Some(&t(bias.clone(), &[co])?),
+                pad,
+                stride,
+                groups,
+            )?;
+            let (want, _) = ref_conv3d_groups(
+                &x,
+                &wt,
+                Some(&bias),
+                (n, ci, 1, h, w),
+                (co, 1, 3, 3),
+                (0, pad, pad),
+                (1, stride, stride),
+                groups,
+            );
+            c.cmp(
+                &format!("conv_direct_2d_{name}"),
+                &host_of(&got)?,
+                &want,
+                op,
+            )?;
+        }
+        for (name, ci, co, groups, k, pad, stride, dims) in [
+            (
+                "depthwise_t",
+                6usize,
+                6usize,
+                6usize,
+                [3usize, 1usize, 1usize],
+                [1usize, 0usize, 0usize],
+                [1usize, 1usize, 1usize],
+                [1usize, 5usize, 4usize, 4usize],
+            ),
+            (
+                "groups2_s2",
+                8,
+                4,
+                2,
+                [3, 3, 3],
+                [0, 1, 1],
+                [1, 2, 2],
+                [1, 5, 8, 8],
+            ),
+        ] {
+            let [n, tt, h, w] = dims;
+            let x = c.rand(n * ci * tt * h * w, 1.0);
+            let wt = c.rand(co * (ci / groups) * k[0] * k[1] * k[2], 0.2);
+            let bias = c.rand(co, 0.1);
+            let got = t(x.clone(), &[n, ci, tt, h, w])?.conv3d_groups(
+                &t(wt.clone(), &[co, ci / groups, k[0], k[1], k[2]])?,
+                Some(&t(bias.clone(), &[co])?),
+                pad,
+                stride,
+                groups,
+            )?;
+            let (want, _) = ref_conv3d_groups(
+                &x,
+                &wt,
+                Some(&bias),
+                (n, ci, tt, h, w),
+                (co, k[0], k[1], k[2]),
+                (pad[0], pad[1], pad[2]),
+                (stride[0], stride[1], stride[2]),
+                groups,
+            );
+            c.cmp(
+                &format!("conv_direct_3d_{name}"),
+                &host_of(&got)?,
+                &want,
+                op,
+            )?;
+        }
         Ok(())
     })?;
 
@@ -2684,6 +2992,7 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
         Ok(())
     })?;
 
+    #[cfg(feature = "cudnn-ref")]
     group(&mut c, "conv3d_bench", |c| {
         // VAE decoder shapes at 480p-class resolution: time both strategies.
         for (ch, t_in, hh, ww) in [
@@ -2719,6 +3028,612 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                 serde_json::Value::Object(values),
             );
         }
+        Ok(())
+    })?;
+    #[cfg(not(feature = "cudnn-ref"))]
+    group(&mut c, "conv3d_bench", |c| {
+        c.report.note(
+            "conv3d_bench_skipped",
+            json!({"needs": "the cudnn-ref build (cargo feature `cudnn-ref`): the group times the in-tree conv routes against cuDNN"}),
+        );
+        Ok(())
+    })?;
+
+    // ADR-0024 step 3, WO-3a (docs/plan/2026-11-25-adr24-step3-wo.md): the two
+    // cuDNN-free conv routes (R1 unfold + cuBLASLt, R2 implicit GEMM) against
+    // cuDNN bf16 on the served shapes, as slabs the decoders really run
+    // (chunked time, half width where a full stage would need > 100 M
+    // inputs). Small shapes also meet the f64 host reference; every shape is
+    // held to cuDNN bf16 by a device-side relative L1 (same operand rounding,
+    // different summation order). Opt-in: `--groups conv_routes`.
+    #[cfg(feature = "cudnn-ref")]
+    group(&mut c, "conv_routes", |c| {
+        struct Shape {
+            tag: &'static str,
+            ci: usize,
+            co: usize,
+            /// b, d, h, w (d = 1 with k[0] = 1 runs as a 4-D conv2d).
+            dims: [usize; 4],
+            k: [usize; 3],
+            s: [usize; 3],
+            p: [usize; 3],
+            host_ref: bool,
+        }
+        let shapes = [
+            Shape {
+                tag: "small-3d",
+                ci: 16,
+                co: 24,
+                dims: [1, 4, 9, 11],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: true,
+            },
+            Shape {
+                tag: "small-3d-s2",
+                ci: 16,
+                co: 16,
+                dims: [2, 5, 12, 14],
+                k: [3, 3, 3],
+                s: [1, 2, 2],
+                p: [0, 1, 1],
+                host_ref: true,
+            },
+            Shape {
+                tag: "small-2d",
+                ci: 32,
+                co: 24,
+                dims: [2, 1, 17, 20],
+                k: [1, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: true,
+            },
+            // WO-3b-iv B1: the 1x1x1 shortcut convs the Wan path now sends to
+            // the implicit GEMM (one tap; K = C).
+            Shape {
+                tag: "small-1x1x1",
+                ci: 64,
+                co: 40,
+                dims: [1, 2, 9, 12],
+                k: [1, 1, 1],
+                s: [1, 1, 1],
+                p: [0, 0, 0],
+                host_ref: true,
+            },
+            Shape {
+                tag: "wan-shortcut-1x1x1",
+                ci: 384,
+                co: 192,
+                dims: [2, 3, 60, 104],
+                k: [1, 1, 1],
+                s: [1, 1, 1],
+                p: [0, 0, 0],
+                host_ref: false,
+            },
+            Shape {
+                tag: "small-timeconv",
+                ci: 32,
+                co: 64,
+                dims: [1, 6, 5, 7],
+                k: [3, 1, 1],
+                s: [1, 1, 1],
+                p: [0, 0, 0],
+                host_ref: true,
+            },
+            Shape {
+                tag: "small-nopad",
+                ci: 24,
+                co: 40,
+                dims: [1, 5, 8, 9],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 0, 0],
+                host_ref: true,
+            },
+            // conv3d_bench's shapes (Wan 2.1 at 480p-class), for continuity.
+            Shape {
+                tag: "bench-384x3x30x52",
+                ci: 384,
+                co: 384,
+                dims: [1, 3, 30, 52],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "bench-192x6x120x208",
+                ci: 192,
+                co: 192,
+                dims: [1, 6, 120, 208],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "bench-96x6x240x416",
+                ci: 96,
+                co: 96,
+                dims: [1, 6, 240, 416],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            // Wan 2.2 TI2V-5B decoder at 704p, 2-latent-frame chunks (4 frames in).
+            Shape {
+                tag: "wan22-1024-s1",
+                ci: 1024,
+                co: 1024,
+                dims: [1, 4, 88, 160],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "wan22-512-s2",
+                ci: 512,
+                co: 512,
+                dims: [1, 4, 176, 320],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "wan22-256-s3-halfw",
+                ci: 256,
+                co: 256,
+                dims: [1, 4, 352, 320],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "wan21-96-halfw",
+                ci: 96,
+                co: 96,
+                dims: [1, 4, 480, 416],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "wan-timeconv",
+                ci: 1024,
+                co: 2048,
+                dims: [1, 4, 44, 80],
+                k: [3, 1, 1],
+                s: [1, 1, 1],
+                p: [0, 0, 0],
+                host_ref: false,
+            },
+            Shape {
+                tag: "wan-resample2d",
+                ci: 384,
+                co: 192,
+                dims: [8, 1, 120, 208],
+                k: [1, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            // The Wan 2.2 decoder's 2-D resample convs at 704 x 1280 (the
+            // gate's per-call log, `convgate-r2/12231e8-1130221143-610a`):
+            // 1024 -> 1024 at 88 x 160 and 176 x 320, 512 -> 512 at 352 x 640;
+            // plus a small N = 160 shape (partial N tiles) with a host reference.
+            Shape {
+                tag: "small-2d-n160",
+                ci: 64,
+                co: 160,
+                dims: [2, 1, 9, 20],
+                k: [1, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: true,
+            },
+            Shape {
+                tag: "wan22-resample2d-160",
+                ci: 1024,
+                co: 1024,
+                dims: [4, 1, 88, 160],
+                k: [1, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "wan22-resample2d-320",
+                ci: 1024,
+                co: 1024,
+                dims: [8, 1, 176, 320],
+                k: [1, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "wan22-resample2d-640",
+                ci: 512,
+                co: 512,
+                dims: [4, 1, 352, 640],
+                k: [1, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            // The LTX-2.5 1080p20s fast decode's three carrying classes (WO-3b-v
+            // K0: 37 / 26 / 18 % of its conv time; one frame chunk of 14, the
+            // ring's two context frames in D = 16 → OD = 14).
+            Shape {
+                tag: "ltx-dec-512",
+                ci: 512,
+                co: 512,
+                dims: [1, 16, 56, 96],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "ltx-dec-256",
+                ci: 256,
+                co: 256,
+                dims: [1, 16, 56, 96],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "ltx-dec-128",
+                ci: 128,
+                co: 128,
+                dims: [1, 16, 112, 192],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            // The decoders' output convs (WO-3b-v K2, the narrow-N tile):
+            // Wan 2.2 256 -> 12 at 704p, LTX-2.5 128 -> 48 at the 1080p stage.
+            Shape {
+                tag: "wan-out-12",
+                ci: 256,
+                co: 12,
+                dims: [1, 8, 352, 640],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            Shape {
+                tag: "ltx-out-48",
+                ci: 128,
+                co: 48,
+                dims: [1, 16, 112, 192],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+            // LTX-2.5 fast decoder tiles (zero pad, replicate time padding done by the caller).
+            Shape {
+                tag: "ltx-1024",
+                ci: 1024,
+                co: 1024,
+                dims: [1, 16, 24, 24],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 0, 0],
+                host_ref: false,
+            },
+            Shape {
+                tag: "ltx-up-4096",
+                ci: 1024,
+                co: 4096,
+                dims: [1, 16, 24, 24],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 0, 0],
+                host_ref: false,
+            },
+            Shape {
+                tag: "ltx-256",
+                ci: 256,
+                co: 256,
+                dims: [1, 8, 192, 192],
+                k: [3, 3, 3],
+                s: [1, 1, 1],
+                p: [0, 0, 0],
+                host_ref: false,
+            },
+            // I2V encoder downsample.
+            Shape {
+                tag: "enc-s2",
+                ci: 512,
+                co: 512,
+                dims: [1, 4, 176, 320],
+                k: [3, 3, 3],
+                s: [1, 2, 2],
+                p: [0, 1, 1],
+                host_ref: false,
+            },
+        ];
+        let iters = 20usize;
+        for sh in &shapes {
+            let [b, d, h, w] = sh.dims;
+            let two_d = d == 1 && sh.k[0] == 1;
+            let x_host = c.rand(b * sh.ci * d * h * w, 1.0);
+            let w_host = c.rand(
+                sh.co * sh.ci * sh.k[0] * sh.k[1] * sh.k[2],
+                (2.0 / (sh.ci * sh.k[0] * sh.k[1] * sh.k[2]) as f32).sqrt(),
+            );
+            let (x_shape, w_shape, pad, stride): (Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>) =
+                if two_d {
+                    (
+                        vec![b, sh.ci, h, w],
+                        vec![sh.co, sh.ci, sh.k[1], sh.k[2]],
+                        vec![sh.p[1], sh.p[2]],
+                        vec![sh.s[1], sh.s[2]],
+                    )
+                } else {
+                    (
+                        vec![b, sh.ci, d, h, w],
+                        vec![sh.co, sh.ci, sh.k[0], sh.k[1], sh.k[2]],
+                        sh.p.to_vec(),
+                        sh.s.to_vec(),
+                    )
+                };
+            let xt = t(x_host.clone(), &x_shape)?;
+            let wt = t(w_host.clone(), &w_shape)?;
+            let (xd, wd) = (xt.device_slice().unwrap(), wt.device_slice().unwrap());
+            // WO-3b-iv B1: a per-channel bias for the folded-bias route.
+            let bias_host: Vec<f32> = (0..sh.co).map(|i| 0.25 + 0.5 * (i % 7) as f32).collect();
+            let bias_t = t(bias_host.clone(), &[sh.co])?;
+            let bias_ref = bias_t.device_slice().unwrap();
+            type Run<'a> = Box<dyn Fn() -> anyhow::Result<(CudaSlice<f32>, Vec<usize>)> + 'a>;
+            let (xs, ws, pd, st) = (&x_shape, &w_shape, &pad, &stride);
+            let variant = |name: &'static str| -> Run<'_> {
+                Box::new(move || {
+                    let plan = conv::igemm_plan_with(xs, ws, pd, st, name)?;
+                    Ok(conv::conv3d_igemm_with(xd, xs, wd, ws, pd, st, Some(plan))?)
+                })
+            };
+            let mut routes: Vec<(String, Run<'_>)> = vec![
+                (
+                    "cudnn_bf16".into(),
+                    Box::new(|| {
+                        Ok(conv::cudnn_conv_bf16(
+                            xd, &x_shape, wd, &w_shape, &pad, &stride,
+                        )?)
+                    }),
+                ),
+                (
+                    "unfold_lt".into(),
+                    Box::new(|| {
+                        Ok(conv::conv3d_unfold_lt(
+                            xd,
+                            &x_shape,
+                            wd,
+                            &w_shape,
+                            &pad,
+                            &stride,
+                            conv::CONV_UNFOLD_BUDGET_BYTES,
+                        )?)
+                    }),
+                ),
+                (
+                    "igemm".into(),
+                    Box::new(|| {
+                        Ok(conv::conv3d_igemm(
+                            xd, &x_shape, wd, &w_shape, &pad, &stride,
+                        )?)
+                    }),
+                ),
+            ];
+            for v in conv::IGEMM_VARIANTS {
+                routes.push((format!("igemm_{}", v.name), variant(v.name)));
+            }
+            // WO-3b-iv B1: the packed filter with the bias folded into the
+            // output pass (compared against the reference plus the bias), and
+            // the rank-4 conv through the kd = 1 case (the Tensor path's route).
+            routes.push((
+                "igemm_bias".into(),
+                Box::new(move || {
+                    let w16 = conv::igemm_prepack_weight(wd, ws)?;
+                    Ok(conv::conv3d_igemm_prepacked(
+                        xd,
+                        xs,
+                        &w16,
+                        ws,
+                        Some(bias_ref),
+                        pd,
+                        st,
+                    )?)
+                }),
+            ));
+            if two_d && conv::conv3d_backend() == "igemm" {
+                // The Tensor path itself (`CudaTensor::conv2d_vae`) under
+                // FASTVIDEO_CONV3D=igemm (the kd = 1 route); under any other
+                // knob it is cuDNN f32, which the bf16 bound does not fit.
+                let (xt_ref, wt_ref) = (&xt, &wt);
+                routes.push((
+                    "tensor_conv2d".into(),
+                    Box::new(move || {
+                        let y = xt_ref.conv2d_vae(wt_ref, None, pd[0], st[0])?;
+                        let slice = y
+                            .device_slice()
+                            .ok_or_else(|| anyhow::anyhow!("tensor conv2d: no device result"))?
+                            .clone();
+                        Ok((slice, y.shape.clone()))
+                    }),
+                ));
+            }
+            if two_d {
+                routes.push((
+                    "igemm_2d_as_3d".into(),
+                    Box::new(|| {
+                        // The Tensor path's rank-5 `d = 1` geometry on the
+                        // implicit GEMM itself (whatever the knob says).
+                        let x5 = [xs[0], xs[1], 1, xs[2], xs[3]];
+                        let w5 = [ws[0], ws[1], 1, ws[2], ws[3]];
+                        let (y, y5) = conv::conv3d_igemm(
+                            xd,
+                            &x5,
+                            wd,
+                            &w5,
+                            &[0, pd[0], pd[1]],
+                            &[1, st[0], st[1]],
+                        )?;
+                        Ok((y, vec![y5[0], y5[1], y5[3], y5[4]]))
+                    }),
+                ));
+            }
+            // Reference output: cuDNN bf16 (kept on the device).
+            let (y_ref, y_shape) = (routes[0].1)()?;
+            let n_out: usize = y_shape.iter().product();
+            // The folded-bias route's reference: cuDNN bf16 plus the bias.
+            let y_ref_bias = CudaTensor::from_device_slice(y_ref.clone(), y_shape.clone())?
+                .add_bias(&bias_t, 1)?;
+            let y_ref_bias = y_ref_bias.device_slice().unwrap();
+            let want_host = if sh.host_ref {
+                let (want, _) = ref_conv3d(
+                    &x_host,
+                    &w_host,
+                    None,
+                    (b, sh.ci, d, h, w),
+                    (sh.co, sh.k[0], sh.k[1], sh.k[2]),
+                    (sh.p[0], sh.p[1], sh.p[2]),
+                    (sh.s[0], sh.s[1], sh.s[2]),
+                );
+                Some(want)
+            } else {
+                None
+            };
+            let mut values = serde_json::Map::new();
+            values.insert("x_shape".into(), json!(x_shape));
+            values.insert("w_shape".into(), json!(w_shape));
+            values.insert("y_shape".into(), json!(y_shape));
+            values.insert(
+                "gflop".into(),
+                json!(2.0 * n_out as f64 * (sh.ci * sh.k[0] * sh.k[1] * sh.k[2]) as f64 / 1e9),
+            );
+            if let Ok(plan) = conv::igemm_plan(&x_shape, &w_shape, &pad, &stride) {
+                values.insert("igemm_variant".into(), json!(plan.variant.name));
+                values.insert("igemm_splits".into(), json!(plan.splits));
+                if let Ok(e) = conv::igemm_tma_eligible_for(&x_shape, &w_shape, &pad, &stride) {
+                    values.insert("igemm_tma_eligible".into(), json!(e));
+                }
+            }
+            for v in conv::IGEMM_VARIANTS {
+                if let Ok(plan) = conv::igemm_plan_with(&x_shape, &w_shape, &pad, &stride, v.name) {
+                    values.insert(format!("igemm_{}_splits", v.name), json!(plan.splits));
+                }
+            }
+            for (name, run) in &routes {
+                let (y, shape) = match run() {
+                    Ok(v) => v,
+                    Err(e) => {
+                        c.report.check(
+                            &format!("conv_routes_{}_{name}", sh.tag),
+                            false,
+                            json!({"error": e.to_string()}),
+                            json!({"runs": true}),
+                        )?;
+                        continue;
+                    }
+                };
+                if shape != y_shape {
+                    c.report.check(
+                        &format!("conv_routes_{}_{name}", sh.tag),
+                        false,
+                        json!({"y_shape": shape}),
+                        json!({"y_shape": y_shape}),
+                    )?;
+                    continue;
+                }
+                // The probes are timing only (wrong values by design).
+                let probe = name.contains("probe");
+                let biased = *name == "igemm_bias";
+                if let (Some(want), false) = (want_host.as_ref(), probe) {
+                    let want_b: Vec<f32>;
+                    let want = if biased {
+                        // NC(D)HW: the channel is the second dim.
+                        let inner: usize = y_shape[2..].iter().product();
+                        want_b = want
+                            .iter()
+                            .enumerate()
+                            .map(|(i, v)| v + bias_host[(i / inner) % sh.co])
+                            .collect();
+                        &want_b
+                    } else {
+                        want
+                    };
+                    c.cmp(
+                        &format!("conv_routes_{}_{name}_vs_host", sh.tag),
+                        &down(&y)?,
+                        want,
+                        5e-3,
+                    )?;
+                }
+                if *name != "cudnn_bf16" && !probe {
+                    let reference = if biased { y_ref_bias } else { &y_ref };
+                    let (num, den) = ops::abs_diff_sums_device(&y, reference)?;
+                    let rel_l1 = if den > 0.0 { num / den } else { num };
+                    c.report.check(
+                        &format!("conv_routes_{}_{name}_vs_cudnn_bf16", sh.tag),
+                        rel_l1.is_finite() && rel_l1 <= 2e-3,
+                        json!({"rel_l1": rel_l1}),
+                        json!({"rel_l1": 2e-3}),
+                    )?;
+                }
+                drop(y);
+                // Median of `iters` synchronized launches after three warm-ups.
+                for _ in 0..3 {
+                    drop(run()?);
+                }
+                device::synchronize()?;
+                let mut secs = Vec::with_capacity(iters);
+                for _ in 0..iters {
+                    let timer = std::time::Instant::now();
+                    let y = run()?;
+                    device::synchronize()?;
+                    secs.push(timer.elapsed().as_secs_f64());
+                    drop(y);
+                }
+                secs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                values.insert(format!("{name}_ms"), json!(secs[secs.len() / 2] * 1e3));
+                values.insert(format!("{name}_ms_min"), json!(secs[0] * 1e3));
+            }
+            drop(y_ref);
+            if let (Some(base), Some(r1), Some(r2)) = (
+                values.get("cudnn_bf16_ms").and_then(|v| v.as_f64()),
+                values.get("unfold_lt_ms").and_then(|v| v.as_f64()),
+                values.get("igemm_ms").and_then(|v| v.as_f64()),
+            ) {
+                values.insert("unfold_lt_x_cudnn".into(), json!(r1 / base));
+                values.insert("igemm_x_cudnn".into(), json!(r2 / base));
+            }
+            c.report.note(
+                format!("conv_routes_{}", sh.tag),
+                serde_json::Value::Object(values),
+            );
+        }
+        Ok(())
+    })?;
+    #[cfg(not(feature = "cudnn-ref"))]
+    group(&mut c, "conv_routes", |c| {
+        c.report.note(
+            "conv_routes_skipped",
+            json!({"needs": "the cudnn-ref build (cargo feature `cudnn-ref`): the group times the in-tree conv routes against cuDNN"}),
+        );
         Ok(())
     })?;
 

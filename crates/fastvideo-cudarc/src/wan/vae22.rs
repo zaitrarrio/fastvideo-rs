@@ -485,11 +485,11 @@ impl Encoder22 {
 
 /// `WanResidualUpBlock`.
 #[derive(Debug, Clone)]
-struct UpBlock {
-    resnets: Vec<ResidualBlock>,
-    up: Option<Resample>,
+pub(super) struct UpBlock {
+    pub(super) resnets: Vec<ResidualBlock>,
+    pub(super) up: Option<Resample>,
     /// `DupUp3D(in, out, ft, 2)` when the block upsamples.
-    shortcut: Option<(usize, usize)>,
+    pub(super) shortcut: Option<(usize, usize)>,
 }
 
 impl UpBlock {
@@ -517,13 +517,13 @@ impl UpBlock {
 /// caller unpatchifies and clamps).
 #[derive(Debug, Clone)]
 pub(super) struct Decoder22 {
-    conv_in: CausalConv3d,
-    mid_res0: ResidualBlock,
-    mid_attn: AttentionBlock,
-    mid_res1: ResidualBlock,
-    blocks: Vec<UpBlock>,
-    norm_out: CudaTensor,
-    conv_out: CausalConv3d,
+    pub(super) conv_in: CausalConv3d,
+    pub(super) mid_res0: ResidualBlock,
+    pub(super) mid_attn: AttentionBlock,
+    pub(super) mid_res1: ResidualBlock,
+    pub(super) blocks: Vec<UpBlock>,
+    pub(super) norm_out: CudaTensor,
+    pub(super) conv_out: CausalConv3d,
 }
 
 impl Decoder22 {

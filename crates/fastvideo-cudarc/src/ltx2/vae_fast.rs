@@ -207,11 +207,17 @@ pub use device::*;
 
 #[cfg(feature = "cuda")]
 mod device {
+    #[cfg(feature = "cudnn-ref")]
     use std::collections::HashMap;
-    use std::sync::{Arc, Mutex, OnceLock};
+    use std::sync::Arc;
+    #[cfg(feature = "cudnn-ref")]
+    use std::sync::{Mutex, OnceLock};
 
+    #[cfg(feature = "cudnn-ref")]
     use cudarc::cudnn::{sys, ConvDescriptor, ConvForward, FilterDescriptor, TensorDescriptor};
-    use cudarc::driver::{CudaSlice, DevicePtr, DevicePtrMut, LaunchConfig, PushKernelArg};
+    use cudarc::driver::{
+        CudaSlice, CudaView, CudaViewMut, DevicePtr, DevicePtrMut, LaunchConfig, PushKernelArg,
+    };
     use half::bf16;
 
     use super::super::{Block, TemporalConv, VideoDecoder};
@@ -470,6 +476,13 @@ mod device {
 
     /// Why the channels-last decoder cannot run this configuration, if it can't.
     pub(in crate::ltx2) fn unsupported(dec: &VideoDecoder) -> Option<String> {
+        // Without cuDNN the implicit GEMM is this decoder's only conv.
+        #[cfg(not(feature = "cudnn-ref"))]
+        if !igemm_enabled() {
+            return Some(
+                "the implicit GEMM is not the served conv route (FASTVIDEO_CONV3D=igemm, or auto on sm_90+)".into(),
+            );
+        }
         if dec.conv_in.spatial_pad != PadMode::Zeros {
             return Some("reflect spatial padding".into());
         }
@@ -804,8 +817,9 @@ mod device {
         out
     }
 
-    // ---- cuDNN --------------------------------------------------------------
+    // ---- cuDNN (`cudnn-ref` builds: the reference) --------------------------
 
+    #[cfg(feature = "cudnn-ref")]
     #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
     struct Key {
         nt: usize,
@@ -815,6 +829,7 @@ mod device {
         cout: usize,
     }
 
+    #[cfg(feature = "cudnn-ref")]
     struct Plan {
         conv: ConvDescriptor<f32>,
         x: TensorDescriptor<bf16>,
@@ -824,23 +839,29 @@ mod device {
         ws: usize,
     }
 
-    /// cuDNN plans (bf16 NDHWC, f32 accumulate) for one decode, and the
-    /// shared workspace.
+    /// The decode's conv state: cuDNN plans (bf16 NDHWC, f32 accumulate) and
+    /// the shared workspace in a `cudnn-ref` build, nothing in a served one
+    /// (the implicit GEMM keeps none).
     #[derive(Default)]
     pub struct Convs {
+        #[cfg(feature = "cudnn-ref")]
         plans: HashMap<Key, Plan>,
+        #[cfg(feature = "cudnn-ref")]
         ws: Option<CudaSlice<u8>>,
     }
 
+    #[cfg(feature = "cudnn-ref")]
     /// Algorithms picked by `FASTVIDEO_LTX_VAE_CONV_ALGO=tune`, per shape.
     static TUNED: OnceLock<Mutex<HashMap<Key, sys::cudnnConvolutionFwdAlgo_t>>> = OnceLock::new();
 
+    #[cfg(feature = "cudnn-ref")]
     fn ndhwc(t: usize, h: usize, w: usize, c: usize) -> ([i32; 5], [i32; 5]) {
         let d = [1, c, t, h, w].map(|v| v as i32);
         let s = [t * h * w * c, 1, h * w * c, w * c, c].map(|v| v as i32);
         (d, s)
     }
 
+    #[cfg(feature = "cudnn-ref")]
     impl Convs {
         fn plan(&mut self, dev: &DeviceContext, key: Key) -> Result<&Plan> {
             if !self.plans.contains_key(&key) {
@@ -907,24 +928,65 @@ mod device {
             }
             Ok(())
         }
+    }
 
+    impl Convs {
         /// `y = conv(x)` for one temporal chunk: `x` holds `nt + 2` padded
         /// input frames, `y` gets `nt` output frames.
         #[allow(clippy::too_many_arguments)]
-        fn forward<X, Y>(
+        fn forward(
             &mut self,
             dev: &DeviceContext,
-            x: &X,
+            x: &CudaView<'_, bf16>,
             w: &CudaSlice<bf16>,
-            y: &mut Y,
+            y: &mut CudaViewMut<'_, bf16>,
             [nt, h, ww]: [usize; 3],
             cin: usize,
             cout: usize,
-        ) -> Result<()>
-        where
-            X: DevicePtr<bf16>,
-            Y: DevicePtrMut<bf16>,
-        {
+        ) -> Result<()> {
+            #[cfg(feature = "cudnn-ref")]
+            if !igemm_enabled() {
+                return self.forward_cudnn(dev, x, w, y, [nt, h, ww], cin, cout);
+            }
+            // ADR-0024 step 3: the in-tree implicit GEMM on the same bf16
+            // NDHWC buffers and the same NHWC filter (its [N, K]); no cuDNN.
+            crate::rt::conv::conv3d_igemm_nhwc_bf16(
+                dev,
+                x,
+                w,
+                y,
+                // Geometry in NC(D)HW order (the entry's contract); the
+                // buffers are NDHWC.
+                &[1, cin, nt + 2, h, ww],
+                &[cout, cin, 3, 3, 3],
+                &[0, 1, 1],
+                &[1, 1, 1],
+            )
+            .map_err(err)?;
+            Ok(())
+        }
+
+        /// The cuDNN NHWC plans (the `cudnn-ref` reference route).
+        #[cfg(feature = "cudnn-ref")]
+        #[allow(clippy::too_many_arguments)]
+        fn forward_cudnn(
+            &mut self,
+            dev: &DeviceContext,
+            x: &CudaView<'_, bf16>,
+            w: &CudaSlice<bf16>,
+            y: &mut CudaViewMut<'_, bf16>,
+            [nt, h, ww]: [usize; 3],
+            cin: usize,
+            cout: usize,
+        ) -> Result<()> {
+            crate::rt::conv::trace_conv_tag(
+                "cudnn-nhwc",
+                &[1, cin, nt + 2, h, ww],
+                &[cout, cin, 3, 3, 3],
+                &[0, 1, 1],
+                &[1, 1, 1],
+                None,
+            );
             let key = Key {
                 nt,
                 h,
@@ -958,6 +1020,7 @@ mod device {
             .map_err(err)
         }
 
+        #[cfg(feature = "cudnn-ref")]
         /// Time every forward algorithm cuDNN accepts for `key` (second of two
         /// runs, synchronized) and remember the fastest.
         fn tune<X, Y>(
@@ -1053,7 +1116,15 @@ mod device {
         }
     }
 
+    #[cfg(feature = "cudnn-ref")]
     fn tune_enabled() -> bool {
         crate::rt::envflag::string_flag("FASTVIDEO_LTX_VAE_CONV_ALGO", "heuristic") == "tune"
+    }
+
+    /// The in-tree kernel is the served conv route (`FASTVIDEO_CONV3D=igemm`,
+    /// or `auto` on sm_90+; `conv::igemm_served`):
+    /// the fast decoder's convs take it instead of cuDNN's NHWC plans.
+    pub(super) fn igemm_enabled() -> bool {
+        crate::rt::conv::igemm_served_here()
     }
 }

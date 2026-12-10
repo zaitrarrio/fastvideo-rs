@@ -33,13 +33,22 @@ set -uo pipefail
 # (ADR-0019 §21.2). A part that is blank or a reference Runpod did not fill
 # in counts as no key. R2_KEY_SRC says whether there is one, never its value
 # (box.txt's r2_key= line). scripts/gpu/tests/upstream-r2.test.sh runs it.
+# The oracle references' own key (FV_ORACLE_R2_ACCESS_KEY_ID /
+# FV_ORACLE_R2_SECRET_ACCESS_KEY, the Runpod secrets fv_oracle_r2_*, bucket
+# fv-oracle-refs; owner 2026-12-02) is read the same way, in the same
+# function, into O2_KEY_ID / O2_KEY_SECRET (O2_KEY_SRC, box.txt's
+# oracle_r2_key= line), and goes to oracle_r2_publish's one command alone.
 r2_key_init() {
   local id="${FV_WEIGHTS_R2_ACCESS_KEY_ID:-}" sec="${FV_WEIGHTS_R2_SECRET_ACCESS_KEY:-}" had=""
+  local oid="${FV_ORACLE_R2_ACCESS_KEY_ID:-}" osec="${FV_ORACLE_R2_SECRET_ACCESS_KEY:-}" ohad=""
   [[ -n "${FV_WEIGHTS_R2_ACCESS_KEY_ID+x}${FV_WEIGHTS_R2_SECRET_ACCESS_KEY+x}" ]] && had=1
-  unset FV_WEIGHTS_R2_ACCESS_KEY_ID FV_WEIGHTS_R2_SECRET_ACCESS_KEY
+  [[ -n "${FV_ORACLE_R2_ACCESS_KEY_ID+x}${FV_ORACLE_R2_SECRET_ACCESS_KEY+x}" ]] && ohad=1
+  unset FV_WEIGHTS_R2_ACCESS_KEY_ID FV_WEIGHTS_R2_SECRET_ACCESS_KEY FV_ORACLE_R2_ACCESS_KEY_ID FV_ORACLE_R2_SECRET_ACCESS_KEY
   id="${id//[[:space:]]/}"
   sec="${sec//[[:space:]]/}"
-  R2_KEY_ID="" R2_KEY_SECRET=""
+  oid="${oid//[[:space:]]/}"
+  osec="${osec//[[:space:]]/}"
+  R2_KEY_ID="" R2_KEY_SECRET="" O2_KEY_ID="" O2_KEY_SECRET=""
   if [[ -n "$id" && -n "$sec" && "$id$sec" != *'{{'* ]]; then
     R2_KEY_ID="$id" R2_KEY_SECRET="$sec" R2_KEY_SRC=env
   elif [[ -n "$had" && "$id$sec" == *'{{'* ]]; then
@@ -48,6 +57,15 @@ r2_key_init() {
     R2_KEY_SRC="none (env: incomplete)"
   else
     R2_KEY_SRC=none
+  fi
+  if [[ -n "$oid" && -n "$osec" && "$oid$osec" != *'{{'* ]]; then
+    O2_KEY_ID="$oid" O2_KEY_SECRET="$osec" O2_KEY_SRC=env
+  elif [[ -n "$ohad" && "$oid$osec" == *'{{'* ]]; then
+    O2_KEY_SRC="none (env: unfilled secret reference)"
+  elif [[ -n "$ohad" ]]; then
+    O2_KEY_SRC="none (env: incomplete)"
+  else
+    O2_KEY_SRC=none
   fi
   return 0
 }
@@ -157,6 +175,7 @@ run_step() {
     cells:*) ( UP_CELLS="${s#cells:}"; UP_CELLS="${UP_CELLS//,/ }"; run_cells ) ;;
     oracle) run_oracle ;;   # oracle.sh: dump hooks for the GPU oracle diff
     oracle:*) ( UP_ORACLE="${s#oracle:}"; UP_ORACLE="${UP_ORACLE//,/ }"; run_oracle ) ;;
+    r2up:*) oracle_r2_publish "${s#r2up:}" ;;   # the reference into the R2 weights store (fv-lab oracle --via r2)
     *) log "unknown step $s"; false ;;
   esac >>"$OUT/steps.log" 2>&1
   rc=$?
@@ -186,6 +205,7 @@ info_box() {
     # Where the Hub token came from, never its value; whether the R2 key is here.
     echo "hf_token=$HF_TOKEN_SRC"
     echo "r2_key=$R2_KEY_SRC"
+    echo "oracle_r2_key=$O2_KEY_SRC"
   } >"$OUT/box.txt" 2>&1
   return 0
 }
@@ -368,6 +388,60 @@ weights_r2() {
   rm -f "$plan"
   (( rc == 0 )) || { echo "r2:$tree: r2-fetch.py exit $rc"; return 1; }
   echo "r2:$tree: $rev at $UW/$tree"
+}
+
+# r2up:<target>@<up7> (fv-lab oracle --via r2, ADR-0019 §24): the reference
+# oracle:<target> wrote (oracle-<target>/oracle-dump.tar) into the oracle
+# references' R2 bucket (FV_ORACLE_R2_BUCKET, default fv-oracle-refs; never the
+# weights bucket) as the two-file tree oracle/<target>/<up7> at revision <up7>
+# (oracle-dump.tar and reference.json: target, up_sha7, the upstream image,
+# the tar's sha256 and size, the time), with r2-weights.py publish-dir: every
+# part sha-verified, the manifest written last with If-None-Match (add-only,
+# docs/ops/r2-weights.md §2), a published manifest left as it is (idempotent:
+# the same up_sha is the same reference, never overwritten). The key is the
+# bucket's own read-write key (O2_KEY_*, the Runpod secrets
+# fv_oracle_r2_access_key_id / fv_oracle_r2_secret_access_key, scoped to that
+# bucket; docs/ops/runpod-secrets.md), handed to this one command's
+# environment; the weights' read-only key is not used here (it answers 403).
+# The result goes to oracle-<target>/r2up.json ({"ok", "tree", "rev",
+# "sha256", "bytes", "error"}) for the driver; the tar stays served over HTTP
+# as before.
+oracle_r2_publish() {
+  local spec="$1" target up7 c dir tar sha bytes py rc out tree err
+  target="${spec%@*}"; up7="${spec##*@}"
+  [[ "$target" =~ ^[a-z0-9][a-z0-9._-]*$ && "$up7" =~ ^[0-9a-f]{7}$ && "$spec" == *@* ]] \
+    || { echo "r2up:$spec: not <target>@<7 hex>"; return 1; }
+  c="$OUT/oracle-$target"; tar="$c/oracle-dump.tar"; dir="$c/r2"; tree="oracle/$target/$up7"
+  r2up_result() { # ok error
+    printf '{"ok": %s, "tree": "%s", "rev": "%s", "sha256": "%s", "bytes": %s, "error": "%s"}\n' \
+      "$1" "$tree" "$up7" "${sha:-}" "${bytes:-0}" "$2" >"$c/r2up.json"
+  }
+  mkdir -p "$c"
+  [[ -f "$tar" ]] || { r2up_result false "no oracle-dump.tar (the reference was not made)"; echo "r2up:$spec: no $tar"; return 1; }
+  [[ -n "${O2_KEY_ID:-}" && -n "${O2_KEY_SECRET:-}" ]] \
+    || { r2up_result false "no oracle R2 key in the pod's env (oracle_r2_key=$O2_KEY_SRC; the Runpod secrets fv_oracle_r2_access_key_id / fv_oracle_r2_secret_access_key)"; echo "r2up:$spec: no oracle R2 key in the pod's env (oracle_r2_key=$O2_KEY_SRC)"; return 1; }
+  rm -rf "$dir" && mkdir -p "$dir" || return 1
+  ln "$tar" "$dir/oracle-dump.tar" 2>/dev/null || cp "$tar" "$dir/oracle-dump.tar" || return 1
+  sha="$(sha256sum "$dir/oracle-dump.tar" | cut -d' ' -f1)"; bytes="$(stat -c %s "$dir/oracle-dump.tar")"
+  printf '{"target": "%s", "up_sha7": "%s", "image": "%s", "dump_sha256": "%s", "dump_bytes": %s, "written": "%s", "pod": "%s"}\n' \
+    "$target" "$up7" "${FV_UPSTREAM_IMAGE:-unknown}" "$sha" "$bytes" "$(date -u +%FT%TZ)" "${RUNPOD_POD_ID:-}" >"$dir/reference.json"
+  py="$UP/tools/bin/python"; [[ -x "$py" ]] || py=python3
+  out="$c/r2up.log"
+  FV_ORACLE_R2_ACCESS_KEY_ID="$O2_KEY_ID" FV_ORACLE_R2_SECRET_ACCESS_KEY="$O2_KEY_SECRET" \
+    timeout --signal=TERM --kill-after=15 "${UP_CELL_TIMEOUT_S:-5400}" \
+    "$py" "$HERE/../r2-weights.py" --key-prefix FV_ORACLE_R2 publish-dir "$tree" "$dir" --rev "$up7" >"$out" 2>&1
+  rc=$?
+  tail -5 "$out"
+  if (( rc == 0 )); then
+    r2up_result true ""; echo "r2up:$spec: $tree@$up7 published ($bytes bytes, sha256 $sha)"; return 0
+  fi
+  err="r2-weights.py publish-dir exit $rc"
+  if grep -qiE '403|AccessDenied|Unauthorized|SignatureDoesNotMatch' "$out"; then
+    err="R2 write refused (HTTP 403): the oracle key (Runpod secrets fv_oracle_r2_*) cannot write bucket ${FV_ORACLE_R2_BUCKET:-fv-oracle-refs}: it must be an Object Read & Write token scoped to that bucket (docs/ops/runpod-secrets.md)"
+  fi
+  r2up_result false "$err"
+  echo "r2up:$spec: $err"
+  return 1
 }
 
 # Lightricks/LTX-2.5 single-file packs the sol-engine RTX5090 driver loads,
@@ -707,6 +781,6 @@ if [[ -n "${UP_STEPS_BG:-}" ]]; then
 fi
 for s in ${UP_STEPS:-info:box}; do run_step "$s"; done
 [[ -n "$bg" ]] && wait "$bg"
-unset R2_KEY_ID R2_KEY_SECRET
+unset R2_KEY_ID R2_KEY_SECRET O2_KEY_ID O2_KEY_SECRET
 info_box
 log "pod.sh done"
