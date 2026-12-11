@@ -19,8 +19,12 @@ const mkEnv = () =>
     SESSION_SECRET: "s".repeat(40),
   }) as unknown as Env;
 
+// fv-serve native.rs list_jobs's shape.
 const JOBS_A = {
-  jobs: [
+  object: "list",
+  total: 2,
+  has_more: false,
+  data: [
     { id: "job-1", state: "running", progress: 0.5, created_at: "2026-10-15T10:00:00Z", resolved: { model: "fasth3" }, metrics: { inference_time_s: 12.5 } },
     { id: "job-2", state: "queued", progress: 0, created_at: "2026-10-15T10:01:00Z", resolved: { model: "fasth3" } },
   ],

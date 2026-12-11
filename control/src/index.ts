@@ -266,7 +266,8 @@ app.get("/api/v1/fleet", async (c) => {
       cur.queued += pl.queued;
       cur.running += pl.running;
       for (const m of pl.models) cur.models.add(m);
-      if (pl.state !== "Ready") cur.state = pl.state;
+      // fv-serve status.rs State is snake_case ("ready", "busy", ...): a non-ready worker's state wins.
+      if (pl.state !== "ready") cur.state = pl.state;
       poolMap.set(pl.id, cur);
     }
   }
@@ -337,7 +338,8 @@ async function fleetJobs(env: Env, limit: number) {
   const per_engine = await Promise.all(
     pods.map(async (p: any) => {
       const data = await fetchEngineJson(env, p.pod_id, `/fv/v1/jobs?limit=${limit}`);
-      const jobs = Array.isArray(data) ? data : data?.jobs || [];
+      // fv-serve native.rs list_jobs: {object: "list", data: [...], total, has_more, ...}.
+      const jobs = Array.isArray(data) ? data : data?.data || data?.jobs || [];
       return { pod_id: p.pod_id, name: p.name, ok: data !== null, jobs: jobs.map((j: any) => ({ ...j, pod_id: p.pod_id, pod_name: p.name })) };
     })
   );

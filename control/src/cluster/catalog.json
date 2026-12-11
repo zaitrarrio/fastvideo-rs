@@ -1,5 +1,5 @@
 {
-  "$comment": "Suggestions for the cluster-spec editor (GET /api/v1/schemas/dynamic): the fv-serve CUDA catalog (crates/fastvideo-engine-service/src/cuda/caps.rs), the fal apps (crates/fastvideo-fal/src/schema.rs) and the engine's env keys. `serve: false` recipes are not in the fv-serve catalog: a pool model with one stops the gateway at start, so normalizeSpec refuses them. crates/fastvideo-serve/tests/gateway_bases.rs checks the recipes against the catalog; control/test/unit/catalog.test.ts checks the env keys against the Rust sources. `stream: \"causal\"` marks the recipes caps.rs builds as CudaRecipe::SfWan (StreamCaps::Causal: causal streaming; the `streaming` cluster template serves every preset with one; the test checks it against caps.rs).",
+  "$comment": "Suggestions for the cluster-spec editor (GET /api/v1/schemas/dynamic): the fv-serve CUDA catalog (crates/fastvideo-engine-service/src/cuda/caps.rs), the fal apps (crates/fastvideo-fal/src/schema.rs) and the engine's env keys. `serve: false` recipes are not in the fv-serve catalog: a pool model with one stops the gateway at start, so normalizeSpec refuses them. control/gen-configs.mjs --check checks the recipes against the family manifests (a `serve: true` recipe must be a manifest name, a `serve: false` one must not); control/test/unit/catalog.test.ts checks the env keys against the Rust sources. `stream: \"causal\"` marks the recipes caps.rs builds as CudaRecipe::SfWan (StreamCaps::Causal: causal streaming; the `streaming` cluster template serves every preset with one; the test checks it against caps.rs).",
   "families": [
     { "id": "h3", "detail": "MiniMax H3 (fasth3, Sol-H3, Ref2VA)" },
     { "id": "ltx2", "detail": "LTX-2.5 (also `ltx`)" },
@@ -56,8 +56,9 @@
     { "id": "sfwan21-1.3b", "family": "wan", "serve": true, "stream": "causal", "detail": "catalog model, untiered (SF-Wan causal streaming, pods)" },
     { "id": "longlive-1.3b", "family": "wan", "serve": true, "stream": "causal", "detail": "catalog model, untiered (LongLive-1.3B on the SF-Wan engine: window 12, sink 3, KV re-cache; NON-COMMERCIAL weights)" },
     { "id": "history-forcing-1.3b", "family": "wan", "serve": true, "stream": "causal", "detail": "catalog model, untiered (History Forcing 1.3B on the SF-Wan engine: window 21, sink 3, no LoRA, no re-cache; weights with NO STATED LICENCE, evaluation only; no pool, no GPU run yet)" },
-    { "id": "h3-plug-4step", "family": "h3", "serve": false, "detail": "LongLive-Plug 4-step (fv-gpucheck / CLI only: not in the fv-serve catalog of this build)" },
-    { "id": "h3-plug-cfg", "family": "h3", "serve": false, "detail": "LongLive-Plug CFG adapter (fv-gpucheck / CLI only)" },
+    { "id": "h3-plug-4step", "family": "h3", "serve": true, "detail": "catalog model, untiered (MiniMax-H3 base + LongLive-Plug 4-step adapter, unmerged branch; no pool yet)" },
+    { "id": "h3-plug", "family": "h3", "serve": true, "detail": "alias: h3-plug-4step" },
+    { "id": "h3-plug-cfg", "family": "h3", "serve": true, "detail": "catalog model, untiered (MiniMax-H3 base + LongLive-Plug CFG adapter; no pool yet)" },
     { "id": "wan5b-plug-4step", "family": "wan", "serve": false, "detail": "LongLive-Plug Wan 2.2 5B 4-step (fv-gpucheck / CLI only)" },
     { "id": "wan14b-plug-4step", "family": "wan", "serve": true, "detail": "catalog model, untiered (Wan 2.1 T2V-14B + LongLive-Plug 4-step, 480p, 81 frames)" },
     { "id": "wan14b-turbo", "family": "wan", "serve": true, "detail": "alias: wan14b-plug-4step" }
@@ -127,7 +128,7 @@
   ],
   "engine_env": [
     { "id": "FASTVIDEO_ATTN_SAGE", "detail": "Sage attention: 2 on for every model (sm_89+), 0 off; unset: the recipe decides (ltx-pro on sm_120)" },
-    { "id": "FASTVIDEO_FLASH_KERNEL", "detail": "dense attention kernel: v1 | v2 | cudnn | dc | auto" },
+    { "id": "FASTVIDEO_FLASH_KERNEL", "detail": "dense attention kernel: v1 | v2 | v3 | v3s | dc | auto (cudnn only in cudnn-ref builds: served images refuse it)" },
     { "id": "FASTVIDEO_NVFP4", "detail": "NVFP4 W4A4: 1 (static_6) | static_4 | mse; off by default (LTX: the video FFN only)" },
     { "id": "FASTVIDEO_FP8", "detail": "1: FP8 linears process-wide (only for checkpoints distilled against FP8)" },
     { "id": "FASTVIDEO_H3_QUANT", "detail": "H3 FP8 recipe: w8a8 | mxfp8 | off" },

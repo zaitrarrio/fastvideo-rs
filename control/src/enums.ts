@@ -228,7 +228,7 @@ export const CONFIG_NAME_RE = /^(?:\/etc\/fv\/)?[A-Za-z0-9._-]+\.toml$/;
  */
 export const ENV_VALUE_TYPES: Record<string, { kind: "enum" | "bool" | "path" | "secret"; values?: readonly string[] }> = {
   FASTVIDEO_ATTN_SAGE: { kind: "enum", values: ["0", "2", "off", "on"] }, // crates/fastvideo-cudarc/src/rt/attn_sage.rs forced()
-  FASTVIDEO_FLASH_KERNEL: { kind: "enum", values: ["auto", "v1", "v2", "cudnn", "dc"] },
+  FASTVIDEO_FLASH_KERNEL: { kind: "enum", values: ["auto", "v1", "v2", "v3", "v3s", "dc"] }, // rt/sdpa_rule.rs flash_kernel_for; `cudnn` only with the cudnn-ref feature, which no serve image carries (device.rs cudnn_refusal)
   FASTVIDEO_NVFP4: { kind: "enum", values: ["1", "static_6", "static_4", "mse"] },
   FASTVIDEO_FP8: { kind: "bool" }, // envflag::bool_flag
   FASTVIDEO_H3_QUANT: { kind: "enum", values: ["w8a8", "mxfp8", "off"] },
@@ -238,6 +238,7 @@ export const ENV_VALUE_TYPES: Record<string, { kind: "enum" | "bool" | "path" | 
   FASTVIDEO_DIT_OFFLOAD: { kind: "enum", values: ["auto", "resident", "streamed"] }, // wan/offload.rs DitOffload::parse
   FASTVIDEO_WAN_AUDIO: { kind: "enum", values: ["mmaudio"] },
   FV_LONGLIVE_WEIGHTS: { kind: "path" },
+  FV_LONGLIVE_PRESET: { kind: "enum", values: ["longlive", "history-forcing"] }, // wan/causal.rs LongLivePreset::parse
   FV_LONGLIVE_RECACHE: { kind: "bool" },
   FV_LONGLIVE_INFINITY: { kind: "bool" },
   // Stream outputs (docs/serve/stream-outputs.md, crates/fastvideo-serve/src/config.rs).

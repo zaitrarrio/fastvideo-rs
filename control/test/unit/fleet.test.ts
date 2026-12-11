@@ -24,7 +24,7 @@ const ENGINE_STATUS = {
     {
       id: "h3-turbo",
       kind: "pod",
-      state: "Ready",
+      state: "ready", // fv-serve status.rs State, snake_case
       models: ["fasth3"],
       queued: 2,
       running: 1,
@@ -105,6 +105,25 @@ describe("GET /api/v1/fleet", () => {
     expect(j.pools).toHaveLength(1);
     expect(j.pools[0].id).toBe("h3-turbo");
     expect(j.pools[0].workers).toEqual(["pod-up-1"]);
+  });
+
+  it("a pool's state is a non-ready worker's, whatever order the engines answer in", async () => {
+    const env = mkEnv();
+    const run = (sql: string, ...a: unknown[]) => env.DB.prepare(sql).bind(...a).run();
+    for (const id of ["pod-a-1", "pod-b-1"])
+      await run("INSERT INTO pods (pod_id, name, owner, cluster_id, desired_status, gpu, gpu_count, first_seen, last_seen) VALUES (?, ?, 'o', 'c_a', 'RUNNING', 'NVIDIA H100', 1, 0, 0)", id, `fv-${id}`);
+    const status = (state: string) => ({ pools: [{ ...ENGINE_STATUS.pools[0], state }] });
+    globalThis.fetch = (async (url: any) => {
+      if (String(url).includes("pod-a-1")) return json(status("loading"));
+      if (String(url).includes("pod-b-1")) return json(status("ready"));
+      throw new Error("unreachable");
+    }) as any;
+    const read = { authorization: `Bearer ${(await mintApiToken(env, "r", "read", "test")).token}` };
+    const r = await _app.fetch(new Request("https://ctl.test/api/v1/fleet", { headers: read }), env, { waitUntil() {}, passThroughOnException() {} } as any);
+    const j: any = await r.json();
+    expect(j.pools).toHaveLength(1);
+    expect(j.pools[0].workers.sort()).toEqual(["pod-a-1", "pod-b-1"]);
+    expect(j.pools[0].state).toBe("loading");
   });
 
   it("requires auth", async () => {

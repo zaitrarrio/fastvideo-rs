@@ -302,8 +302,9 @@ pub struct SfWanRecipe {
     pub block_frames: u32,
     /// LongLive-1.3B on this engine (docs/serve/research-longlive.md):
     /// the LongLive transformer instead of `wan.weights/transformer`, and
-    /// its prompt-switch KV re-cache. Opt-in (no catalog model sets it);
-    /// pair it with `local_attn_frames: 12`, `sink_frames: 3`.
+    /// its prompt-switch KV re-cache. Set by the `longlive-1.3b` and
+    /// `history-forcing-1.3b` variants (families/wan.toml); pair it with
+    /// the preset's `local_attn_frames` / `sink_frames`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub longlive: Option<LongLiveRecipe>,
 }

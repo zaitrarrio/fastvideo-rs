@@ -133,13 +133,14 @@ owns:
 | output | what |
 |---|---|
 | `control/src/deploy-gen.ts` (whole file) | `DEPLOY_IMAGES`, `DEPLOY_PRESETS` (each model resolved to its variant and family; `inline`: the image does not carry the config), `DEPLOY_FAMILY_PRESETS`, `DISPATCH_FAMILY` |
-| `control/src/enums.ts` regions | `VARIANTS` (the built image variants), `POOL_PRESET_IDS` (model presets, then family presets) |
-| `control/src/cluster/worker-configs.ts` | which configs ride inline (`FV_WORKER_TOML_B64`): every preset config its image does not carry |
-| `scripts/serve/variants.sh` region | the image and preset tables, `FV_VARIANTS`, `FV_POOL_PRESETS`, `fv_variant_config` |
-| `docker/gpucheck.Dockerfile` region | the thin `serve-<variant>` stages of the CUDA image variants |
+| `control/src/enums.ts` regions | `SERVE_IMAGES` (the built images: `cuda`, `cpu`), `POOL_PRESET_IDS` (model presets, then family presets) |
+| `control/src/cluster/worker-configs.ts` | every `configs/serve/runpod*.toml`, sent inline (`FV_WORKER_TOML_B64`) at boot: no serve image bakes a config |
+| `scripts/serve/variants.sh` region | the image table, `FV_IMAGES`, `FV_CUDA_IMAGE` |
 | `configs/autoscale.toml` region | the `[[autoscale.pools]]`, copied with their comments |
 | `docs/serve/images.md` region | the image table |
 | `scripts/gcp/families.tsv` (whole file) | the `[[gcp]]` rows; `weight_trees` / `served` from each row's Runpod twin config |
+
+`docker/gpucheck.Dockerfile` is not generated: its hand-written `serve-cuda` / `serve-cpu` stages are checked against the data (`deployChecks`).
 
 `presets.ts` builds `STANDARD_POOLS`, `MODEL_PRESETS` and `FAMILY_PRESETS`
 from `deploy-gen.ts` (weights and `min_vram_gb` of a model preset still come

@@ -27,7 +27,8 @@ describe("catalog.json", () => {
     for (const e of CATALOG.engine_env) expect(src.includes(`"${e.id}"`) || new RegExp(`var\\("${e.id}"|\\b${e.id}\\b`).test(src), e.id).toBe(true);
     // The values the descriptions promise.
     expect(src).toMatch(/"0" \| "off" => 0,\n\s*"2" \| "on" => 2,/); // FASTVIDEO_ATTN_SAGE
-    expect(src).toMatch(/FASTVIDEO_FLASH_KERNEL=v1\|v2\|cudnn\|dc\|auto/);
+    expect(src).toMatch(/FASTVIDEO_FLASH_KERNEL=v1\|v2\|cudnn\|dc\|auto`, also `v3\|v3s`/);
+    expect(src).toMatch(/if attn\.trim\(\) == "cudnn" \{\n\s*return refuse\("FASTVIDEO_FLASH_KERNEL", "cudnn"\);/); // served builds refuse cudnn: not offered
     expect(src).toMatch(/FASTVIDEO_H3_QUANT=w8a8\|mxfp8\|off/);
     expect(src).toMatch(/FASTVIDEO_DIT_OFFLOAD=auto\|resident\|streamed/);
     expect(src).toMatch(/FASTVIDEO_WAN_AUDIO=mmaudio/);
@@ -35,13 +36,13 @@ describe("catalog.json", () => {
     expect(src).toMatch(/var\("FV_LONGLIVE_PRESET"\)/);
     expect(src).toMatch(/flag\("FV_LONGLIVE_INFINITY", false\)/);
   });
-  it("recipes: unique, a known family, the Plug recipes marked as not servable", () => {
+  it("recipes: unique, a known family, wan5b Plug (no family variant) marked as not servable", () => {
     const ids = CATALOG.recipes.map((r) => r.id);
     expect(new Set(ids).size).toBe(ids.length);
     const fams = CATALOG.families.map((f) => f.id);
     for (const r of CATALOG.recipes) expect(fams).toContain(r.family);
-    for (const p of ["h3-plug-4step", "wan5b-plug-4step"]) expect(CATALOG.recipes.find((r) => r.id === p)?.serve).toBe(false);
-    for (const p of ["ltx-pro", "ltx-draft", "ltx25-ref2v", "ltx25-a2v-guided", "h3-ref2v-turbo", "h3-larry-turbo", "h3-lightx2v-turbo", "sfwan21-1.3b", "wan14b-plug-4step", "wan14b-turbo"]) expect(CATALOG.recipes.find((r) => r.id === p)?.serve, p).toBe(true);
+    expect(CATALOG.recipes.find((r) => r.id === "wan5b-plug-4step")?.serve).toBe(false);
+    for (const p of ["ltx-pro", "ltx-draft", "ltx25-ref2v", "ltx25-a2v-guided", "h3-ref2v-turbo", "h3-larry-turbo", "h3-lightx2v-turbo", "sfwan21-1.3b", "wan14b-plug-4step", "wan14b-turbo", "h3-plug-4step", "h3-plug", "h3-plug-cfg"]) expect(CATALOG.recipes.find((r) => r.id === p)?.serve, p).toBe(true);
     for (const m of CATALOG.models) expect(CATALOG.recipes.find((r) => r.id === m.recipe)?.serve, m.id).toBe(true);
   });
   it("env key suggestions: the engine's with what they do, plus the keys in use", () => {
