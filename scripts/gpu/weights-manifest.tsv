@@ -100,6 +100,12 @@ auxiliary/lpips/lpips_v0.1_alex.pth	url:https://raw.githubusercontent.com/richzh
 # h3-base/text_encoder_fp8 and ltx25/text_encoder_fp8: optional pre-quantized FP8 text encoders (E13), derived with
 # `fv-gpucheck quantize-text-encoder`, not fetched (no row here). On both volumes; sizes and SHA-256 in
 # verify-weights.sh (cell text-fp8). Without them the loader quantizes at load.
+# ltx25-int8 / ltx25-int4 (2026-12-11, owner request "go ahead with both"): ltx-rs's stored quantized LTX-2.5 trees,
+# derived from ltx25 @ 426936f with `ltx quantize --weights int8 | int4-hqq-g64 --connector-weights int8` and `ltx
+# quantize-encoder` (zaitrarrio/ltx-rs#11 @ 7f997a5) on an RTX PRO 6000 pod, plus ltx25's vae/ audio_vae/ vocoder/
+# tokenizer/ model_index.json, so `ltx generate --model-dir <tree>` needs nothing else (37 / 29 GB against 125 GB).
+# Not fetched (no row here); R2 weights/<tree>/7f997a5-20261211/ (weights-r2.tsv, sha256.txt) and the EU volume.
+# Clips: within the run-to-run band of quantizing at load (CUDA int8 runs differ from each other at 30-33 dB).
 # h3-base/transformer_prequant_4step-vsa_mxfp8: optional pre-quantized resident DiT of h3-turbo (fast boot A,
 # 2026-10-07): base transformer + FastH3 Preview VSA adapter merged, AdaLN table, MXFP8 blocks 2..=46, derived on EU
 # with `fv-gpucheck --mode fast --techniques h3/fasth3_4step_vsa quantize-dit --model h3-turbo --finalize`, not

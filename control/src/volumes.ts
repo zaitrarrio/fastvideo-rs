@@ -36,6 +36,8 @@ export const EU_TREES = [
   "h3-turbo-loras/lightx2v-v0.1",
   "fasth3-trim-8step-nvfp4",
   "h3-8step",
+  "ltx25-int8",
+  "ltx25-int4",
 ] as const;
 // END GENERATED
 
