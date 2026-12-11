@@ -25,14 +25,17 @@ FV_EU_GPUS="NVIDIA RTX PRO 6000 Blackwell Server Edition"
 # 13 on 2026-10-13, and on 2026-11-24 (owner decision, "yes, let's fill the gap") the 8 trees the h3-family
 # preset still lacked (163.3 GB; docs/ops/runpod-volumes.md §0b). control/src/volumes.ts EU_TREES holds the
 # same list (a unit test compares them). fasth3-trim-8step-nvfp4 and h3-8step were put there by other work and
-# compared with their R2 manifests on 2026-11-24 (equal). The volume also carries trees outside this list
+# compared with their R2 manifests on 2026-11-24 (equal). ltx25-int8 / ltx25-int4 (2026-12-11, owner request "go ahead
+# with both"): written by the pod that made them (temporary name, sha256sum -c of their sha256.txt, rename), the
+# same bytes as their R2 revision 7f997a5-20261211. The volume also carries trees outside this list
 # (h3-8step-mxfp8, fasth3-omni-8step-v1, open-h3-regenerate-2k, pika-h3-flex, inventoried 2026-11-24), which
 # have no R2 manifest to compare with.
 FV_EU_VOLUME_TREES="h3-base h3-base/text_encoder_fp8 h3-base/transformer_prequant_4step-vsa_mxfp8 \
 h3-base/transformer_prequant_sol-h3_mxfp8 FastH3-4-step-Preview-v1-LoRA h3-ref2va ltx25 ltx25-dev \
 ltx25-ic-lora-ingredients upscaler h3-to-ltx auxiliary/tae auxiliary/lpips \
 fasth3-4step-vsa-nvfp4 fasth3-v2-nvfp4 fasth3-trim-8step vdn-h3-stage-b-2000 vdn-h3-dmd-250-turbo \
-h3-turbo-loras/larry h3-turbo-loras/lightx2v h3-turbo-loras/lightx2v-v0.1 fasth3-trim-8step-nvfp4 h3-8step"
+h3-turbo-loras/larry h3-turbo-loras/lightx2v h3-turbo-loras/lightx2v-v0.1 fasth3-trim-8step-nvfp4 h3-8step \
+ltx25-int8 ltx25-int4"
 
 # avatar-rs (zaitrarrio/avatar-rs; owner decision 2026-12-08, "store to R2 and shared runpod volume"): the 13
 # avatar trees published in R2 (weights-r2.tsv) that the EU volume is to carry under weights/avatar-rs/. Not yet
