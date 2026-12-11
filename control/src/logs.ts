@@ -64,7 +64,8 @@ export async function ingest(env: Env, req: Request, ctx?: ExecutionContext): Pr
     pod = String(j.pod || pod);
     raw = Array.isArray(j.lines) ? j.lines : [];
   }
-  if (!/^[a-z0-9]{6,40}$/i.test(pod)) throw new HttpError(400, "pod: the Runpod pod id");
+  // A Runpod pod id, or a GMI / Brev pod's key (`gmi:<name>`, providers.ts podKey: what FV_LOG_SHIP_POD carries there).
+  if (!/^(?:(?:gmi|brev):[a-z0-9][a-z0-9._-]{0,62}|[a-z0-9]{6,40})$/i.test(pod)) throw new HttpError(400, "pod: the Runpod pod id or gmi: / brev: pod key");
   const known = await env.DB.prepare("SELECT 1 AS x FROM cluster_pods WHERE pod_id = ? AND cluster_id = ?").bind(pod, cl.id).first();
   if (!known) throw new HttpError(403, "pod is not part of this cluster");
   const lines = raw.slice(0, INGEST_MAX_LINES).map(normLine).filter((x): x is LogLine => !!x);

@@ -13,6 +13,7 @@ import type { ModelRef, PoolSpec } from "./cluster/spec";
 import CATALOG from "./cluster/catalog.json";
 import { WORKER_CONFIGS } from "./cluster/worker-configs";
 import { MANIFEST_VARIANTS } from "./families-gen";
+import { smFor, type GpuNeed } from "./gpus";
 import { mustVariant } from "./families";
 import { recipeTreesOf } from "./recipe-trees";
 import { readToml } from "./serverless/serves";
@@ -60,6 +61,10 @@ export interface PoolPreset {
   /** The least GPU memory a worker needs (GB, Runpod's memoryInGb): a serverless endpoint whose GPU types offer
    * less is refused (gpus.ts GPU_MEMORY_GB). Conservative: the H3 and LTX-2.5 DiTs run on 80-96 GB cards only. */
   min_vram_gb: number;
+  /** The least compute capability a worker needs (major * 10 + minor): the models' variants' `gpu.min_sm`, raised by
+   * their `gpu.needs` as the engine's startup check does (gpus.ts smFor: nvfp4 sm100, fp8 sm89). A GPU type below it
+   * is refused like one with too little memory (gpus.ts gpuShortfall). */
+  min_sm: number;
   pool: PoolSpec;
   /** A family preset (FAMILY_PRESETS): the presets whose models its one pool serves. */
   members?: string[];
@@ -76,12 +81,29 @@ const recipeOf = (r: string) => {
 export const recipeTrees = (models: ModelRef[]): string[] => uniq(models.flatMap((m) => recipeOf(m.recipe).required));
 /** The GPU memory the largest of the models' variants needs (families/*.toml gpu.min_vram_gib). */
 export const recipeVramGb = (models: ModelRef[]): number => Math.max(...models.map((m) => MANIFEST_VARIANTS[recipeOf(m.recipe).catalog]!.gpu.min_vram_gib));
+/** The compute capability the most demanding of the models' variants needs (gpus.ts smFor over families/*.toml gpu). */
+export const recipeSm = (models: ModelRef[]): number => Math.max(80, ...models.map((m) => smFor(MANIFEST_VARIANTS[recipeOf(m.recipe).catalog]!.gpu)));
+/** What a cluster pool needs from a GPU: the most any of its models' variants needs (its `models`, else its named
+ * config's [[models]]); null when nothing resolves (a recipe or config fv-control does not know: not checked here). */
+export function poolGpuNeed(pool: Pick<PoolSpec, "models" | "config">): GpuNeed | null {
+  let models = (pool.models ?? []).filter((m) => recipeTreesOf(m.recipe));
+  if (!models.length && pool.config && WORKER_CONFIGS[pool.config]) {
+    try {
+      models = configModelRefs(WORKER_CONFIGS[pool.config]!).filter((m) => recipeTreesOf(m.recipe));
+    } catch {
+      models = [];
+    }
+  }
+  return models.length ? { vram_gb: recipeVramGb(models), sm: recipeSm(models) } : null;
+}
+/** What a preset needs from a GPU (gpus.ts gpuShortfall / gpusFor). */
+export const presetNeed = (p: Pick<PoolPreset, "min_vram_gb" | "min_sm">): GpuNeed => ({ vram_gb: p.min_vram_gb, sm: p.min_sm });
 /** A model preset as written: weights and GPU memory come from the family manifests through its models' recipes,
  * unless given (a tree the manifests do not know, `weights_extra`; a hand-chosen card class, `min_vram_gb`). */
-type PresetInput = Omit<PoolPreset, "weights" | "min_vram_gb"> & { min_vram_gb?: number; weights_extra?: string[] };
+type PresetInput = Omit<PoolPreset, "weights" | "min_vram_gb" | "min_sm"> & { min_vram_gb?: number; weights_extra?: string[] };
 function fromManifest({ weights_extra, min_vram_gb, ...p }: PresetInput): PoolPreset {
   const models = p.pool.models ?? [];
-  return { ...p, weights: uniq([...recipeTrees(models), ...(weights_extra ?? [])]), min_vram_gb: min_vram_gb ?? recipeVramGb(models) };
+  return { ...p, weights: uniq([...recipeTrees(models), ...(weights_extra ?? [])]), min_vram_gb: min_vram_gb ?? recipeVramGb(models), min_sm: models.length ? recipeSm(models) : 0 };
 }
 /** The presets of one model (or one tier and its companions) each (deploy/deploy.toml [[presets]]). Their weights
  * and min_vram_gb derive from the family manifests (fromManifest); the standard ones share STANDARD_POOLS' objects. */
@@ -132,8 +154,8 @@ export const H3_DRAFT: ModelRef = { id: "fasth3-4step-vsa-480p-taeh3", family: "
 
 /** A deploy/deploy.toml family preset as a pool preset: `{members}` in its title and description is its members
  * (comma separated); its weights the union of the members' trees; its queue, timeouts and disk the members' largest;
- * its min_vram_gb hand-chosen (deploy/deploy.toml: the NVFP4 members need sm_100, which only 96 GB cards offer here;
- * fv-control filters by memory only). */
+ * its min_vram_gb hand-chosen (deploy/deploy.toml); its min_sm the most any of its models needs (the NVFP4 members:
+ * sm_100), so a 96 GB+ card without NVFP4 (an H200) is refused. */
 function familyPreset(o: DeployFamilyPreset): PoolPreset {
   const ms = o.members.map((id) => MODEL_PRESETS.find((p) => p.id === id)!);
   const names = (s: string) => s.split("{members}").join(o.members.join(", "));
@@ -159,6 +181,7 @@ function familyPreset(o: DeployFamilyPreset): PoolPreset {
     title: names(o.title),
     description: names(o.description),
     min_vram_gb: o.min_vram_gb,
+    min_sm: Math.max(recipeSm(models), ...ms.map((p) => p.min_sm)),
     weights: uniq(ms.flatMap((p) => p.weights)),
     prequant: [...o.prequant],
     ...(licence ? { licence } : {}),
@@ -184,6 +207,7 @@ export const POOL_PRESETS: PoolPreset[] = [...MODEL_PRESETS, ...FAMILY_PRESETS];
 /** Wan's family pool is the wan preset itself (2.2 5B turbo + max, one process with swap); what it leaves out, and why. */
 export const WAN_FAMILY_LEFT_OUT = [
   { what: "fastwan21 (FastWan 2.1 1.3B)", why: "its VSA is a process-wide setting (FASTVIDEO_VSA=1) the 5B tiers run without: its own pool" },
+  { what: "wan14b (Wan 2.1 14B with LongLive-Plug)", why: "a 14B DiT on an 80 GB card next to the 5B tiers: its own pool (preset wan14b)" },
   { what: "sfwan / longlive (causal streaming)", why: "an SF-Wan pipeline stays resident once loaded, and the two 5B tiers with their f32 UMT5 encoders and a 720p decode already need the card: the streaming family's pool" },
 ];
 export const presetPool = (id: string): PoolSpec | undefined => {

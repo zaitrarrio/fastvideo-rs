@@ -40,7 +40,7 @@ fn committed() -> (DeployManifest, FamilySet) {
 #[test]
 fn committed_deploy_file_validates_against_the_families() {
     let (d, set) = committed();
-    assert_eq!(d.presets.len(), 24);
+    assert_eq!(d.presets.len(), 25);
     assert_eq!(d.family_presets.len(), 4);
     // One CUDA image and the CPU image (owner decision 2026-10-25): every
     // preset runs on the CUDA image with its config sent at boot.

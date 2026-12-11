@@ -105,7 +105,7 @@ describe("cluster-spec", () => {
     expect(bad("cluster-spec", G({ family: "mystery" }))).toContain("pools.0.family");
     expect(bad("cluster-spec", G({ models: [{ id: "fasth3", family: "ltx2", recipe: "h3-turbo" }] }))).toContain("pools.0.models.0.family");
     expect(bad("cluster-spec", G({ models: [{ id: "fasth3", family: "h3", recipe: "ltx-pro" }] }))).toContain("pools.0.models.0.recipe");
-    expect(bad("cluster-spec", G({ models: [{ id: "fasth3", family: "h3", recipe: "h3-plug-4step" }] }))).toContain("pools.0.models.0.recipe");
+    expect(bad("cluster-spec", G({ models: [{ id: "wan5b-plug", family: "wan", recipe: "wan5b-plug-4step" }] }))).toContain("pools.0.models.0.recipe");
     expect(bad("cluster-spec", G({ models: [{ id: "nope", family: "h3", recipe: "h3-turbo" }] }))).toContain("pools.0.models.0.id");
     expect(bad("cluster-spec", { ...gpu(), control_plane: "direct", pools: [{ ...gpu().pools[0], family: "h3" }] })).toContain("pools.0.family");
     ok("cluster-spec", G({ gpu_types: ["NVIDIA H200", "NVIDIA RTX PRO 6000 Blackwell Server Edition"], family: "h3" }));

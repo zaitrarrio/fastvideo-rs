@@ -802,6 +802,13 @@ export function crossChecks(set = loadFamilies()) {
     known(m.recipe, m.family, `src/cluster/catalog.json models ${m.id} recipe`);
   }
   for (const r of cat.recipes) if (r.serve) known(r.id, r.family, `src/cluster/catalog.json recipes ${r.id}`);
+  // A `serve: false` recipe the manifests serve is stale: normalizeSpec would refuse a variant fv-serve has (h3-plug-* were,
+  // from their family variants on 2026-11-18 until 2026-12-11).
+  for (const r of cat.recipes) {
+    if (r.serve) continue;
+    const v = recipeVariantOf(set, r.id);
+    if (v) out.push(`src/cluster/catalog.json recipes ${r.id}: serve: false, but the family manifests serve it (${v.id}): mark it serve: true`);
+  }
   // src/serverless/serves.ts RECIPES restates each name's tier (what an endpoint serves): it must be the variant's.
   const serves = readRel("src/serverless/serves.ts");
   const recipesTs = /export const RECIPES[^=]*= \{\n([\s\S]*?)\n\};/.exec(serves);

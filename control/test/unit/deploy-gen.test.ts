@@ -24,14 +24,14 @@ const edited = (from: string, to: string) => {
 
 describe("deploy/deploy.toml", () => {
   const dep = loadDeploy(set);
-  it("parses: 2 images (one CUDA image, the cpu image), 24 model presets, 4 family presets, 5 GCP rows, 4 autoscale pools", () => {
+  it("parses: 2 images (one CUDA image, the cpu image), 25 model presets, 4 family presets, 5 GCP rows, 4 autoscale pools", () => {
     // One image with boot-time config (owner decision 2026-10-25): no per-variant images, no baked config.
     expect(dep.images).toEqual([
       { id: "cuda", carries: ["runpod-fake.toml"], compute: "gpu", note: null },
       { id: "cpu", carries: ["runpod-fake.toml"], compute: "cpu", note: "CPU only, fake engine; `gateway` until 2026-10-06" },
     ]);
     expect(new Set([...dep.presets, ...dep.family_presets].map((p) => p.image))).toEqual(new Set(["cuda"]));
-    expect(dep.presets.length).toBe(24);
+    expect(dep.presets.length).toBe(25);
     expect(dep.presets.filter((p) => p.standard).map((p) => p.id)).toEqual(["h3-turbo", "h3-max", "ltx", "wan"]);
     expect(dep.family_presets.map((p) => p.id)).toEqual(["h3-family", "fasth3-family", "ltx-family", "streaming-family"]);
     expect(dep.gcp.map((r) => r.name)).toEqual(["h3-turbo", "h3-max", "ltx", "wan", "fake"]);

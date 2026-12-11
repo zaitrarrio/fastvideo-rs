@@ -21,7 +21,7 @@
 #                                      ltx25-extras ltx25-ic-lora-upscaler ltx25-ic-lora-hdr
 #                                      ltx25-lora-slowmo ltx25-int8 ltx25-int4
 #                                      longlive-1.3b longlive2-5b longlive2-5b-nvfp4
-#                                      longlive-plug history-forcing-1.3b
+#                                      longlive-plug longlive-rs history-forcing-1.3b
 #                                      wan21-t2v-1.3b wan22-t2v-a14b ltx23-hq
 #                                      lingbot-moe cosmos3-super upsampler-local
 #                                      sha:<dest> (dest in weights-sha256.tsv)
@@ -199,6 +199,11 @@ needs() {
       echo ":history-forcing-1.3b-safetensors/generator_ema.safetensors sfwan21-1.3b:vae sfwan21-1.3b:text_encoder sfwan21-1.3b:tokenizer sfwan21-1.3b:scheduler" ;;
     # LongLive-2.0-5B (merged BF16 .pt) on the Wan2.2-TI2V-5B tree. Plus sha:longlive2-5b.
     longlive2-5b) echo ":longlive2-5b $(needs wan22-ti2v-5b)" ;;
+    # longlive-rs's own conversions (R2 longlive-rs@564d3ef-20261206, adopted 2026-12-10; also on the EU
+    # volume): LongLive 1.0 (+ its LoRA), LongLive 2.0, TAEHV taew2_1 / taew2_2 and the 5B Plug adapters.
+    # Length-checked here; the full hashes are the tree's own sha256.txt (r2-weights.py verify --deep).
+    longlive-rs)
+      echo ":longlive-rs/longlive-1.3b.safetensors :longlive-rs/longlive-1.3b-lora.safetensors :longlive-rs/longlive2-5b.safetensors :longlive-rs/taew2_1.safetensors :longlive-rs/taew2_2.safetensors :longlive-rs/plug/wan22-ti2v-5b-cfg.safetensors :longlive-rs/plug/wan22-ti2v-5b-few-step.safetensors" ;;
     # The two NVFP4 (FourOverSix) checkpoints. Plus their sha: lists.
     longlive2-5b-nvfp4) echo ":longlive2-5b-nvfp4-s4 :longlive2-5b-nvfp4-s2" ;;
     # The six LongLive-Plug LoRA trees. Plus their sha: lists.
@@ -243,7 +248,7 @@ needs() {
 
 CELLS=(fasth3-8step fasth3-trim-8step fasth3-trim-8step-nvfp4 fasth3-v2-nvfp4 fasth3-4step-vsa-nvfp4 vdn-h3 vdn-h3-8step h3-base fasth3-4step-vsa fasth3-4step-dense sol-h3 sol-h3-spark h3-ref2va h3-ref2va-turbo ltx25-two-stage ltx23 fastwan21-1.3b
   wan22-ti2v-5b fastwan22-ti2v-5b wan21-t2v-14b sfwan21-1.3b mmaudio-44k-v2 fastwan21-1.3b-mmaudio sfwan21-1.3b-mmaudio hy15-480-t2v hy15-480-i2v hy15-720-t2v hy15-720-i2v aux text-fp8 dit-prequant upscalers
-  ltx25-ic-lora-ingredients ltx25-ref2v ltx25-dev ltx25-extras ltx25-ic-lora-upscaler ltx25-ic-lora-hdr ltx25-lora-slowmo ltx25-int8 ltx25-int4 ltx25-a2v-guided ltx2 longlive-1.3b longlive2-5b longlive2-5b-nvfp4 longlive-plug
+  ltx25-ic-lora-ingredients ltx25-ref2v ltx25-dev ltx25-extras ltx25-ic-lora-upscaler ltx25-ic-lora-hdr ltx25-lora-slowmo ltx25-int8 ltx25-int4 ltx25-a2v-guided ltx2 longlive-1.3b longlive2-5b longlive2-5b-nvfp4 longlive-plug longlive-rs
   history-forcing-1.3b sana-video-2b-480p wan21-t2v-1.3b wan22-t2v-a14b ltx23-hq lingbot-moe cosmos3-super upsampler-local
   h3-turbo-loras ncii-guard avatar-rs)
 

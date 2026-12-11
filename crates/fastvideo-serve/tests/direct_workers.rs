@@ -304,3 +304,68 @@ async fn direct_workers_take_minted_keys_and_the_admin_token() {
         401
     );
 }
+
+/// fv-control's fleet probes (control/src/index.ts fetchEngineJson) send the
+/// cluster's internal token: on an `auth = keys` worker the native
+/// capabilities and job list then answer as an operator (every owner's
+/// jobs). The token with an edge verdict (what the edge forwards for a
+/// client) gets no such pass, nor does a wrong token.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_internal_token_reads_capabilities_and_jobs_as_an_operator() {
+    let sh = Shared::new();
+    let w = direct_worker(&sh, "probe").await;
+    let http = Http::new();
+    // A client's job, under its key.
+    let (s, sub, _) = http
+        .call(
+            "POST",
+            &format!("{}/minimax/h3-turbo/text-to-video", w.base),
+            Some(json!({"prompt": "a red fox"})),
+            Some(&format!("Key {KEY}")),
+        )
+        .await;
+    assert_eq!(s, 200, "{sub}");
+    let get = |path: &str, headers: &[(&str, &str)]| {
+        let mut r = http.0.get(format!("{}{path}", w.base));
+        for (k, v) in headers {
+            r = r.header(*k, *v);
+        }
+        async move {
+            let resp = r.send().await.unwrap();
+            let s = resp.status().as_u16();
+            let bytes = resp.bytes().await.unwrap();
+            (
+                s,
+                serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
+            )
+        }
+    };
+    let token = [("x-fv-internal-token", TOKEN)];
+    let (s, v) = get("/fv/v1/capabilities", &token).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["auth"], json!({"mode": "keys"}), "{v}");
+    let (s, v) = get("/fv/v1/jobs?limit=100&protocol=all", &token).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["object"], "list", "{v}");
+    assert!(
+        v["data"].as_array().is_some_and(|d| !d.is_empty()),
+        "the operator sees the client's job: {v}"
+    );
+    // Not for a wrong token, nor for the token with an edge verdict.
+    assert_eq!(
+        get("/fv/v1/capabilities", &[("x-fv-internal-token", "nope")])
+            .await
+            .0,
+        401
+    );
+    let forwarded = [
+        ("x-fv-internal-token", TOKEN),
+        (
+            "x-fv-edge-auth",
+            r#"{"v":1,"presented":false,"valid":false}"#,
+        ),
+    ];
+    assert_eq!(get("/fv/v1/capabilities", &forwarded).await.0, 401);
+    assert_eq!(get("/fv/v1/jobs", &forwarded).await.0, 401);
+    drop(w);
+}

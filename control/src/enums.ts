@@ -178,7 +178,7 @@ export const isReserved = (k: string) => RESERVED_KEYS.has(k);
 
 /** The pool presets' ids (cluster/spec.ts POOL_PRESETS; test/unit/config-validation.test.ts checks they agree). */
 // BEGIN GENERATED from deploy/deploy.toml by control/gen-configs.mjs; do not edit: POOL_PRESET_IDS
-export const POOL_PRESET_IDS = ["h3-turbo", "h3-max", "ltx", "wan", "ltx-pro", "ltx-a2v", "ltx-ref2v", "h3-ref2v", "fasth3-trim", "fasth3-trim-nvfp4", "fasth3-v2-nvfp4", "fasth3-4step-nvfp4", "fasth3-v2-nvfp4-preview", "fasth3-4step-nvfp4-preview", "h3-turbo-preview", "fasth3-trim-nvfp4-fast", "h3-larry-turbo", "h3-lightx2v-turbo", "vdn-h3", "vdn-h3-8step", "h3-lightx2v-turbo-v01", "fastwan21", "sfwan", "longlive", "h3-family", "fasth3-family", "ltx-family", "streaming-family"] as const;
+export const POOL_PRESET_IDS = ["h3-turbo", "h3-max", "ltx", "wan", "ltx-pro", "ltx-a2v", "ltx-ref2v", "h3-ref2v", "fasth3-trim", "fasth3-trim-nvfp4", "fasth3-v2-nvfp4", "fasth3-4step-nvfp4", "fasth3-v2-nvfp4-preview", "fasth3-4step-nvfp4-preview", "h3-turbo-preview", "fasth3-trim-nvfp4-fast", "h3-larry-turbo", "h3-lightx2v-turbo", "vdn-h3", "vdn-h3-8step", "h3-lightx2v-turbo-v01", "fastwan21", "sfwan", "longlive", "wan14b", "h3-family", "fasth3-family", "ltx-family", "streaming-family"] as const;
 // END GENERATED
 /** A serverless endpoint's presets: the pool presets plus `cpu` (the fake engine on CPU workers, for tests); serverless/presets.ts. */
 export const SLS_PRESET_IDS = [...POOL_PRESET_IDS, "cpu"] as const;
@@ -228,7 +228,7 @@ export const CONFIG_NAME_RE = /^(?:\/etc\/fv\/)?[A-Za-z0-9._-]+\.toml$/;
  */
 export const ENV_VALUE_TYPES: Record<string, { kind: "enum" | "bool" | "path" | "secret"; values?: readonly string[] }> = {
   FASTVIDEO_ATTN_SAGE: { kind: "enum", values: ["0", "2", "off", "on"] }, // crates/fastvideo-cudarc/src/rt/attn_sage.rs forced()
-  FASTVIDEO_FLASH_KERNEL: { kind: "enum", values: ["auto", "v1", "v2", "cudnn", "dc"] },
+  FASTVIDEO_FLASH_KERNEL: { kind: "enum", values: ["auto", "v1", "v2", "v3", "v3s", "dc"] }, // rt/sdpa_rule.rs flash_kernel_for; `cudnn` only with the cudnn-ref feature, which no serve image carries (device.rs cudnn_refusal)
   FASTVIDEO_NVFP4: { kind: "enum", values: ["1", "static_6", "static_4", "mse"] },
   FASTVIDEO_FP8: { kind: "bool" }, // envflag::bool_flag
   FASTVIDEO_H3_QUANT: { kind: "enum", values: ["w8a8", "mxfp8", "off"] },
@@ -238,6 +238,7 @@ export const ENV_VALUE_TYPES: Record<string, { kind: "enum" | "bool" | "path" | 
   FASTVIDEO_DIT_OFFLOAD: { kind: "enum", values: ["auto", "resident", "streamed"] }, // wan/offload.rs DitOffload::parse
   FASTVIDEO_WAN_AUDIO: { kind: "enum", values: ["mmaudio"] },
   FV_LONGLIVE_WEIGHTS: { kind: "path" },
+  FV_LONGLIVE_PRESET: { kind: "enum", values: ["longlive", "history-forcing"] }, // wan/causal.rs LongLivePreset::parse
   FV_LONGLIVE_RECACHE: { kind: "bool" },
   FV_LONGLIVE_INFINITY: { kind: "bool" },
   // Stream outputs (docs/serve/stream-outputs.md, crates/fastvideo-serve/src/config.rs).

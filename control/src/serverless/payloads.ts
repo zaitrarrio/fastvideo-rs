@@ -55,6 +55,9 @@ export function workerEnv(spec: EndpointSpec, image: string, weights: Record<str
     // Runpod's API key guards /run and the LB URL; fv-serve trusts what reaches it.
     FV_AUTH_MODE: "trust-gateway",
     FV_STATE_DIR: "/fvstate",
+    // Read by nothing today (fv-serve keeps its cache under FV_STATE_DIR): kept because the body is pinned to
+    // fastvideo-deploy's (crates/fastvideo-deploy/src/launch.rs, its fixtures, ADR 0018) and the endpoint scripts;
+    // dropping it is one change across all of them.
     FV_CACHE_DIR: "/fvstate/cache",
     FV_CONTROL_ENDPOINT: spec.name,
     RUST_LOG: "info",

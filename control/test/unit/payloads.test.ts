@@ -245,7 +245,7 @@ describe("templates and pool presets", () => {
     expect(() => execFileSync("bash", ["-c", `source "${join(repo, "scripts/gpu/lib.sh")}"; source "${join(repo, "scripts/serve/variants.sh")}"; fv_config_env_json /etc/fv/nope.toml`], { stdio: "pipe" })).toThrow();
   });
   it("refuses recipes the fv-serve catalog does not have", () => {
-    expect(() => normalizeSpec({ name: "p", pools: [{ id: "plug", compute: "GPU", config: "runpod.toml", models: [{ id: "fasth3-plug", family: "h3", recipe: "h3-plug-4step" }] }] })).toThrow(/not in the fv-serve catalog/);
+    expect(() => normalizeSpec({ name: "p", pools: [{ id: "plug", compute: "GPU", config: "runpod.toml", models: [{ id: "wan5b-plug", family: "wan", recipe: "wan5b-plug-4step" }] }] })).toThrow(/not in the fv-serve catalog/);
   });
 });
 

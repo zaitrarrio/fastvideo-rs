@@ -80,7 +80,7 @@ export function deployFamilies() {
     id: f.id,
     detail: f.detail,
     default: defaultPreset(f.id),
-    presets: POOL_PRESETS.filter((p) => familyOfPreset(p.id) === f.id).map((p) => ({ id: p.id, title: p.title, min_vram_gb: p.min_vram_gb, licence: p.licence ?? null, models: (p.pool.models || []).map((m) => m.id), ...(p.members ? { members: p.members, left_out: p.left_out ?? [] } : {}) })),
+    presets: POOL_PRESETS.filter((p) => familyOfPreset(p.id) === f.id).map((p) => ({ id: p.id, title: p.title, min_vram_gb: p.min_vram_gb, min_sm: p.min_sm, licence: p.licence ?? null, models: (p.pool.models || []).map((m) => m.id), ...(p.members ? { members: p.members, left_out: p.left_out ?? [] } : {}) })),
     // A family template is one pool (one pod) serving every variant (owner 2026-10-18): its models and what it leaves out.
     templates: Object.entries(TEMPLATES)
       .filter(([, t]) => t.pools.length > 0 && t.pools.every((p) => familyOfPreset(p) === f.id))

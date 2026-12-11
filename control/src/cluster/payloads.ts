@@ -12,6 +12,8 @@ import { PREFER_FV_BOOT_SH, REGISTER_OFF_SH } from "../fv-boot";
 import { workerConfigEnv } from "../worker-config";
 import { checkLaunch, LAUNCH_SCHEMA, LaunchSchemaError, POD_VOLUME_MOUNT, runpodPodBody, type Guards, type Launch } from "../launch";
 import { HttpError } from "../util";
+import { gpuShortfall } from "../gpus";
+import { poolGpuNeed } from "../presets";
 
 /** Runpod secret references (values live in Runpod, never here). */
 export const SECRET_ENV_REFS: Record<string, string> = {
@@ -428,6 +430,16 @@ export function poolLaunchIssues(spec: ClusterSpec, env?: Env): { path: (string 
   const out: { path: (string | number)[]; message: string }[] = [];
   spec.pools.forEach((pool, i) => {
     if (isOtherPool(pool) || pool.compute === "CPU") return;
+    // Every GPU type the pool may land on must run its models (memory and compute capability, families/*.toml gpu;
+    // the engine refuses the rest at load and the worker never reports ready).
+    const need = poolGpuNeed(pool);
+    if (need) {
+      const gpus = [...new Set(workerPlacements(spec, pool, env).map((pl) => pl.gpu).filter((g): g is string => !!g))];
+      for (const g of gpus) {
+        const why = gpuShortfall(g, need);
+        if (why) out.push({ path: (pool.gpu_types as string[] | undefined)?.includes(g) ? ["pools", i, "gpu_types", (pool.gpu_types as string[]).indexOf(g)] : ["pools", i, "gpu_types"], message: `${pool.id}: ${why}` });
+      }
+    }
     const ws = weightsSource(pool, env);
     const e: Record<string, string> = ws === "r2" || ws === "hub" ? { FV_WEIGHTS_SOURCE: ws } : {};
     for (const pl of workerPlacements(spec, pool, env)) {

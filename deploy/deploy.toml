@@ -346,6 +346,17 @@ max_queued = 8
 job_timeout_s = 1800
 stale_after_s = 60
 
+[[presets]]
+id = "wan14b"
+title = "Wan 2.1 14B Plug 4-step"
+description = "Wan 2.1 T2V-14B with the LongLive-Plug 14B adapters (few-step + CFG, Apache-2.0) merged at load, 4 forwards, 832x480 up to 81 frames, T2V only: fal fastvideo/wan14b-turbo, /fv/v1/jobs and /v1/videos (wan14b-turbo). About 51 GB peak; the load merges the adapters on the host (~5 min). Weights from R2 (about 84 GB)."
+image = "cuda"
+config = "runpod-wan14b.toml"
+models = [{ variant = "wan14b-plug-4step" }]
+max_queued = 16
+job_timeout_s = 1800
+stale_after_s = 180
+
 # ---- family presets (owner decision 2026-10-18: "for the presets means all of the weights for a model family and
 # it's variants are installed onto 1 [pod]"): ONE pool, one GPU, one fv-serve process whose worker config lists
 # every variant of the family (configs/serve/runpod-family-*.toml; the first resident, the rest `resident = false`
@@ -353,8 +364,9 @@ stale_after_s = 60
 # fv-control's tests check them against the family rule (control/src/presets.ts H3_FAMILY_MEMBERS, …). Its weights
 # are the union of the members' trees; its queue, timeouts and disk the members' largest. `{members}` in the title
 # and description is replaced by the members, comma separated. `min_vram_gb` is hand-chosen, not the members'
-# largest gpu.min_vram_gib: the NVFP4 members need sm_100, which only 96 GB cards offer here (RTX PRO 6000, B200),
-# and two resident SF-Wan pipelines want an 80 GB-class card (fv-control filters GPUs by memory only).
+# largest gpu.min_vram_gib: two resident SF-Wan pipelines want an 80 GB-class card. Compute capability is not
+# hand-chosen: fv-control refuses a GPU type below the members' gpu.min_sm / gpu.needs (control/src/gpus.ts smFor;
+# the NVFP4 members need sm_100: RTX PRO 6000, B200).
 [[family_presets]]
 id = "h3-family"
 title = "H3 family: every H3 variant on one pod"
@@ -371,6 +383,10 @@ why = "its 148 GB h3-8step tree would take the union past Runpod's 500 GB contai
 [[family_presets.left_out]]
 what = "the MXFP8 pre-quantized trees (77 GB)"
 why = "they would take the union (about 396 GB, 485 GB of disk) to 573 GB of disk, past Runpod's 500 GB: turbo and max quantize at load instead"
+
+[[family_presets.left_out]]
+what = "h3-plug-4step / h3-plug-cfg (catalog h3-plug, no preset)"
+why = "no model preset serves them yet, and the family serves what its members serve: their adapter trees (longlive-plug/minimax-h3-*) are not in the union"
 
 [[family_presets]]
 id = "fasth3-family"
@@ -407,6 +423,10 @@ image = "cuda"
 config = "runpod-family-streaming.toml"
 min_vram_gb = 80
 members = ["sfwan", "longlive"]
+
+[[family_presets.left_out]]
+what = "history-forcing-1.3b (catalog history-forcing, no preset)"
+why = "its converted tree history-forcing-1.3b-safetensors is not published to R2, and its weights carry no stated licence (evaluation only)"
 
 # ---- Google Cloud VMs (docs/serve/deploy-gcp.md): one row of scripts/gcp/families.tsv each. A row with a
 # `runpod_twin` takes its weight trees and served model ids from that config's [[models]]; a row without one

@@ -472,10 +472,13 @@ export async function workerHealth(env: Env, podId: string): Promise<{ ok: boole
     return { ok: false, code: 0 };
   }
 }
+/** The internal token cluster `c`'s workers take (x-fv-internal-token): edge fronts the edge's, others the cluster's. */
+export async function internalTokenOf(env: Env, c: Cluster): Promise<string> {
+  return isEdge(c.spec) ? requireEdge(env).internal_token : (await secretsOf(env, c)).internal_token;
+}
 /** Worker internal routes (drain / status) with the internal token (never logged). */
 export async function workerInternal(env: Env, c: Cluster, podId: string, method: "GET" | "POST", path: string): Promise<any> {
-  // Edge fronts take the edge's internal token, not the cluster's.
-  const token = isEdge(c.spec) ? requireEdge(env).internal_token : (await secretsOf(env, c)).internal_token;
+  const token = await internalTokenOf(env, c);
   const base = await podBaseUrl(env, podId, (p) => defaults.podUrl(env, p));
   if (!base) throw new HttpError(409, `${podId} has not reported its URL yet`);
   const r = await fetchWithTimeout(`${base}${path}`, { method, headers: { "x-fv-internal-token": token }, timeoutMs: 20000 });

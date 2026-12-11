@@ -114,10 +114,20 @@ describe("validation before create", () => {
     const s = normalizeEndpointSpec({ name: "r", preset: "h3-ref2v", gpu_types: ["NVIDIA RTX PRO 6000 Blackwell Server Edition", "NVIDIA GeForce RTX 5090", "NVIDIA L40S"] });
     const r = servingIssues(s);
     expect(paths(r)).toEqual(["gpu_types.1", "gpu_types.2"]);
-    expect(r.issues[0]!.message).toMatch(/RTX 5090 has 32 GB; preset h3-ref2v needs a GPU with at least 80 GB/);
+    expect(r.issues[0]!.message).toMatch(/RTX 5090 has 32 GB; it needs at least 80 GB \(preset h3-ref2v/);
     expect(paths(servingIssues(normalizeEndpointSpec({ name: "w", preset: "fastwan21", gpu_types: ["NVIDIA GeForce RTX 5090"] })))).toEqual([]);
     // A custom spec: the families' needs (an H3 model: 80 GB).
     expect(paths(servingIssues(normalizeEndpointSpec({ name: "c", variant: "h3-turbo", gpu_types: ["NVIDIA A40"] })))).toEqual(["gpu_types.0"]);
+  });
+  it("compute capability: an NVFP4 preset refuses a card without NVFP4 tensor cores, whatever its memory", () => {
+    const s = normalizeEndpointSpec({ name: "n", preset: "fasth3-v2-nvfp4", gpu_types: ["NVIDIA RTX PRO 6000 Blackwell Server Edition", "NVIDIA B200", "NVIDIA H200", "NVIDIA A100-SXM4-80GB"] });
+    const r = servingIssues(s);
+    expect(paths(r)).toEqual(["gpu_types.2", "gpu_types.3"]);
+    expect(r.issues[0]!.message).toMatch(/NVIDIA H200 is sm_90; it needs sm_100 or newer \(NVFP4 tensor cores\)/);
+    // An FP8 recipe (H3 turbo, gpu.needs fp8): sm_89 or newer, so an A100 80 GB is refused and an H100 is not.
+    expect(paths(servingIssues(normalizeEndpointSpec({ name: "t", preset: "h3-turbo", gpu_types: ["NVIDIA H100 80GB HBM3", "NVIDIA A100 80GB PCIe"] })))).toEqual(["gpu_types.1"]);
+    // The family preset (hand-chosen 96 GB) inherits its NVFP4 members' sm_100.
+    expect(paths(servingIssues(normalizeEndpointSpec({ name: "f", preset: "h3-family", gpu_types: ["NVIDIA H200 NVL"] })))).toEqual(["gpu_types.0"]);
   });
   it("weights: a tree the volume lacks is refused, with the source of the list", () => {
     const toml = `[engine]\nbackend = "cuda"\n[[models]]\nvariant = "wan-max"\nid = "x"\nweights = "\${FV_WEIGHTS}/not-on-the-volume"\n`;
