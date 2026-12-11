@@ -78,11 +78,16 @@ pub fn token_layer(router: Router, token: Arc<str>, direct: bool, front: bool) -
     router.layer(axum::middleware::from_fn(move |mut req: Request<Body>, next: Next| {
         let token = token.clone();
         async move {
+            let ok = req.headers().get(TOKEN_HEADER).is_some_and(|v| ct_eq(v.as_bytes(), token.as_bytes()));
+            // The token without an edge verdict is the cluster's control plane, not a client the edge forwards (the
+            // edge always sends its verdict): the native capabilities and job list then read as an operator.
+            if ok && !req.headers().contains_key(EDGE_AUTH_HEADER) {
+                req.extensions_mut().insert(crate::native::InternalCaller);
+            }
             let path = req.uri().path();
             if req.method() == axum::http::Method::OPTIONS || open_path(path) || (direct && !internal_path(path)) {
                 return next.run(req).await;
             }
-            let ok = req.headers().get(TOKEN_HEADER).is_some_and(|v| ct_eq(v.as_bytes(), token.as_bytes()));
             if ok {
                 return next.run(req).await;
             }

@@ -590,6 +590,25 @@ export const DEPLOY_PRESETS: DeployPreset[] = [
     "max_queued": 8,
     "job_timeout_s": 1800,
     "stale_after_s": 60
+  },
+  {
+    "id": "wan14b",
+    "title": "Wan 2.1 14B Plug 4-step",
+    "description": "Wan 2.1 T2V-14B with the LongLive-Plug 14B adapters (few-step + CFG, Apache-2.0) merged at load, 4 forwards, 832x480 up to 81 frames, T2V only: fal fastvideo/wan14b-turbo, /fv/v1/jobs and /v1/videos (wan14b-turbo). About 51 GB peak; the load merges the adapters on the host (~5 min). Weights from R2 (about 84 GB).",
+    "standard": false,
+    "image": "cuda",
+    "config": "runpod-wan14b.toml",
+    "models": [
+      {
+        "id": "wan14b-plug-4step",
+        "variant": "wan14b-plug-4step",
+        "family": "wan",
+        "recipe": "wan14b-plug-4step"
+      }
+    ],
+    "max_queued": 16,
+    "job_timeout_s": 1800,
+    "stale_after_s": 180
   }
 ];
 export const DEPLOY_FAMILY_PRESETS: DeployFamilyPreset[] = [
@@ -627,6 +646,10 @@ export const DEPLOY_FAMILY_PRESETS: DeployFamilyPreset[] = [
       {
         "what": "the MXFP8 pre-quantized trees (77 GB)",
         "why": "they would take the union (about 396 GB, 485 GB of disk) to 573 GB of disk, past Runpod's 500 GB: turbo and max quantize at load instead"
+      },
+      {
+        "what": "h3-plug-4step / h3-plug-cfg (catalog h3-plug, no preset)",
+        "why": "no model preset serves them yet, and the family serves what its members serve: their adapter trees (longlive-plug/minimax-h3-*) are not in the union"
       }
     ]
   },
@@ -692,7 +715,12 @@ export const DEPLOY_FAMILY_PRESETS: DeployFamilyPreset[] = [
       "longlive"
     ],
     "prequant": [],
-    "left_out": []
+    "left_out": [
+      {
+        "what": "history-forcing-1.3b (catalog history-forcing, no preset)",
+        "why": "its converted tree history-forcing-1.3b-safetensors is not published to R2, and its weights carry no stated licence (evaluation only)"
+      }
+    ]
   }
 ];
 /** The edge / dispatch family of each model family. */

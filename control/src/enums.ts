@@ -178,7 +178,7 @@ export const isReserved = (k: string) => RESERVED_KEYS.has(k);
 
 /** The pool presets' ids (cluster/spec.ts POOL_PRESETS; test/unit/config-validation.test.ts checks they agree). */
 // BEGIN GENERATED from deploy/deploy.toml by control/gen-configs.mjs; do not edit: POOL_PRESET_IDS
-export const POOL_PRESET_IDS = ["h3-turbo", "h3-max", "ltx", "wan", "ltx-pro", "ltx-a2v", "ltx-ref2v", "h3-ref2v", "fasth3-trim", "fasth3-trim-nvfp4", "fasth3-v2-nvfp4", "fasth3-4step-nvfp4", "fasth3-v2-nvfp4-preview", "fasth3-4step-nvfp4-preview", "h3-turbo-preview", "fasth3-trim-nvfp4-fast", "h3-larry-turbo", "h3-lightx2v-turbo", "vdn-h3", "vdn-h3-8step", "h3-lightx2v-turbo-v01", "fastwan21", "sfwan", "longlive", "h3-family", "fasth3-family", "ltx-family", "streaming-family"] as const;
+export const POOL_PRESET_IDS = ["h3-turbo", "h3-max", "ltx", "wan", "ltx-pro", "ltx-a2v", "ltx-ref2v", "h3-ref2v", "fasth3-trim", "fasth3-trim-nvfp4", "fasth3-v2-nvfp4", "fasth3-4step-nvfp4", "fasth3-v2-nvfp4-preview", "fasth3-4step-nvfp4-preview", "h3-turbo-preview", "fasth3-trim-nvfp4-fast", "h3-larry-turbo", "h3-lightx2v-turbo", "vdn-h3", "vdn-h3-8step", "h3-lightx2v-turbo-v01", "fastwan21", "sfwan", "longlive", "wan14b", "h3-family", "fasth3-family", "ltx-family", "streaming-family"] as const;
 // END GENERATED
 /** A serverless endpoint's presets: the pool presets plus `cpu` (the fake engine on CPU workers, for tests); serverless/presets.ts. */
 export const SLS_PRESET_IDS = [...POOL_PRESET_IDS, "cpu"] as const;

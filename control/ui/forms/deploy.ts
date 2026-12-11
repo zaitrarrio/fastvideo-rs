@@ -12,7 +12,7 @@ interface FamilyOpt {
   id: string;
   detail: string;
   default: string;
-  presets: { id: string; title: string; min_vram_gb: number; licence: string | null; models: string[]; members?: string[]; left_out?: { what: string; why: string }[] }[];
+  presets: { id: string; title: string; min_vram_gb: number; min_sm: number; licence: string | null; models: string[]; members?: string[]; left_out?: { what: string; why: string }[] }[];
   /** A family template: ONE pool (one pod, one process) serving every variant (owner 2026-10-18). */
   templates: { id: string; title: string; pools: string[]; models?: string[]; left_out?: { what: string; why: string }[] }[];
 }

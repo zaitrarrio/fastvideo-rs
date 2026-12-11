@@ -28,7 +28,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use fastvideo_protocol::{
     ApiError, AudioInput, AudioRole, BatchProtocol, CanvasSpec, CausalLimits, ErrorCtx,
     GenerationRequest, HttpReply, Job, JobId, JobState, JobStatus, JobView, Keyframe, Length,
@@ -581,14 +581,28 @@ fn reply_err(e: ApiError) -> Response {
         .into_response()
 }
 
+/// A request the worker's token layer recognised as the cluster's control
+/// plane (`crate::worker::token_layer`: the internal token, and no edge
+/// verdict, so never a client request the edge forwards). fv-control's
+/// fleet probes read `/fv/v1/capabilities` and the job list this way on
+/// edge fronts and on `auth = keys` workers, as an operator: every owner's
+/// jobs.
+#[derive(Clone, Copy, Debug)]
+pub struct InternalCaller;
+
 async fn list(
     State(ctx): State<ServeCtx>,
+    internal: Option<Extension<InternalCaller>>,
     headers: HeaderMap,
     Query(p): Query<ListParams>,
 ) -> Response {
-    let owner = match ctx.auth().authenticate(ProtocolId::Native, &headers) {
-        Ok(o) => o,
-        Err(e) => return reply_err(e),
+    let owner = if internal.is_some() {
+        None
+    } else {
+        match ctx.auth().authenticate(ProtocolId::Native, &headers) {
+            Ok(o) => o,
+            Err(e) => return reply_err(e),
+        }
     };
     let protocol = match protocol_filter(p.protocol.as_deref()) {
         Ok(p) => p,
@@ -762,20 +776,28 @@ pub fn routes_with(caps: CapsFn, body_max: usize) -> Router<ServeCtx> {
     Router::new()
         .route(
             "/fv/v1/capabilities",
-            get(move |State(ctx): State<ServeCtx>, headers: HeaderMap| {
-                let caps = caps.clone();
-                async move {
-                    match ctx.auth().authenticate(ProtocolId::Native, &headers) {
-                        Ok(_) => {
-                            let mut body = caps();
-                            flagged_canvases(&mut body, &ctx.engine().models());
-                            body["auth"] = auth_info(ctx.auth().mode);
-                            Json(body).into_response()
+            get(
+                move |State(ctx): State<ServeCtx>,
+                      internal: Option<Extension<InternalCaller>>,
+                      headers: HeaderMap| {
+                    let caps = caps.clone();
+                    async move {
+                        let auth = match internal {
+                            Some(_) => Ok(None),
+                            None => ctx.auth().authenticate(ProtocolId::Native, &headers),
+                        };
+                        match auth {
+                            Ok(_) => {
+                                let mut body = caps();
+                                flagged_canvases(&mut body, &ctx.engine().models());
+                                body["auth"] = auth_info(ctx.auth().mode);
+                                Json(body).into_response()
+                            }
+                            Err(e) => reply_err(e),
                         }
-                        Err(e) => reply_err(e),
                     }
-                }
-            }),
+                },
+            ),
         )
         .route(
             "/fv/v1/jobs",

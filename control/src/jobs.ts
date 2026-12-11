@@ -23,7 +23,7 @@
 // key), so they only work where auth is none.
 import { cancelRoute, noCancelReason } from "./jobapi";
 import { defaults, type Env } from "./env";
-import { edgeFetch, requireEdge } from "./cluster/ops";
+import { edgeFetch, internalTokenOf, requireEdge } from "./cluster/ops";
 import { isEdge } from "./cluster/spec";
 import { getCluster, secretsOf, type Cluster } from "./cluster/store";
 import { audit, fetchWithTimeout, HttpError } from "./util";
@@ -189,7 +189,7 @@ export interface CancelResult {
   attempts: Attempt[];
 }
 
-const internalToken = async (env: Env, c: Cluster) => (isEdge(c.spec) ? requireEdge(env).internal_token : (await secretsOf(env, c)).internal_token);
+const internalToken = internalTokenOf;
 const short = (b: any) => (typeof b === "string" ? b : b?.error?.message || b?.error || b?.message || JSON.stringify(b ?? "")).toString().slice(0, 200);
 async function call(url: string, init: RequestInit & { timeoutMs?: number }, viaEdge?: Env): Promise<{ status: number; body: any }> {
   try {

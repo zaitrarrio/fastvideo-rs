@@ -8,7 +8,7 @@ import { DEFAULT_POLICIES, dropRemovedPolicies, policies, syncAlerts } from "./a
 import { tunnelSettings, tunnelsView, tunnelSweep } from "./tunnels";
 import { accessMode, clientIp, login, logout, mintApiToken, requireAuth, requireConsoleAuth, whoami } from "./auth";
 import { cancelOp, currentOp, startOp } from "./cluster/control";
-import { adminAll, adminOne, adminTargets, adminToken, desiredEnv, edgeCfg, edgeFamilies, edgePublic, edgeWorkers, envCtx, projectSpend, workerHealth } from "./cluster/ops";
+import { adminAll, adminOne, adminTargets, adminToken, desiredEnv, edgeCfg, edgeFamilies, edgePublic, edgeWorkers, envCtx, internalTokenOf, projectSpend, workerHealth } from "./cluster/ops";
 import { assertPoolLaunches, isDirect, workerSystemEnv, type ClusterSecrets, type ClusterState, type PodRec } from "./cluster/payloads";
 import { assertRegionsAvailable, defaultSpec, isEdge, normalizeSpec, POOL_PRESETS, presetById, presetPool, STANDARD_POOLS, TEMPLATES } from "./cluster/spec";
 import { assertPoolConfigs } from "./worker-config";
@@ -181,11 +181,29 @@ async function fleetPods(env: Env): Promise<any[]> {
   ).all<any>();
   return pods.results || [];
 }
-async function fetchEngineJson(env: Env, pod_id: string, path: string, timeoutMs = 8000): Promise<any | null> {
+/** The x-fv-internal-token header for a pod of cluster `clusterId` (fv-serve's token layer: edge fronts refuse a probe
+ * without it, and an `auth = keys` worker reads its capabilities and job list to the control plane with it,
+ * crates/fastvideo-serve/src/native.rs InternalCaller), memoised per request; none for a pod of no known cluster. */
+function probeHeaders(env: Env): (clusterId: string | null | undefined) => Promise<Record<string, string>> {
+  const memo = new Map<string, Promise<Record<string, string>>>();
+  return (clusterId) => {
+    if (!clusterId) return Promise.resolve({});
+    let h = memo.get(clusterId);
+    if (!h) {
+      h = getCluster(env, clusterId)
+        .then((c) => internalTokenOf(env, c))
+        .then((t): Record<string, string> => (t ? { "x-fv-internal-token": t } : {}))
+        .catch(() => ({}));
+      memo.set(clusterId, h);
+    }
+    return h;
+  };
+}
+async function fetchEngineJson(env: Env, pod_id: string, path: string, headers: Record<string, string> = {}, timeoutMs = 8000): Promise<any | null> {
   try {
     const base = await podBaseUrl(env, pod_id, (id: string) => defaults.podUrl(env, id));
     if (!base) return null;
-    const r = await fetchWithTimeout(`${base}${path}`, { timeoutMs });
+    const r = await fetchWithTimeout(`${base}${path}`, { timeoutMs, headers });
     if (!r.ok) return null;
     return await r.json().catch(() => null);
   } catch {
@@ -206,13 +224,14 @@ app.get("/api/v1/fleet", async (c) => {
   const pods = await env.DB.prepare(
     "SELECT pod_id, name, owner, cluster_id, desired_status, cost_per_hr, gpu, gpu_count, gpu_util, gpu_mem, jobs_running, jobs_queued, health, build_sha, uptime_s, last_seen FROM pods WHERE gone_at IS NULL ORDER BY cluster_id, pod_id"
   ).all<any>();
+  const auth = probeHeaders(env);
   const workers = await Promise.all(
     (pods.results || []).map(async (p: any) => {
       let engine: any = null;
       try {
         const base = await podBaseUrl(env, p.pod_id, (id: string) => defaults.podUrl(env, id));
         if (base) {
-          const r = await fetchWithTimeout(`${base}/fv/v1/status`, { timeoutMs: 8000 });
+          const r = await fetchWithTimeout(`${base}/fv/v1/status`, { timeoutMs: 8000, headers: await auth(p.cluster_id) });
           if (r.ok) engine = await r.json().catch(() => null);
         }
       } catch {
@@ -295,8 +314,9 @@ app.get("/api/v1/fleet", async (c) => {
 // not the worker's preset list.
 async function fleetModels(env: Env) {
   const pods = await fleetPods(env);
+  const auth = probeHeaders(env);
   const per_engine = await Promise.all(
-    pods.map(async (p: any) => ({ ...p, caps: await fetchEngineJson(env, p.pod_id, "/fv/v1/capabilities") }))
+    pods.map(async (p: any) => ({ ...p, caps: await fetchEngineJson(env, p.pod_id, "/fv/v1/capabilities", await auth(p.cluster_id)) }))
   );
   const modelMap = new Map<string, any>();
   for (const e of per_engine) {
@@ -335,9 +355,11 @@ app.get("/api/v1/models", async (c) => {
 // tagged with the pod that holds each job. ?limit= caps per-engine fetch.
 async function fleetJobs(env: Env, limit: number) {
   const pods = await fleetPods(env);
+  const auth = probeHeaders(env);
   const per_engine = await Promise.all(
     pods.map(async (p: any) => {
-      const data = await fetchEngineJson(env, p.pod_id, `/fv/v1/jobs?limit=${limit}`);
+      // fv-serve's native list takes at most 100 (native.rs list clamps the limit).
+      const data = await fetchEngineJson(env, p.pod_id, `/fv/v1/jobs?limit=${Math.min(limit, 100)}`, await auth(p.cluster_id));
       // fv-serve native.rs list_jobs: {object: "list", data: [...], total, has_more, ...}.
       const jobs = Array.isArray(data) ? data : data?.data || data?.jobs || [];
       return { pod_id: p.pod_id, name: p.name, ok: data !== null, jobs: jobs.map((j: any) => ({ ...j, pod_id: p.pod_id, pod_name: p.name })) };
@@ -443,10 +465,11 @@ app.post("/api/v1/key-requests/:id/fulfill", async (c) => {
 // the real thresholds every tier is judged against.
 app.get("/api/v1/quality", async (c) => {
   const pods = await fleetPods(c.env);
+  const auth = probeHeaders(c.env);
   let gates: any = null;
   let reached = 0;
   for (const p of pods) {
-    const g = await fetchEngineJson(c.env, p.pod_id, "/fv/v1/quality/gates");
+    const g = await fetchEngineJson(c.env, p.pod_id, "/fv/v1/quality/gates", await auth(p.cluster_id));
     if (g) {
       reached++;
       if (!gates) gates = g;
@@ -478,6 +501,7 @@ app.get("/api/v1/deploy/recipes", async (c) => {
       title: p.title,
       description: p.description,
       min_vram_gb: p.min_vram_gb,
+      min_sm: p.min_sm,
       weights: p.weights,
       models: (p.pool.models || []).map((m: any) => ({ id: m.id, family: m.family, recipe: m.recipe })),
     })),

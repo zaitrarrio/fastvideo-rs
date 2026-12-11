@@ -2,14 +2,15 @@
 // preset from the one catalog (../presets.ts POOL_PRESETS, plus `cpu`, the
 // fake engine) fixes the compute (the CUDA image, or the cpu image), the
 // worker config (sent at boot: the images bake none), the weight trees, the
-// GPU memory and sensible disk and timeouts. servingIssues checks what Runpod
+// GPU memory and compute capability and sensible disk and timeouts. servingIssues checks what Runpod
 // cannot tell us before a worker boots: a config fv-control can send, the
-// weights are on the volume, the GPU types have the memory, a GPU preset has
+// weights are on the volume, the GPU types have the memory and compute capability, a GPU preset has
 // a volume.
 import { REGIONS } from "../cluster/regions";
 import { legacyVariant, SLS_PRESET_IDS } from "../enums";
 import { workerConfigProblem } from "../worker-config";
-import { gpuMemoryGb, gpusWithAtLeast } from "../gpus";
+import { gpuShortfall, gpusFor, smFor, type GpuNeed } from "../gpus";
+import { variantOf } from "../families";
 import { POOL_PRESETS } from "../presets";
 import { missingTrees, VOLUME_TREES_SOURCE } from "../volumes";
 import { examplesFor, type InvokeExample } from "./examples";
@@ -30,6 +31,8 @@ export interface SlsPreset {
   /** Pre-quantized trees fetched with weights_source r2 (../presets.ts PoolPreset.prequant). */
   prequant: string[];
   min_vram_gb: number;
+  /** The least compute capability (../presets.ts PoolPreset.min_sm; 0 for CPU). */
+  min_sm: number;
   container_disk_gb: number;
   execution_timeout_s: number;
   licence?: string;
@@ -51,13 +54,14 @@ export const SLS_PRESETS: SlsPreset[] = [
       weights: p.weights,
       prequant: p.prequant ?? [],
       min_vram_gb: p.min_vram_gb,
+      min_sm: p.min_sm,
       container_disk_gb: pool.container_disk_gb ?? 20,
       execution_timeout_s: pool.job_timeout_s ?? 1800,
       ...(p.licence ? { licence: p.licence } : {}),
       ...(pool.upsampler_local ? { upsampler_local: true } : {}),
     };
   }),
-  { id: "cpu", title: "Fake engine (CPU, tests)", description: "The cpu image's fake engine on CPU workers: every API, placeholder outputs, no GPU and no weights. For tests.", compute: "CPU", config: "runpod-fake.toml", weights: [], prequant: [], min_vram_gb: 0, container_disk_gb: 20, execution_timeout_s: 600 },
+  { id: "cpu", title: "Fake engine (CPU, tests)", description: "The cpu image's fake engine on CPU workers: every API, placeholder outputs, no GPU and no weights. For tests.", compute: "CPU", config: "runpod-fake.toml", weights: [], prequant: [], min_vram_gb: 0, min_sm: 0, container_disk_gb: 20, execution_timeout_s: 600 },
 ];
 export const slsPreset = (id: unknown): SlsPreset | undefined => SLS_PRESETS.find((p) => p.id === id);
 
@@ -111,14 +115,22 @@ export interface Issue {
   message: string;
 }
 
-/** The least GPU memory a spec needs: its preset's, else the most any served model's family needs. */
-export function minVramGb(spec: SpecLike, s: Serves): number {
+/** What a spec needs from a GPU: its preset's, else the most any served model's variant needs (families/*.toml gpu:
+ * memory, and min_sm raised by needs as the engine checks it); a model no manifest knows falls back to its family's
+ * card class. */
+export function gpuNeed(spec: SpecLike, s: Serves): GpuNeed {
   const p = slsPreset(spec.preset ?? inferPreset(spec));
-  if (p) return p.min_vram_gb;
-  if (s.engine === "fake" || spec.compute === "CPU") return 0;
-  const of = (fam: string, recipe: string) => (fam === "h3" || fam === "ltx2" ? 80 : /5b|14b/.test(recipe) ? 32 : 24);
-  return Math.max(0, ...s.models.map((m) => of(m.family, m.recipe)));
+  if (p) return { vram_gb: p.min_vram_gb, sm: p.min_sm };
+  if (s.engine === "fake" || spec.compute === "CPU") return { vram_gb: 0, sm: 0 };
+  const of = (fam: string, recipe: string): GpuNeed => {
+    const v = variantOf(recipe);
+    if (v) return { vram_gb: v.gpu.min_vram_gib, sm: smFor(v.gpu) };
+    return { vram_gb: fam === "h3" || fam === "ltx2" ? 80 : /5b|14b/.test(recipe) ? 32 : 24, sm: 80 };
+  };
+  const ns = s.models.map((m) => of(m.family, m.recipe));
+  return { vram_gb: Math.max(0, ...ns.map((n) => n.vram_gb)), sm: Math.max(0, ...ns.map((n) => n.sm)) };
 }
+
 
 /**
  * The checks only fv-control can make before a worker boots, field by field:
@@ -145,13 +157,13 @@ export function servingIssues(spec: SpecLike, s: Serves = servesOf(spec)): { iss
       if (miss === null) warnings.push({ path: ["network_volume"], message: `fv-control has no tree list for volume ${spec.network_volume}: the weights were not checked` });
       else if (miss.length) issues.push({ path: ["network_volume"], message: `volume ${spec.network_volume} has no weights tree ${miss.join(", ")} (needed by ${preset ? `preset ${preset.id}` : "the config"}; source: ${VOLUME_TREES_SOURCE})` });
     }
-    const need = minVramGb(spec, s);
+    const need = gpuNeed(spec, s);
     const gpus = spec.gpu_types?.length ? spec.gpu_types : REGIONS.eu.gpus;
-    if (need > 0)
+    if (need.vram_gb > 0 || need.sm > 0)
       gpus.forEach((g, i) => {
-        const gb = gpuMemoryGb(g);
+        const why = gpuShortfall(g, need);
         const who = preset ? `preset ${preset.id}` : "the models served";
-        if (gb !== null && gb < need) issues.push({ path: spec.gpu_types?.length ? ["gpu_types", i] : ["gpu_types"], message: `${g} has ${gb} GB; ${who} needs a GPU with at least ${need} GB (e.g. ${gpusWithAtLeast(need).filter((x) => x.includes("RTX PRO 6000") || x.includes("H100")).slice(0, 2).join(", ")})` });
+        if (why) issues.push({ path: spec.gpu_types?.length ? ["gpu_types", i] : ["gpu_types"], message: `${why} (${who}; e.g. ${gpusFor(need).filter((x) => x.includes("RTX PRO 6000") || x.includes("H100") || x.includes("B200")).slice(0, 2).join(", ")})` });
       });
   }
   if (preset?.licence) warnings.push({ path: ["preset"], message: preset.licence });

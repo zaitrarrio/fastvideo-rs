@@ -122,6 +122,7 @@ const RECIPE_NOTES: Record<string, RecipeNote> = {
   "wan-max": { prequant: [], note: "wan22-ti2v-5b" },
   "fastwan21-1.3b": { prequant: [], note: "fastwan21-1.3b" },
   "sfwan21-1.3b": { prequant: [], note: "sfwan21-1.3b" },
+  "wan14b-plug-4step": { prequant: [], note: "wan21-t2v-14b plus the two LongLive-Plug 14B adapters (variant engine.plug; fastvideo-models wan plug merge)" },
   "longlive-1.3b": { prequant: [], note: "the SF-Wan tree plus the converted LongLive checkpoint longlive-1.3b-safetensors (the variant's longlive.weights)" },
 };
 
