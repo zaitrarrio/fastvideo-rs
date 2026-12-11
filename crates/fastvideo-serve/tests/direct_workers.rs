@@ -321,7 +321,7 @@ async fn the_internal_token_reads_capabilities_and_jobs_as_an_operator() {
             "POST",
             &format!("{}/minimax/h3-turbo/text-to-video", w.base),
             Some(json!({"prompt": "a red fox"})),
-            bearer(),
+            Some(&format!("Key {KEY}")),
         )
         .await;
     assert_eq!(s, 200, "{sub}");
@@ -344,7 +344,7 @@ async fn the_internal_token_reads_capabilities_and_jobs_as_an_operator() {
     let (s, v) = get("/fv/v1/capabilities", &token).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["auth"], json!({"mode": "keys"}), "{v}");
-    let (s, v) = get("/fv/v1/jobs?limit=100", &token).await;
+    let (s, v) = get("/fv/v1/jobs?limit=100&protocol=all", &token).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["object"], "list", "{v}");
     assert!(
