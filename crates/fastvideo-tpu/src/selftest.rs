@@ -70,7 +70,9 @@ fn case_elementwise() -> Case {
         mlir: module("t", &[f.finish(&[&y])]),
         inputs: vec![(a, vec![n as i64]), (b, vec![n as i64])],
         want,
-        tol: 1e-5,
+        // TPU v5e's exp / tanh are ~30 f32 ulps off at |y| ≈ 4.5 (max_abs
+        // 1.6e-5 on libtpu 0.0.54); XLA CPU is within 1e-6.
+        tol: 5e-5,
     }
 }
 
@@ -215,7 +217,10 @@ fn case_call_bf16() -> Case {
         mlir: module("t", &[f.finish(&[&y]), gtext]),
         inputs: vec![(a, vec![m as i64, k as i64]), (w, vec![k as i64])],
         want,
-        tol: 1e-5,
+        // TPU v5e rounds this matrix-vector bf16 dot's f32 result to about
+        // bf16 precision (max_abs 5.0e-3 for |y| ≈ 1 on libtpu 0.0.54; the
+        // Wan program's bf16 matmuls match XLA CPU's error, 3.0e-3 rel).
+        tol: 1e-2,
     }
 }
 

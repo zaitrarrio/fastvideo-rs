@@ -679,11 +679,21 @@ impl Buffer {
                 "to_host_f32 on a buffer of PJRT type {t}"
             )));
         }
-        let n: i64 = self.dims()?.iter().product();
+        let dims = self.dims()?;
+        let n: i64 = dims.iter().product();
         let mut out = vec![0f32; n as usize];
         let p = self.client.plugin();
+        // Dense row-major on the host whatever the device layout.
+        let minor_to_major: Vec<i64> = (0..dims.len() as i64).rev().collect();
+        let mut tiled: PJRT_Buffer_MemoryLayout_Tiled = args();
+        tiled.minor_to_major = minor_to_major.as_ptr();
+        tiled.minor_to_major_size = minor_to_major.len();
+        let mut layout: PJRT_Buffer_MemoryLayout = args();
+        layout.u = PJRT_Buffer_MemoryLayout_Union { tiled };
+        layout.type_ = PJRT_Buffer_MemoryLayout_Type_Tiled;
         let mut a: PJRT_Buffer_ToHostBuffer_Args = args();
         a.src = self.raw;
+        a.host_layout = &mut layout;
         a.dst = out.as_mut_ptr() as *mut c_void;
         a.dst_size = out.len() * 4;
         p.call(

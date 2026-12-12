@@ -436,10 +436,49 @@ pub struct PJRT_Buffer_ToHostBuffer_Args {
     pub struct_size: usize,
     pub extension_start: ExtPtr,
     pub src: *mut PJRT_Buffer,
-    pub host_layout: *mut c_void,
+    /// Null means the source buffer's own (device) layout, which a TPU may
+    /// pick column-major for a transposed result: always pass one.
+    pub host_layout: *mut PJRT_Buffer_MemoryLayout,
     pub dst: *mut c_void,
     pub dst_size: usize,
     pub event: *mut PJRT_Event,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PJRT_Buffer_MemoryLayout_Tiled {
+    pub struct_size: usize,
+    pub extension_start: ExtPtr,
+    pub minor_to_major: *const i64,
+    pub minor_to_major_size: usize,
+    pub tile_dims: *const i64,
+    pub tile_dim_sizes: *const usize,
+    pub num_tiles: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PJRT_Buffer_MemoryLayout_Strides {
+    pub struct_size: usize,
+    pub extension_start: ExtPtr,
+    pub byte_strides: *const i64,
+    pub num_byte_strides: usize,
+}
+
+#[repr(C)]
+pub union PJRT_Buffer_MemoryLayout_Union {
+    pub tiled: PJRT_Buffer_MemoryLayout_Tiled,
+    pub strides: PJRT_Buffer_MemoryLayout_Strides,
+}
+
+pub const PJRT_Buffer_MemoryLayout_Type_Tiled: i32 = 0;
+
+#[repr(C)]
+pub struct PJRT_Buffer_MemoryLayout {
+    pub struct_size: usize,
+    pub extension_start: ExtPtr,
+    pub u: PJRT_Buffer_MemoryLayout_Union,
+    pub type_: i32,
 }
 
 /// A zeroed argument struct with its `struct_size` set. Every argument struct
@@ -459,6 +498,15 @@ pub fn args<T>() -> T {
 mod layout {
     use super::*;
     use std::mem::{offset_of, size_of};
+
+    /// From gcc on the real header (minor 120).
+    #[test]
+    fn memory_layout_matches_the_header() {
+        assert_eq!(offset_of!(PJRT_Buffer_MemoryLayout, u), 16);
+        assert_eq!(offset_of!(PJRT_Buffer_MemoryLayout, type_), 72);
+        assert_eq!(size_of::<PJRT_Buffer_MemoryLayout_Tiled>(), 56);
+        assert_eq!(offset_of!(PJRT_Buffer_ToHostBuffer_Args, host_layout), 24);
+    }
 
     /// `offsetof(PJRT_Api, f)` from gcc on the real header (minor 120).
     #[test]
