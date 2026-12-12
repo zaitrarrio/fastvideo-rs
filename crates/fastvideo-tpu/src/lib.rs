@@ -21,6 +21,7 @@ pub mod io;
 pub mod pjrt;
 pub mod selftest;
 pub mod shlo;
+pub mod umt5;
 pub mod wan;
 pub mod wan_dit;
 pub mod weights;

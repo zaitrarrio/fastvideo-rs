@@ -17,29 +17,46 @@ Off GCP (no metadata server) export `TPU_SKIP_MDS_QUERY=1`, or libtpu waits
 minutes before failing. `--plugin PATH` (or `FASTVIDEO_PJRT_PLUGIN`) picks the
 plugin; otherwise `TPU_LIBRARY_PATH` and the Python `libtpu` package are tried.
 
-## Holding the DiT to diffusers
+## Holding the DiT and UMT5 to the references
 
 ```bash
-python3 scripts/tpu/check_wan_dit.py --bin target/release/fastvideo \
-  --work /tmp/wan-check --backend tpu --plugin "$(python3 -c 'import libtpu,os;print(os.path.dirname(libtpu.__file__))')/libtpu.so"
+export PLUGIN="$(python3 -c 'import libtpu,os;print(os.path.dirname(libtpu.__file__))')/libtpu.so"
+```
+
+```bash
+python3 scripts/tpu/check_wan_dit.py --bin target/release/fastvideo --work /tmp/wan-check --backend tpu --plugin "$PLUGIN"
 ```
 
 Needs torch, diffusers 0.43.0, jax. With `--backend cpu` (the default) it runs
 on XLA:CPU, no TPU needed; `--plugin` additionally runs the Rust PJRT path.
 
+UMT5 the same way (needs transformers 5.x):
+
+```bash
+python3 scripts/tpu/check_umt5.py --bin target/release/fastvideo --work /tmp/umt5-check --backend tpu --plugin "$PLUGIN"
+```
+
+Both take `--reuse` to run from a work directory built on another machine
+(then only jax is needed on the TPU VM).
+
 ## Generating latents
 
-The text encoder is not ported yet: give UMT5 embeddings (`[n, 4096]` or
-`[1, n, 4096]` f32 dump, see `crates/fastvideo-tpu/src/io.rs`).
+From a prompt, with the model root's `text_encoder/` (UMT5-XXL, bf16 on the
+device, 9.3 GB) and `tokenizer/tokenizer.json`:
 
 ```bash
 target/release/fastvideo tpu wan-denoise --transformer FastWan2.1-T2V-1.3B-Diffusers \
-  --text prompt_embeds --seed 1024 --frames 81 --height 480 --width 832 --out latents
+  --prompt "a red fox in the snow" --seed 1024 --frames 81 --height 480 --width 832 --out latents
 ```
+
+Or from precomputed UMT5 embeddings (`[n, 4096]` f32 dump, see
+`crates/fastvideo-tpu/src/io.rs`) with `--text prompt_embeds`; `fastvideo
+tpu umt5 --text-encoder DIR --prompt … --out prompt_embeds` writes them.
 
 Writes `latents.f32` + `latents.shape` (`[16, 21, 60, 104]`), to be decoded
 by the Wan VAE (CUDA path or diffusers).
 
-Other subcommands: `emit-wan-dit` (the program text only, any size / preset),
+Other subcommands: `emit-wan-dit` / `emit-umt5` (the program text only),
+`export-umt5`,
 `export-wan-dit` (program + every argument as a run directory for
 `scripts/tpu/run_stablehlo.py`), `wan-dit` (one forward), `export-selftest`.

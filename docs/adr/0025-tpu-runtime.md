@@ -48,17 +48,31 @@ reference directly.
    scores never materialise whole. Weights are arguments (bf16 by default,
    f32 for checks), uploaded once; the timestep sinusoid and the RoPE
    tables are computed on the host in f64 like diffusers.
-4. **Sampler on the host.** FastWan's DMD loop (timesteps 1000 / 757 /
+4. **UMT5 on the device too** (`umt5.rs`, transformers' `UMT5EncoderModel`):
+   one program at Wan's fixed 512 tokens, the 24 layers as a called
+   function. The 256k × 4096 embedding table stays on the host (rows
+   gathered per prompt, as on the CUDA path); padding keys are masked with
+   transformers' `finfo(f32).min` and the rows past the prompt zeroed, as
+   `WanPipeline` pads its embeddings, so one compiled program serves every
+   prompt. Each layer's relative-position bias is a one-hot `[512², 32]` ×
+   `[32, 64]` product at HIGHEST precision (an exact lookup); the buckets use
+   transformers' f32 log arithmetic. bf16 weights (9.3 GB) by default: f32
+   (18.5 GB) does not fit one v5e chip. `wan-denoise --prompt` encodes,
+   frees the encoder's buffers and then loads the DiT.
+5. **Sampler on the host.** FastWan's DMD loop (timesteps 1000 / 757 /
    522) runs on the host around the device forward, with the CUDA path's
    seeds (`initial_latents`, `dmd_noise`), so latents can be compared
    across backends seed for seed.
-5. **Oracle.** `scripts/tpu/check_wan_dit.py` builds a tiny random-weight
+6. **Oracle.** `scripts/tpu/check_wan_dit.py` builds a tiny random-weight
    diffusers model, has the CLI export the program with its arguments
    (`fastvideo tpu export-wan-dit`), and runs it through jax's PJRT client
    (XLA:CPU here, `--backend tpu` on a TPU VM) against diffusers' own
    forward. `fastvideo tpu selftest` checks five op patterns on the device
-   against host results.
-6. **Trust gate** (as for every backend here): the TPU path is trusted on
+   against host results. `scripts/tpu/check_umt5.py` does the same for UMT5
+   against transformers (150 tokens padded to 160: every bucket regime and
+   the mask). `--reuse` runs either from a reference built elsewhere, so a
+   TPU VM needs only jax.
+7. **Trust gate** (as for every backend here): the TPU path is trusted on
    a chip only after `fastvideo tpu selftest` and `check_wan_dit.py
    --backend tpu --plugin …` pass on that chip, recorded under
    `docs/runs/`. No speed claim before a measurement on a named TPU
@@ -66,11 +80,11 @@ reference directly.
 
 ## Scope
 
-In: device info, op self-test, the Wan 2.1 / FastWan T2V DiT forward
-(1.3B, and the 14B preset's program), the DMD loop, latents out (`.f32`
-dump). Out, as follow-ups: the UMT5 text encoder and the Wan VAE decoder
-on the TPU (until then prompt embeddings come from a file, and latents are
-decoded by the CUDA path or diffusers), a device-side DMD step, multi-chip
+In: device info, op self-test, the UMT5-XXL text encoder, the Wan 2.1 /
+FastWan T2V DiT forward (1.3B, and the 14B preset's program), the DMD
+loop, prompt → latents (`.f32` dump). Out, as follow-ups: the Wan VAE
+decoder on the TPU (latents are decoded by the CUDA path or diffusers), a
+device-side DMD step, multi-chip
 sharding (the 14B's bf16 weights, 28 GB, exceed one v5e chip's 16 GB HBM),
 I2V / Wan 2.2 MoE, LTX / H3, serving.
 
@@ -78,7 +92,10 @@ I2V / Wan 2.2 MoE, LTX / H3, serving.
 
 - Checked: on XLA:CPU the program matches diffusers at rel-L2 1.8e-7 (f32
   weights, HIGHEST precision, chunked and unchunked attention) and 3.0e-3
-  (bf16 weights). The full 1.3B program at 832×480×81 compiles on XLA:CPU.
+  (bf16 weights). UMT5 matches transformers at rel-L2 2.7e-7 (f32) and
+  3.9e-3 (bf16 weights); the check fails at 0.22 with the bucket halves
+  swapped. The full 1.3B DiT program at 832×480×81 and the UMT5-XXL program
+  at 512 tokens compile on XLA:CPU.
   The ABI handshake ran against the real libtpu 0.0.54 (PJRT C API 0.119):
   it loads, initialises and fails cleanly at client creation with "No
   jellyfish device found" on a machine without a TPU.

@@ -150,11 +150,22 @@ pub fn data_args(
 /// `compile_options.hex`. `scripts/tpu/run_stablehlo.py` executes it on any
 /// XLA backend jax has (its CPU here, a TPU on a TPU VM).
 pub fn export(out: &Path, program: &DitProgram, args: &[HostArray]) -> Result<()> {
+    let mlir = wan_dit::build(program).map_err(WanTpuError::Input)?;
+    let dims: Vec<usize> = program.output_dims().to_vec();
+    export_program(out, &mlir, &[("velocity", &dims)], args)
+}
+
+/// Any program and its arguments as a run directory (see [`export`]).
+pub fn export_program(
+    out: &Path,
+    mlir: &str,
+    outputs: &[(&str, &[usize])],
+    args: &[HostArray],
+) -> Result<()> {
     let ioe = |p: &Path, err: std::io::Error| WanTpuError::Io {
         path: p.display().to_string(),
         err,
     };
-    let mlir = wan_dit::build(program).map_err(WanTpuError::Input)?;
     std::fs::create_dir_all(out.join("args")).map_err(|e| ioe(out, e))?;
     let p = out.join("program.mlir");
     std::fs::write(&p, mlir).map_err(|e| ioe(&p, e))?;
@@ -180,10 +191,14 @@ pub fn export(out: &Path, program: &DitProgram, args: &[HostArray]) -> Result<()
             "dtype": dtype,
         }));
     }
+    let outputs: Vec<_> = outputs
+        .iter()
+        .map(|(n, d)| serde_json::json!({"name": n, "dims": d}))
+        .collect();
     let p = out.join("args.json");
     let body = serde_json::to_string_pretty(&serde_json::json!({
         "program": "program.mlir",
-        "outputs": [{"name": "velocity", "dims": program.output_dims()}],
+        "outputs": outputs,
         "args": list,
     }))
     .map_err(|e| WanTpuError::Input(e.to_string()))?;

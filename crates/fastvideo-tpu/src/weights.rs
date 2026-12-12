@@ -135,6 +135,63 @@ impl SafetensorsDir {
         })
     }
 
+    /// Rows `ids` of a 2-D tensor `[rows, cols]` as f32, `[ids.len(), cols]`:
+    /// an embedding lookup that converts only the rows it reads (UMT5's
+    /// table is 256k × 4096).
+    pub fn rows_f32(&self, name: &str, cols: usize, ids: &[u32]) -> Result<Vec<f32>, WeightsError> {
+        let (shape, dtype, bytes) = self.view(name)?;
+        if shape.len() != 2 || shape[1] != cols {
+            return Err(WeightsError::Shape {
+                name: name.into(),
+                got: shape,
+                want: vec![0, cols],
+            });
+        }
+        let width = match dtype {
+            Dtype::F32 => 4,
+            Dtype::BF16 | Dtype::F16 => 2,
+            other => {
+                return Err(WeightsError::Dtype {
+                    name: name.into(),
+                    dtype: format!("{other:?}"),
+                })
+            }
+        };
+        let mut out = Vec::with_capacity(ids.len() * cols);
+        for &id in ids {
+            let r = id as usize;
+            if r >= shape[0] {
+                return Err(WeightsError::Shape {
+                    name: format!("{name} row {r}"),
+                    got: shape.clone(),
+                    want: vec![r + 1, cols],
+                });
+            }
+            let row = &bytes[r * cols * width..(r + 1) * cols * width];
+            match dtype {
+                Dtype::F32 => out.extend(
+                    row.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|c| f32::from_le_bytes(*c)),
+                ),
+                Dtype::BF16 => out.extend(
+                    row.as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| bf16_to_f32(u16::from_le_bytes(*c))),
+                ),
+                _ => out.extend(
+                    row.as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| f16_to_f32(u16::from_le_bytes(*c))),
+                ),
+            }
+        }
+        Ok(out)
+    }
+
     /// The tensor as bf16 bit patterns (BF16 as stored; F32 / F16 rounded to
     /// nearest even).
     pub fn bf16(&self, name: &str, want: &[usize]) -> Result<Vec<u16>, WeightsError> {

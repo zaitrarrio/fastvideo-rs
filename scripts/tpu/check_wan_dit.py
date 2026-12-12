@@ -12,11 +12,17 @@ TPU VM). Cases: f32 weights with chunked attention (the `while` loop), f32
 with one chunk, bf16 weights.
 
 With `--plugin`, also runs `fastvideo tpu wan-dit` (the Rust PJRT client
-itself) on that plugin's first device and compares it the same way.
+itself) on that plugin's first device and compares it the same way. The Rust
+runs go first: a TPU is held by one process at a time, and jax keeps it until
+this script exits.
+
+With `--reuse`, the reference of an earlier run in `--work` is read back
+(`ref.f32`, `t.txt`, `transformer/`), so no torch or diffusers is needed: build
+the work directory on any machine, copy it to the TPU VM.
 
 Usage:
   check_wan_dit.py --bin target/release/fastvideo [--backend cpu|tpu]
-                   [--plugin /path/libtpu.so] [--work DIR]
+                   [--plugin /path/libtpu.so] [--work DIR] [--reuse] [--no-jax]
 
 Needs torch (CPU), diffusers 0.43.0, safetensors, jax 0.12.1, ml_dtypes.
 """
@@ -78,7 +84,16 @@ def build_reference(work):
         ref = model(latent, torch.tensor([t]), text, return_dict=False)[0]
     write_dump(os.path.join(work, "latent"), latent[0].numpy())
     write_dump(os.path.join(work, "text"), text[0, :TEXT_ROWS].numpy())
+    write_dump(os.path.join(work, "ref"), ref[0].numpy())
+    with open(os.path.join(work, "t.txt"), "w") as f:
+        f.write(repr(t))
     return t, ref[0].numpy()
+
+
+def load_reference(work):
+    with open(os.path.join(work, "t.txt")) as f:
+        t = float(f.read())
+    return t, run_stablehlo.read_array(os.path.join(work, "ref"), "f32")
 
 
 def rel_l2(a, b):
@@ -91,9 +106,13 @@ def main():
     ap.add_argument("--backend", default="cpu")
     ap.add_argument("--plugin", default=None)
     ap.add_argument("--work", default=None)
+    ap.add_argument("--reuse", action="store_true", help="read the reference from --work")
+    ap.add_argument("--no-jax", action="store_true", help="only the Rust PJRT client")
     a = ap.parse_args()
+    if a.reuse and not a.work:
+        ap.error("--reuse needs --work")
     work = a.work or tempfile.mkdtemp(prefix="fv-tpu-wan-")
-    t, ref = build_reference(work)
+    t, ref = load_reference(work) if a.reuse else build_reference(work)
     print(f"reference: {list(ref.shape)} |v|={np.linalg.norm(ref):.4f} ({work})")
 
     cases = [
@@ -107,25 +126,28 @@ def main():
         "--t", str(t), "--text", os.path.join(work, "text"),
         "--text-len", str(TEXT_LEN),
     ]
+    def report(name, how, got, tol):
+        err = rel_l2(got, ref)
+        ok = err <= tol
+        print(f"{'PASS' if ok else 'FAIL'} {name} [{how}]: rel_l2={err:.3e} "
+              f"max_abs={np.max(np.abs(got - ref)):.3e} tol={tol:.0e}", flush=True)
+        return not ok
+
+    runs = []
     for name, extra, tol in cases:
         run_dir = os.path.join(work, "run-" + name.replace(" ", "-"))
         subprocess.run([a.bin, "tpu", "export-wan-dit", *common, *extra, "--out", run_dir],
                        check=True, stdout=subprocess.DEVNULL)
-        _, (got,) = run_stablehlo.run(run_dir, a.backend)
-        err = rel_l2(got, ref)
-        ok = err <= tol
-        failed += not ok
-        print(f"{'PASS' if ok else 'FAIL'} {name} [{a.backend} via jax]: rel_l2={err:.3e} "
-              f"max_abs={np.max(np.abs(got - ref)):.3e} tol={tol:.0e}")
+        runs.append((name, run_dir, tol))
         if a.plugin:
             out = os.path.join(work, "pjrt-" + name.replace(" ", "-"))
             subprocess.run([a.bin, "tpu", "wan-dit", "--plugin", a.plugin, *common, *extra,
                             "--out", out], check=True)
-            got = run_stablehlo.read_array(out, "f32")
-            err = rel_l2(got, ref)
-            ok = err <= tol
-            failed += not ok
-            print(f"{'PASS' if ok else 'FAIL'} {name} [Rust PJRT client]: rel_l2={err:.3e} tol={tol:.0e}")
+            failed += report(name, "Rust PJRT client", run_stablehlo.read_array(out, "f32"), tol)
+    if not a.no_jax:
+        for name, run_dir, tol in runs:
+            _, (got,) = run_stablehlo.run(run_dir, a.backend)
+            failed += report(name, f"{a.backend} via jax", got, tol)
     sys.exit(1 if failed else 0)
 
 
