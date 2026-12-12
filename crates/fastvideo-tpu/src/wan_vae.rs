@@ -372,13 +372,16 @@ pub fn cache_specs(a: &VaeArch, lh: usize, lw: usize) -> Vec<VaeCache> {
 /// `logistic` are approximations, and the decoder runs an RMS norm and a SiLU
 /// in every block; these pick more exact forms. From
 /// `FASTVIDEO_TPU_VAE_NUMERICS` (comma-separated: `rsqrt-newton`,
-/// `silu-div`), default none.
+/// `silu-div`, `exp-poly`), default none.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Numerics {
     /// One Newton step on the norm's `rsqrt`: `y · (1.5 − 0.5 · s · y²)`.
     pub rsqrt_newton: bool,
     /// SiLU as `x / (1 + exp(−x))` instead of `x · logistic(x)`.
     pub silu_div: bool,
+    /// `exp` from [`Body::exp_exact`] (1 ulp) in SiLU and the mid-block
+    /// softmax instead of the device's `exponential`; implies `silu_div`.
+    pub exp_poly: bool,
 }
 
 impl Numerics {
@@ -388,6 +391,7 @@ impl Numerics {
             match t {
                 "rsqrt-newton" => n.rsqrt_newton = true,
                 "silu-div" => n.silu_div = true,
+                "exp-poly" => n.exp_poly = true,
                 "none" => {}
                 _ => return Err(format!("unknown VAE numerics form {t:?}")),
             }
@@ -540,9 +544,13 @@ impl Graph<'_> {
     }
 
     fn silu(&mut self, x: &Val) -> Val {
-        if self.num.silu_div {
+        if self.num.silu_div || self.num.exp_poly {
             let nx = self.b.neg(x);
-            let e = self.b.exp(&nx);
+            let e = if self.num.exp_poly {
+                self.b.exp_exact(&nx)
+            } else {
+                self.b.exp(&nx)
+            };
             let d = self.b.add_scalar(&e, 1.0);
             return self.b.div(x, &d);
         }
@@ -607,7 +615,11 @@ impl Graph<'_> {
         let m = self.b.reduce_max(&s, &[2]);
         let m = self.b.broadcast_in_dim(&m, &[t, n, n], &[0, 1]);
         let e = self.b.sub(&s, &m);
-        let e = self.b.exp(&e);
+        let e = if self.num.exp_poly {
+            self.b.exp_exact(&e)
+        } else {
+            self.b.exp(&e)
+        };
         let z = self.b.reduce_sum(&e, &[2]);
         let z = self.b.broadcast_in_dim(&z, &[t, n, n], &[0, 1]);
         let pr = self.b.div(&e, &z);
@@ -1071,6 +1083,7 @@ mod tests {
         let n = Numerics::parse("rsqrt-newton, silu-div").unwrap();
         assert!(n.rsqrt_newton && n.silu_div);
         assert!(Numerics::parse("fast").is_err());
+        assert!(Numerics::parse("exp-poly").unwrap().exp_poly);
         let mut p = VaeProgram::new(VaeArch::wan21(), 4, 6, false, Elem::F32);
         let plain = build(&p).unwrap();
         assert!(plain.contains("stablehlo.logistic"));

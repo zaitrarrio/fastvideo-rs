@@ -279,6 +279,45 @@ impl Body {
     pub fn exp(&mut self, a: &Val) -> Val {
         self.unary("exponential", a)
     }
+    /// `exp` to within 1 ulp in f32 from adds, multiplies and exponent
+    /// bits (Cephes `expf`: Cody–Waite reduction `x = k·ln2 + r`, a degree-6
+    /// polynomial in `r`, `2^k` built as `(k + 127) << 23`). The TPU's own f32
+    /// `exponential` is tens of ulp off (`scripts/tpu/probe_f32_ops.py`);
+    /// its adds and multiplies are exact. Inputs are clamped to
+    /// [−87.34, 88]: below, the result is the smallest normal; above, e^88.
+    pub fn exp_exact(&mut self, x: &Val) -> Val {
+        assert_eq!(x.elem(), Elem::F32, "exp_exact is an f32 form");
+        let dims = x.dims().to_vec();
+        let x = self.clamp_scalar(x, -87.336_54, 88.0);
+        let k = self.scale(&x, std::f32::consts::LOG2_E);
+        let k = self.unary("round_nearest_even", &k);
+        let kc1 = self.scale(&k, 0.693_359_4);
+        let r = self.sub(&x, &kc1);
+        let kc2 = self.scale(&k, -2.121_944_4e-4);
+        let r = self.sub(&r, &kc2);
+        let mut p = self.splat(1.987_569_1e-4, &dims);
+        for c in [
+            1.398_199_9e-3,
+            8.333_452e-3,
+            4.166_579_6e-2,
+            1.666_666_5e-1,
+            0.5,
+        ] {
+            let pr = self.mul(&p, &r);
+            p = self.add_scalar(&pr, c);
+        }
+        let r2 = self.mul(&r, &r);
+        let y = self.mul(&p, &r2);
+        let y = self.add(&y, &r);
+        let y = self.add_scalar(&y, 1.0);
+        let ki = self.convert(&k, Elem::I32);
+        let e = self.add_scalar(&ki, 127.0);
+        let sh = self.splat_elem(23.0, Elem::I32, &dims);
+        let e = self.binary("shift_left", &e, &sh);
+        let two_k = self.generic("bitcast_convert", &[&e], "", e.ty.with_elem(Elem::F32));
+        self.mul(&y, &two_k)
+    }
+
     pub fn rsqrt(&mut self, a: &Val) -> Val {
         self.unary("rsqrt", a)
     }
@@ -814,6 +853,19 @@ mod tests {
             Precision::Highest,
         );
         assert_eq!(c.dims(), &[4, 5, 7]);
+    }
+
+    #[test]
+    fn exp_exact_emits_no_device_exponential() {
+        let mut f = Func::new("main", true);
+        let x = f.param(Ty::f32(&[4]));
+        let y = f.body.exp_exact(&x);
+        assert_eq!(y.ty, Ty::f32(&[4]));
+        let text = f.finish(&[&y]);
+        assert!(!text.contains("stablehlo.exponential"));
+        assert!(text.contains("stablehlo.round_nearest_even"));
+        assert!(text.contains("stablehlo.shift_left"));
+        assert!(text.contains("stablehlo.bitcast_convert"));
     }
 
     #[test]

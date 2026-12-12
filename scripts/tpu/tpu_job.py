@@ -68,15 +68,45 @@ sh(f"{B} tpu info --plugin {plugin}", timeout=900)
 sh(f"{B} tpu selftest --plugin {plugin}", timeout=900)
 
 if os.environ.get("FV_JOB") == "numerics":
-    # Short job: the TPU's f32 ops against float64, and the tiny VAE in f32
-    # against diffusers with each of the VAE's numerics forms.
+    # Short job: the TPU's f32 ops against float64, then the Wan VAE in f32
+    # against diffusers with each of the VAE's numerics forms, tiny and real.
+    FORMS = ("none", "silu-div", "exp-poly")
     print("\n===== numerics: f32 ops vs float64 =====", flush=True)
     sh(f"{PY} {SCRIPTS}/probe_f32_ops.py --backend tpu", timeout=1800)
     print("\n===== numerics: tiny VAE f32 per form =====", flush=True)
-    for form in ("none", "rsqrt-newton", "silu-div", "rsqrt-newton,silu-div"):
+    for form in FORMS:
         print(f"--- FASTVIDEO_TPU_VAE_NUMERICS={form}", flush=True)
         sh(f"FASTVIDEO_TPU_VAE_NUMERICS={form} {PY} {SCRIPTS}/check_wan_vae.py --bin {B} "
-           f"--work {W}/vae-{form.replace(',', '+')} --backend tpu --plugin {plugin}", timeout=1800)
+           f"--work {W}/vae-{form} --backend tpu --plugin {plugin}", timeout=1800)
+    print("\n===== numerics: FastWan VAE, f32 kernels, per form, vs diffusers f32 =====", flush=True)
+    sh(f"HF_HUB_ENABLE_HF_TRANSFER=1 {PY} -c \"from huggingface_hub import snapshot_download as s; "
+       f"s('FastVideo/FastWan2.1-T2V-1.3B-Diffusers', allow_patterns=['vae/*'], local_dir='{M}')\"",
+       timeout=1800)
+    # Random latents, 5 latent frames (17 video frames) at 480x832; diffusers
+    # decodes them once on the host CPU in f32.
+    sh(f"""{PY} - <<'PY'
+import sys, time, numpy as np, torch
+sys.path.insert(0, '{SCRIPTS}')
+import run_stablehlo as r
+from diffusers import AutoencoderKLWan
+z = np.random.default_rng(0).standard_normal((16, 5, 60, 104)).astype(np.float32)
+r.write_array('{W}/zr', z)
+vae = AutoencoderKLWan.from_pretrained('{M}/vae', torch_dtype=torch.float32).eval()
+mean = torch.tensor(vae.config.latents_mean).view(1, -1, 1, 1, 1)
+std = torch.tensor(vae.config.latents_std).view(1, -1, 1, 1, 1)
+t0 = time.time()
+with torch.no_grad():
+    ref = vae.decode(torch.from_numpy(z)[None] * std + mean, return_dict=False)[0][0].numpy()
+print(f'diffusers cpu decode {{time.time() - t0:.0f}} s', ref.shape, flush=True)
+r.write_array('{W}/ref', ref)
+PY""", timeout=1800)
+    for form in FORMS:
+        for dt in ("f32", "bf16") if form == "none" else ("f32",):
+            out = f"{W}/fr-{form}-{dt}"
+            sh(f"FASTVIDEO_TPU_VAE_NUMERICS={form} {B} tpu wan-vae --plugin {plugin} --vae {M} "
+               f"--vae-dtype {dt} --latents {W}/zr --out {out}", timeout=1800)
+            sh(f"{PY} {SCRIPTS}/compare_arrays.py {out} {W}/ref "
+               f"--label 'FastWan VAE {form} {dt} vs diffusers f32'")
     print("done", flush=True)
     sys.exit(0)
 
