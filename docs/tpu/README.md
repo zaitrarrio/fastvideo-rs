@@ -60,3 +60,14 @@ Other subcommands: `emit-wan-dit` / `emit-umt5` (the program text only),
 `export-umt5`,
 `export-wan-dit` (program + every argument as a run directory for
 `scripts/tpu/run_stablehlo.py`), `wan-dit` (one forward), `export-selftest`.
+
+## Running on Cloud TPU
+
+`scripts/tpu/gcp_run.sh PROJECT BUCKET [ZONE] [HOURS]` runs
+`scripts/tpu/tpu_job.py` on a spot v5e-1 TPU VM (default `us-west4-a`, 3 h
+backstop): `tpu info` / `selftest`, both tiny parity checks on the TPU, then
+FastWan 1.3B from the Hub (UMT5-XXL on the TPU against transformers f32 on
+the VM's CPU, `wan-denoise --prompt` at 832×480×81, diffusers' Wan VAE decode
+to an mp4). Log and results go to `gs://BUCKET/fv-tpu/<run>/`; the VM deletes
+itself when the job ends or the backstop fires, and the script deletes it
+again. gcloud needs TPU Admin + Storage Admin on the project.
