@@ -10,6 +10,8 @@ use fastvideo_models::{DmdSchedule, FlowUniPCMultistepScheduler, RcmSchedule};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
+mod tpu;
+
 fn write_sidecar(dir: Option<&str>, name: &str, value: &serde_json::Value) {
     let Some(dir) = dir.filter(|d| !d.is_empty()) else {
         return;
@@ -57,6 +59,9 @@ enum Commands {
     Bench(BenchArgs),
     /// Print the flow-match or DMD sigma table for a resolved Wan model.
     Schedule(ScheduleArgs),
+    /// Google TPU (PJRT / libtpu): device info, op checks, the Wan DiT
+    /// (docs/adr/0025-tpu-runtime.md).
+    Tpu(tpu::TpuArgs),
 }
 
 #[derive(clap::Args)]
@@ -297,6 +302,7 @@ fn main() -> Result<()> {
     fastvideo_models::techniques::settings::install_from_env(cli.techniques.as_deref())
         .map_err(|e| anyhow::anyhow!("technique profile: {e}"))?;
     match cli.command {
+        Commands::Tpu(args) => tpu::run(args)?,
         Commands::ListModels => {
             for (family, variant) in registered() {
                 for id in variant.hub_ids {

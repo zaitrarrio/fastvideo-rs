@@ -10,6 +10,7 @@ Commands:
   generate     Resolve a model id and run generation (use --tiny for Wan zero-weight smoke)
   bench        Time CUDA generate (Vast GPU). Not a laptop CPU job
   schedule     Print the flow-match or DMD sigma table for a resolved Wan model
+  tpu          Google TPU (PJRT / libtpu): device info, op checks, the Wan DiT (docs/adr/0025-tpu-runtime.md)
   help         Print this message or the help of the given subcommand(s)
 
 Options:
@@ -29,6 +30,7 @@ Commands:
   generate     Resolve a model id and run generation (use --tiny for Wan zero-weight smoke)
   bench        Time CUDA generate (Vast GPU). Not a laptop CPU job
   schedule     Print the flow-match or DMD sigma table for a resolved Wan model
+  tpu          Google TPU (PJRT / libtpu): device info, op checks, the Wan DiT (docs/adr/0025-tpu-runtime.md)
   help         Print this message or the help of the given subcommand(s)
 
 Options:
@@ -289,6 +291,7 @@ Commands:
   generate     Resolve a model id and run generation (use --tiny for Wan zero-weight smoke)
   bench        Time CUDA generate (Vast GPU). Not a laptop CPU job
   schedule     Print the flow-match or DMD sigma table for a resolved Wan model
+  tpu          Google TPU (PJRT / libtpu): device info, op checks, the Wan DiT (docs/adr/0025-tpu-runtime.md)
   help         Print this message or the help of the given subcommand(s)
 
 Options:
