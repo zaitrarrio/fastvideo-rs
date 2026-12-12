@@ -13,6 +13,11 @@
 # script deletes it again when the log says done (or on Ctrl-C).
 set -euo pipefail
 PROJECT=${1:?project}; BUCKET=${2:?bucket}; ZONE=${3:-us-west4-a}; HOURS=${4:-3}
+# The VM runs as FV_TPU_SA (default: the active gcloud account when it is a
+# service account): it needs storage access to the bucket and tpu.nodes.delete
+# for its own backstop. The project's default compute account has neither.
+ACCT=$(gcloud config get account 2>/dev/null || true)
+SA=${FV_TPU_SA:-$([[ $ACCT == *.gserviceaccount.com ]] && echo "$ACCT")}
 SPOT=${FV_TPU_SPOT:-1}; TYPE=${FV_TPU_TYPE:-v5litepod-1}; RUNTIME=${FV_TPU_RUNTIME:-v2-alpha-tpuv5-lite}
 RUN=$(date -u +%Y%m%d-%H%M%S); NAME=fv-tpu-$RUN; PREFIX=gs://$BUCKET/fv-tpu/$RUN
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -43,7 +48,9 @@ mkdir -p scripts && gcloud storage cp "\$PREFIX/scripts/*" scripts/; ga stage "f
 FV_BIN=/opt/fv/fastvideo FV_SCRIPTS=/opt/fv/scripts FV_OUT=/opt/fv/out \
   timeout $((HOURS * 3600 - 600)) python3 -u scripts/tpu_job.py > job.log 2>&1; ga stage "job rc=\$?"
 gcloud storage cp job.log "\$PREFIX/job.log"
-gcloud storage cp -r out "\$PREFIX/out" --exclude '.*\.(f32|bf16)$|.*/weights/.*'
+# (the VM image's gcloud has no --exclude: drop the raw tensors first)
+find out \( -name '*.f32' -o -name '*.bf16' -o -path '*/weights/*' \) -type f -delete
+gcloud storage cp -r out "\$PREFIX/out"
 echo finished > done.txt; gcloud storage cp done.txt "\$PREFIX/done.txt"
 die
 STARTUP_EOF
@@ -51,7 +58,7 @@ STARTUP_EOF
 cleanup() { gcloud compute tpus tpu-vm delete "$NAME" --zone "$ZONE" --project "$PROJECT" --quiet --async || true; }
 trap cleanup INT TERM
 gcloud compute tpus tpu-vm create "$NAME" --zone "$ZONE" --project "$PROJECT" \
-  --accelerator-type "$TYPE" --version "$RUNTIME" $([ "$SPOT" = 0 ] || echo --spot) --scopes https://www.googleapis.com/auth/cloud-platform \
+  --accelerator-type "$TYPE" --version "$RUNTIME" $([ "$SPOT" = 0 ] || echo --spot) ${SA:+--service-account "$SA"} --scopes https://www.googleapis.com/auth/cloud-platform \
   --metadata-from-file startup-script="$STARTUP"
 echo "VM $NAME in $ZONE; logs at $PREFIX/job.log"
 until gcloud storage ls "$PREFIX/done.txt" >/dev/null 2>&1; do
