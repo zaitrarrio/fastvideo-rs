@@ -368,6 +368,38 @@ pub fn cache_specs(a: &VaeArch, lh: usize, lw: usize) -> Vec<VaeCache> {
     v
 }
 
+/// Forms of the VAE's elementwise math. The TPU's f32 `rsqrt` and
+/// `logistic` are approximations, and the decoder runs an RMS norm and a SiLU
+/// in every block; these pick more exact forms. From
+/// `FASTVIDEO_TPU_VAE_NUMERICS` (comma-separated: `rsqrt-newton`,
+/// `silu-div`), default none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Numerics {
+    /// One Newton step on the norm's `rsqrt`: `y · (1.5 − 0.5 · s · y²)`.
+    pub rsqrt_newton: bool,
+    /// SiLU as `x / (1 + exp(−x))` instead of `x · logistic(x)`.
+    pub silu_div: bool,
+}
+
+impl Numerics {
+    pub fn parse(spec: &str) -> std::result::Result<Self, String> {
+        let mut n = Self::default();
+        for t in spec.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+            match t {
+                "rsqrt-newton" => n.rsqrt_newton = true,
+                "silu-div" => n.silu_div = true,
+                "none" => {}
+                _ => return Err(format!("unknown VAE numerics form {t:?}")),
+            }
+        }
+        Ok(n)
+    }
+
+    pub fn from_env() -> std::result::Result<Self, String> {
+        Self::parse(&std::env::var("FASTVIDEO_TPU_VAE_NUMERICS").unwrap_or_default())
+    }
+}
+
 /// One decoder chunk program.
 #[derive(Debug, Clone)]
 pub struct VaeProgram {
@@ -381,6 +413,7 @@ pub struct VaeProgram {
     /// convolution accumulates in f32).
     pub weight_elem: Elem,
     pub precision: Precision,
+    pub numerics: Numerics,
 }
 
 impl VaeProgram {
@@ -396,6 +429,7 @@ impl VaeProgram {
             } else {
                 Precision::Default
             },
+            numerics: Numerics::default(),
         }
     }
 
@@ -417,6 +451,7 @@ struct Graph<'a> {
     cout: Vec<Val>,
     welem: Elem,
     prec: Precision,
+    num: Numerics,
 }
 
 impl Graph<'_> {
@@ -485,7 +520,14 @@ impl Graph<'_> {
         let ss = self.b.reduce_sum(&sq, &[0]);
         let floor = self.b.splat(1e-24, ss.dims());
         let ss = self.b.max(&ss, &floor);
-        let inv = self.b.rsqrt(&ss);
+        let mut inv = self.b.rsqrt(&ss);
+        if self.num.rsqrt_newton {
+            let yy = self.b.mul(&inv, &inv);
+            let syy = self.b.mul(&ss, &yy);
+            let h = self.b.scale(&syy, -0.5);
+            let h = self.b.add_scalar(&h, 1.5);
+            inv = self.b.mul(&inv, &h);
+        }
         let inv = self.b.broadcast_in_dim(&inv, &d, &[1, 2, 3]);
         let g = self.wt(gamma);
         let g = self.b.scale(&g, (d[0] as f32).sqrt());
@@ -495,6 +537,12 @@ impl Graph<'_> {
     }
 
     fn silu(&mut self, x: &Val) -> Val {
+        if self.num.silu_div {
+            let nx = self.b.neg(x);
+            let e = self.b.exp(&nx);
+            let d = self.b.add_scalar(&e, 1.0);
+            return self.b.div(x, &d);
+        }
         let s = self.b.logistic(x);
         self.b.mul(x, &s)
     }
@@ -636,6 +684,7 @@ pub fn build(p: &VaeProgram) -> std::result::Result<String, String> {
         cout: Vec::new(),
         welem: p.weight_elem,
         prec: p.precision,
+        num: p.numerics,
     };
     let stdb = g.per_channel(&std, &zin);
     let meanb = g.per_channel(&mean, &zin);
@@ -725,7 +774,8 @@ pub fn export(
         .iter()
         .find(|w| matches!(w.data, HostData::Bf16(_)))
         .map_or(Elem::F32, |_| Elem::Bf16);
-    let first = VaeProgram::new(arch.clone(), lh, lw, true, weight_elem);
+    let mut first = VaeProgram::new(arch.clone(), lh, lw, true, weight_elem);
+    first.numerics = Numerics::from_env().map_err(WanTpuError::Input)?;
     let rest = VaeProgram {
         first: false,
         ..first.clone()
@@ -830,7 +880,8 @@ impl WanVaeTpu {
             .iter()
             .find(|w| matches!(w.data, HostData::Bf16(_)))
             .map_or(Elem::F32, |_| Elem::Bf16);
-        let first = VaeProgram::new(arch.clone(), lh, lw, true, weight_elem);
+        let mut first = VaeProgram::new(arch.clone(), lh, lw, true, weight_elem);
+        first.numerics = Numerics::from_env().map_err(WanTpuError::Input)?;
         let rest = VaeProgram {
             first: false,
             ..first.clone()
@@ -1009,6 +1060,25 @@ mod tests {
         );
         // conv_in + 2 mid resnets × 2 + 12 up resnets × 2 + 2 time convs + conv_out
         assert_eq!(c.len(), 1 + 4 + 24 + 2 + 1);
+    }
+
+    #[test]
+    fn numerics_forms_parse_and_change_the_program() {
+        assert_eq!(Numerics::parse("").unwrap(), Numerics::default());
+        let n = Numerics::parse("rsqrt-newton, silu-div").unwrap();
+        assert!(n.rsqrt_newton && n.silu_div);
+        assert!(Numerics::parse("fast").is_err());
+        let mut p = VaeProgram::new(VaeArch::wan21(), 4, 6, false, Elem::F32);
+        let plain = build(&p).unwrap();
+        assert!(plain.contains("stablehlo.logistic"));
+        p.numerics = n;
+        let exact = build(&p).unwrap();
+        assert!(!exact.contains("stablehlo.logistic"));
+        assert!(exact.contains("stablehlo.divide"));
+        assert_eq!(
+            exact.matches("stablehlo.rsqrt").count(),
+            plain.matches("stablehlo.rsqrt").count()
+        );
     }
 
     #[test]

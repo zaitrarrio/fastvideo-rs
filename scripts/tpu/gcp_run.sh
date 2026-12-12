@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Run scripts/tpu/tpu_job.py on a Cloud TPU v5e VM (spot unless FV_TPU_SPOT=0) and delete it after.
+# FV_JOB=numerics runs the short f32 numerics job only.
 #
 #   scripts/tpu/gcp_run.sh PROJECT BUCKET [ZONE] [HOURS]
 #
@@ -45,7 +46,7 @@ echo "started \$(date -u +%FT%TZ)" > started.txt; gcloud storage cp started.txt 
 gcloud storage cp "\$PREFIX/fastvideo" . && chmod +x fastvideo
 mkdir -p scripts && gcloud storage cp "\$PREFIX/scripts/*" scripts/; ga stage "fetched rc=\$?"
 ( while sleep 60; do gcloud storage cp /opt/fv/job.log "\$PREFIX/job.log" -q; done ) &
-FV_BIN=/opt/fv/fastvideo FV_SCRIPTS=/opt/fv/scripts FV_OUT=/opt/fv/out \
+FV_JOB=${FV_JOB:-} FV_BIN=/opt/fv/fastvideo FV_SCRIPTS=/opt/fv/scripts FV_OUT=/opt/fv/out \
   timeout $((HOURS * 3600 - 600)) python3 -u scripts/tpu_job.py > job.log 2>&1; ga stage "job rc=\$?"
 gcloud storage cp job.log "\$PREFIX/job.log"
 # (the VM image's gcloud has no --exclude: drop the raw tensors first)

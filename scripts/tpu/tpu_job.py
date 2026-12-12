@@ -21,6 +21,7 @@ writes everything under $FV_OUT (default /tmp/fv-out). Stages:
 Each stage runs even if an earlier one failed; the log says which passed.
 """
 import os
+import sys
 import subprocess
 import time
 
@@ -65,6 +66,19 @@ sh(f"python3 -m uv pip list -p {PY} 2>/dev/null | grep -iE '^(jax|jaxlib|libtpu|
 print("\n===== 1. info + selftest (Rust PJRT client) =====", flush=True)
 sh(f"{B} tpu info --plugin {plugin}", timeout=900)
 sh(f"{B} tpu selftest --plugin {plugin}", timeout=900)
+
+if os.environ.get("FV_JOB") == "numerics":
+    # Short job: the TPU's f32 ops against float64, and the tiny VAE in f32
+    # against diffusers with each of the VAE's numerics forms.
+    print("\n===== numerics: f32 ops vs float64 =====", flush=True)
+    sh(f"{PY} {SCRIPTS}/probe_f32_ops.py --backend tpu", timeout=1800)
+    print("\n===== numerics: tiny VAE f32 per form =====", flush=True)
+    for form in ("none", "rsqrt-newton", "silu-div", "rsqrt-newton,silu-div"):
+        print(f"--- FASTVIDEO_TPU_VAE_NUMERICS={form}", flush=True)
+        sh(f"FASTVIDEO_TPU_VAE_NUMERICS={form} {PY} {SCRIPTS}/check_wan_vae.py --bin {B} "
+           f"--work {W}/vae-{form.replace(',', '+')} --backend tpu --plugin {plugin}", timeout=1800)
+    print("done", flush=True)
+    sys.exit(0)
 
 FFMPEG = subprocess.run([PY, "-c", "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"],
                         capture_output=True, text=True).stdout.strip() or "ffmpeg"
