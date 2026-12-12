@@ -40,28 +40,33 @@ def sh(cmd, timeout=None):
 
 
 sh("uname -a; head -2 /etc/os-release; nproc; free -g | head -2; df -h /tmp | tail -1")
-pip = "python3 -m pip install -q"
-if sh("python3 -c 'import jax, libtpu'"):
-    sh(f"{pip} 'jax[tpu]'", timeout=1200)
-sh(f"python3 -c 'import torch' || {pip} torch --index-url https://download.pytorch.org/whl/cpu", timeout=1800)
-sh(f"{pip} 'diffusers==0.43.0' transformers safetensors ml_dtypes huggingface_hub hf_transfer "
-   "sentencepiece imageio imageio-ffmpeg", timeout=1800)
+# The TPU VM image's Python is 3.10, too old for the pinned libraries:
+# a 3.12 venv from uv, with the versions the CPU checks used.
+VENV = os.environ.get("FV_VENV", "/opt/fv-venv")
+PY = f"{VENV}/bin/python"
+if not os.path.exists(PY):
+    sh(f"python3 -m pip install -q uv && python3 -m uv venv -q -p 3.12 {VENV}", timeout=900)
+pip = f"python3 -m uv pip install -q -p {PY}"
+sh(f"{pip} 'jax[tpu]==0.12.1'", timeout=1800)
+sh(f"{pip} torch --index-url https://download.pytorch.org/whl/cpu", timeout=1800)
+sh(f"{pip} 'diffusers==0.43.0' 'transformers==5.27.1' safetensors ml_dtypes huggingface_hub hf_transfer "
+   "sentencepiece imageio imageio-ffmpeg accelerate", timeout=1800)
 plugin = subprocess.run(
-    ["python3", "-c", "import libtpu, os; print(os.path.join(os.path.dirname(libtpu.__file__), 'libtpu.so'))"],
+    [PY, "-c", "import libtpu, os; print(os.path.join(os.path.dirname(libtpu.__file__), 'libtpu.so'))"],
     capture_output=True, text=True).stdout.strip()
 print("plugin:", plugin, os.path.exists(plugin), flush=True)
-sh("python3 -m pip list 2>/dev/null | grep -iE '^(jax|jaxlib|libtpu|numpy|ml.dtypes|torch|transformers|diffusers)'")
+sh(f"python3 -m uv pip list -p {PY} 2>/dev/null | grep -iE '^(jax|jaxlib|libtpu|numpy|ml.dtypes|torch|transformers|diffusers)'")
 
 print("\n===== 1. info + selftest (Rust PJRT client) =====", flush=True)
 sh(f"{B} tpu info --plugin {plugin}", timeout=900)
 sh(f"{B} tpu selftest --plugin {plugin}", timeout=900)
 
 print("\n===== 2. tiny parity on the TPU =====", flush=True)
-sh(f"python3 {SCRIPTS}/check_wan_dit.py --bin {B} --work {W}/wan --backend tpu --plugin {plugin}", timeout=1800)
-sh(f"python3 {SCRIPTS}/check_umt5.py --bin {B} --work {W}/umt5 --backend tpu --plugin {plugin}", timeout=1800)
+sh(f"{PY} {SCRIPTS}/check_wan_dit.py --bin {B} --work {W}/wan --backend tpu --plugin {plugin}", timeout=1800)
+sh(f"{PY} {SCRIPTS}/check_umt5.py --bin {B} --work {W}/umt5 --backend tpu --plugin {plugin}", timeout=1800)
 
 print("\n===== 3. real weights: FastWan 1.3B =====", flush=True)
-rc = sh("HF_HUB_ENABLE_HF_TRANSFER=1 python3 -c \"from huggingface_hub import snapshot_download as s; "
+rc = sh(f"HF_HUB_ENABLE_HF_TRANSFER=1 {PY} -c \"from huggingface_hub import snapshot_download as s; "
         "s('FastVideo/FastWan2.1-T2V-1.3B-Diffusers', allow_patterns=['transformer/*', 'text_encoder/*', "
         f"'tokenizer/*', 'vae/*', 'model_index.json', 'scheduler/*'], local_dir='{M}')\"", timeout=3600)
 sh(f"du -sh {M}/*")
@@ -71,7 +76,7 @@ if rc == 0:
     print("\n--- 3a. UMT5-XXL on the TPU vs transformers on the CPU ---", flush=True)
     sh(f"{B} tpu umt5 --plugin {plugin} --text-encoder {M}/text_encoder --prompt \"$(cat {W}/prompt.txt)\" "
        f"--out {W}/umt5_tpu", timeout=3600)
-    sh(f"""python3 - <<'PY'
+    sh(f"""{PY} - <<'PY'
 import numpy as np, torch, time
 from transformers import AutoTokenizer, UMT5EncoderModel
 tok = AutoTokenizer.from_pretrained('{M}/tokenizer')
@@ -93,10 +98,10 @@ PY""", timeout=3600)
     print("\n--- 3b. prompt -> latents on the TPU ---", flush=True)
     sh(f"{B} tpu wan-denoise --plugin {plugin} --transformer {M} --prompt \"$(cat {W}/prompt.txt)\" "
        f"--seed 1024 --out {W}/latents", timeout=3600)
-    sh(f"python3 -c \"import numpy as np; z=np.fromfile('{W}/latents.f32','<f4'); "
+    sh(f"{PY} -c \"import numpy as np; z=np.fromfile('{W}/latents.f32','<f4'); "
        "print('latents', z.size, 'finite', bool(np.isfinite(z).all()), 'mean', z.mean(), 'std', z.std())\"")
     print("\n--- 3c. decode with diffusers' Wan VAE (CPU) ---", flush=True)
-    sh(f"""python3 - <<'PY'
+    sh(f"""{PY} - <<'PY'
 import numpy as np, torch, time, imageio
 from diffusers import AutoencoderKLWan
 from diffusers.utils import export_to_video

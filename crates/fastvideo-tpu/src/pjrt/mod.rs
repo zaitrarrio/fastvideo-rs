@@ -403,11 +403,15 @@ impl Client {
     /// [`crate::compile_options`]).
     pub fn compile(&self, mlir: &str, compile_options: &[u8]) -> Result<Executable> {
         let p = self.plugin();
-        let mut code = mlir.as_bytes().to_vec();
+        // NUL-terminated for plugins that read the code as a C string;
+        // `code_size` excludes the terminator.
+        let mut code = Vec::with_capacity(mlir.len() + 1);
+        code.extend_from_slice(mlir.as_bytes());
+        code.push(0);
         let format = b"mlir";
         let mut prog: PJRT_Program = args();
         prog.code = code.as_mut_ptr() as *mut c_char;
-        prog.code_size = code.len();
+        prog.code_size = mlir.len();
         prog.format = format.as_ptr() as *const c_char;
         prog.format_size = format.len();
         let mut a: PJRT_Client_Compile_Args = args();
