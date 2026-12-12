@@ -372,8 +372,11 @@ pub fn cache_specs(a: &VaeArch, lh: usize, lw: usize) -> Vec<VaeCache> {
 /// `logistic` are approximations, and the decoder runs an RMS norm and a SiLU
 /// in every block; these pick more exact forms. From
 /// `FASTVIDEO_TPU_VAE_NUMERICS` (comma-separated: `rsqrt-newton`,
-/// `silu-div`, `exp-poly`), default none.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// `silu-div`, `exp-poly`; `none` = the device's own ops), default
+/// `exp-poly`: on a TPU v5e the FastWan VAE in f32 lands 1.36e-6 from
+/// diffusers with it, 2.0e-5 with `none`, at the same speed
+/// (`docs/runs/2026-12-12-gcp-tpu-v5e-vae-numerics`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Numerics {
     /// One Newton step on the norm's `rsqrt`: `y · (1.5 − 0.5 · s · y²)`.
     pub rsqrt_newton: bool,
@@ -384,9 +387,30 @@ pub struct Numerics {
     pub exp_poly: bool,
 }
 
+impl Default for Numerics {
+    fn default() -> Self {
+        Self {
+            rsqrt_newton: false,
+            silu_div: false,
+            exp_poly: true,
+        }
+    }
+}
+
 impl Numerics {
+    /// The device's own `rsqrt`, `logistic` and `exponential`.
+    pub const DEVICE: Self = Self {
+        rsqrt_newton: false,
+        silu_div: false,
+        exp_poly: false,
+    };
+
+    /// An empty spec is the default; otherwise exactly the forms named.
     pub fn parse(spec: &str) -> std::result::Result<Self, String> {
-        let mut n = Self::default();
+        if spec.trim().is_empty() {
+            return Ok(Self::default());
+        }
+        let mut n = Self::DEVICE;
         for t in spec.split(',').map(str::trim).filter(|t| !t.is_empty()) {
             match t {
                 "rsqrt-newton" => n.rsqrt_newton = true,
@@ -1080,11 +1104,15 @@ mod tests {
     #[test]
     fn numerics_forms_parse_and_change_the_program() {
         assert_eq!(Numerics::parse("").unwrap(), Numerics::default());
+        assert!(Numerics::default().exp_poly);
+        assert_eq!(Numerics::parse("none").unwrap(), Numerics::DEVICE);
         let n = Numerics::parse("rsqrt-newton, silu-div").unwrap();
-        assert!(n.rsqrt_newton && n.silu_div);
+        assert!(n.rsqrt_newton && n.silu_div && !n.exp_poly);
         assert!(Numerics::parse("fast").is_err());
         assert!(Numerics::parse("exp-poly").unwrap().exp_poly);
         let mut p = VaeProgram::new(VaeArch::wan21(), 4, 6, false, Elem::F32);
+        assert!(!build(&p).unwrap().contains("stablehlo.exponential"));
+        p.numerics = Numerics::DEVICE;
         let plain = build(&p).unwrap();
         assert!(plain.contains("stablehlo.logistic"));
         p.numerics = n;

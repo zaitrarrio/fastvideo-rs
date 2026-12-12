@@ -5,8 +5,9 @@ DiT, UMT5-XXL and the Wan VAE decoder as StableHLO programs. Checked on a
 Cloud TPU v5e-1 (`docs/runs/2026-12-12-gcp-tpu-v5e-fastwan-e2e`): FastWan
 1.3B prompt → mp4 at 832×480×81 with everything on the chip, denoise 7.2 s
 with the Pallas flash kernel (23.7 s chunked), VAE decode 6.6 s at 59.6 dB
-from diffusers. Open: the tiny VAE in f32 is at 3.2e-5 from diffusers on the
-TPU (tolerance 1e-5); every other check passes. Run the checks below on any
+from diffusers (bf16 kernels). The VAE builds `exp` exactly
+(`FASTVIDEO_TPU_VAE_NUMERICS`, default `exp-poly`): in f32 it is 1.36e-6 of
+diffusers on the TPU (`docs/runs/2026-12-12-gcp-tpu-v5e-vae-numerics`). Run the checks below on any
 other chip first.
 
 ## On a TPU VM
@@ -116,3 +117,9 @@ account cannot read the bucket or delete the VM. The startup script reports
 its steps as guest attributes (`gcloud compute tpus tpu-vm
 get-guest-attributes NAME --zone Z --query-path fv/`) for when nothing
 reaches the bucket.
+
+`FV_JOB=numerics scripts/tpu/gcp_run.sh …` runs a short job instead (about
+15 min): `scripts/tpu/probe_f32_ops.py` (each f32 op on the TPU against
+float64), the tiny VAE in f32 with each `FASTVIDEO_TPU_VAE_NUMERICS` form, and
+the FastWan VAE on random latents against diffusers per form
+(`scripts/tpu/compare_arrays.py`).

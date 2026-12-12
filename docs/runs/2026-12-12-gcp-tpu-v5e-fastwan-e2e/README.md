@@ -62,11 +62,12 @@ alone took 104 s here.
 Every tiny check gives the same numbers through our Rust PJRT client and through
 jax on the same TPU, so the programs are executed identically. The f32 VAE miss is
 the TPU's arithmetic on that program, not our client. The tolerance stays at 1e-5:
-the aim is diffusers' numbers, so the next step is to find the loose op.
-`scripts/tpu/probe_f32_ops.py` measures the TPU's f32 exp, tanh, rsqrt, divide,
-logistic and the VAE's conv3d (HIGHEST / HIGH / DEFAULT, and as an im2col
-dot_general) against float64. The suspects are `rsqrt` in the RMS norm and
-`logistic` in SiLU (the selftest's elementwise exp/tanh case is at 1.6e-5).
+the aim is diffusers' numbers. Resolved the same day in
+`../2026-12-12-gcp-tpu-v5e-vae-numerics`: the TPU's f32 `exp` is tens of ulp
+off and `x · logistic(x)` loses most; an exact `exp` (`exp-poly`, now the
+default) brings the tiny VAE to 1.05e-6 and the FastWan VAE in f32 to 1.36e-6
+of diffusers (131 dB). The clips here were decoded before that change, with
+bf16 kernels.
 
 ## Infrastructure found on the way
 

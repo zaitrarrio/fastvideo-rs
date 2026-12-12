@@ -1,0 +1,207 @@
+$ uname -a; head -2 /etc/os-release; nproc; free -g | head -2; df -h /tmp | tail -1
+Linux t1v-n-eaf96a72-w-0 6.5.0-1013-gcp #13~22.04.1-Ubuntu SMP Wed Jan 24 23:39:40 UTC 2024 x86_64 x86_64 x86_64 GNU/Linux
+PRETTY_NAME="Ubuntu 22.04.3 LTS"
+NAME="Ubuntu"
+24
+               total        used        free      shared  buff/cache   available
+Mem:              47           0          45           0           0          45
+/dev/root        97G  7.6G   90G   8% /
+[exit 0, 0 s]
+$ python3 -m pip install -q uv && python3 -m uv venv -q -p 3.12 /opt/fv-venv
+WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager. It is recommended to use a virtual environment instead: <url>
+[exit 0, 5 s]
+$ python3 -m uv pip install -q -p /opt/fv-venv/bin/python 'jax[tpu]==0.12.1'
+[exit 0, 5 s]
+$ python3 -m uv pip install -q -p /opt/fv-venv/bin/python torch --index-url <url>
+[exit 0, 7 s]
+$ python3 -m uv pip install -q -p /opt/fv-venv/bin/python 'diffusers==0.43.0' 'transformers==5.27.1' safetensors ml_dtypes huggingface_hub hf_transfer sentencepiece imageio imageio-ffmpeg accelerate
+[exit 0, 5 s]
+plugin: /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so True
+$ python3 -m uv pip list -p /opt/fv-venv/bin/python 2>/dev/null | grep -iE '^(jax|jaxlib|libtpu|numpy|ml.dtypes|torch|transformers|diffusers)'
+diffusers          0.43.0
+jax                0.12.1
+jaxlib             0.12.1
+libtpu             0.0.53.3
+ml-dtypes          0.7.0
+numpy              2.5.5
+torch              2.15.0+cpu
+transformers       5.27.1
+[exit 0, 0 s]
+
+===== 1. info + selftest (Rust PJRT client) =====
+$ /opt/fv/fastvideo tpu info --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+platform=tpu version=TFRT TPU v5 lite
+Built on Dec 8 2026 04:25:50 (1796732750) cl/1038968578
+device id=0 kind=TPU v5 lite TPU_0(process=0,(0,0,0,0))
+[exit 0, 3 s]
+$ /opt/fv/fastvideo tpu selftest --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+platform=tpu version=TFRT TPU v5 lite
+Built on Dec 8 2026 04:25:50 (1796732750) cl/1038968578
+device id=0 kind=TPU v5 lite TPU_0(process=0,(0,0,0,0))
+PASS elementwise (mul, add, exp, tanh) max_abs=1.609e-5 tol=5.0e-5
+PASS dot_general x Wᵀ + transpose (HIGHEST) max_abs=4.768e-7 tol=1.0e-4
+PASS reduce max / sum softmax max_abs=2.831e-7 tol=1.0e-6
+PASS while + dynamic_slice / dynamic_update_slice max_abs=0.000e0 tol=0.0e0
+PASS func.call + bf16 dot_general → f32 max_abs=5.037e-3 tol=1.0e-2
+5/5 passed
+[exit 0, 2 s]
+
+===== numerics: f32 ops vs float64 =====
+$ /opt/fv-venv/bin/python /opt/fv/scripts/probe_f32_ops.py --backend tpu
+device TPU v5 lite
+/opt/fv/scripts/probe_f32_ops.py:30: DeprecationWarning: backend and device argument on jit is deprecated. You can use `jax.device_put(..., jax.local_devices(backend="cpu")[0])` on the inputs to the jitted function to get the same behavior.
+  return np.asarray(jax.jit(f, device=dev)(*[jax.device_put(x, dev) for x in xs]))
+exp                                max_rel=5.161e-06 mean_rel=1.355e-06 rel_l2=1.428e-06
+tanh                               max_rel=8.135e-05 mean_rel=1.156e-05 rel_l2=1.385e-05
+rsqrt                              max_rel=1.445e-07 mean_rel=3.424e-08 rel_l2=4.162e-08
+1/sqrt                             max_rel=1.445e-07 mean_rel=3.424e-08 rel_l2=4.162e-08
+rsqrt + 1 Newton step              max_rel=1.059e-07 mean_rel=2.960e-08 rel_l2=3.390e-08
+divide 1/x                         max_rel=1.178e-07 mean_rel=2.922e-08 rel_l2=5.428e-08
+logistic                           max_rel=5.160e-06 mean_rel=6.927e-07 rel_l2=3.197e-07
+1/(1+exp(-x))                      max_rel=5.160e-06 mean_rel=6.927e-07 rel_l2=3.197e-07
+0.5+0.5*tanh(x/2)                  max_rel=2.728e+00 mean_rel=4.601e-03 rel_l2=9.351e-06
+silu x*logistic                    max_rel=5.170e-06 mean_rel=6.940e-07 rel_l2=9.238e-08
+silu x/(1+exp(-x))                 max_rel=5.170e-06 mean_rel=6.940e-07 rel_l2=9.238e-08
+/opt/fv/scripts/probe_f32_ops.py:70: DeprecationWarning: backend and device argument on jit is deprecated. You can use `jax.device_put(..., jax.local_devices(backend="cpu")[0])` on the inputs to the jitted function to get the same behavior.
+  ref = np.asarray(jax.jit(lambda v, k: lax.conv_general_dilated(
+conv3d precision=highest           max_rel=1.890e-03 mean_rel=4.591e-07 rel_l2=1.046e-07
+conv3d precision=high              max_rel=2.251e+00 mean_rel=8.974e-05 rel_l2=1.299e-05
+conv3d precision=default           max_rel=5.900e+02 mean_rel=2.247e-02 rel_l2=2.356e-03
+conv3d as dot_general highest      max_rel=1.079e-02 mean_rel=5.730e-07 rel_l2=8.361e-08
+dot highest                        max_rel=9.268e-03 mean_rel=5.571e-07 rel_l2=8.616e-08
+[exit 0, 32 s]
+
+===== numerics: tiny VAE f32 per form =====
+--- FASTVIDEO_TPU_VAE_NUMERICS=none
+$ FASTVIDEO_TPU_VAE_NUMERICS=none /opt/fv-venv/bin/python /opt/fv/scripts/check_wan_vae.py --bin /opt/fv/fastvideo --work /opt/fv/out/vae-none --backend tpu --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+vae: compiled in 16.9 s on device TPU v5 lite
+vae chunk 1/3 0.007 s
+vae chunk 2/3 0.007 s
+vae chunk 3/3 0.003 s
+vae decode 0.017 s
+reference: [3, 9, 32, 48] |x|=40.1605 (/opt/fv/out/vae-none)
+FAIL f32 kernels [Rust PJRT client]: rel_l2=3.236e-05 max_abs=6.616e-05 tol=1e-05
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+vae: compiled in 5.0 s on device TPU v5 lite
+vae chunk 1/3 0.005 s
+vae chunk 2/3 0.003 s
+vae chunk 3/3 0.001 s
+vae decode 0.009 s
+PASS bf16 kernels [Rust PJRT client]: rel_l2=9.918e-03 max_abs=1.233e-02 tol=2e-02
+FAIL f32 kernels [tpu via jax]: rel_l2=3.236e-05 max_abs=6.616e-05 tol=1e-05
+PASS bf16 kernels [tpu via jax]: rel_l2=9.918e-03 max_abs=1.233e-02 tol=2e-02
+[exit 1, 65 s]
+--- FASTVIDEO_TPU_VAE_NUMERICS=silu-div
+$ FASTVIDEO_TPU_VAE_NUMERICS=silu-div /opt/fv-venv/bin/python /opt/fv/scripts/check_wan_vae.py --bin /opt/fv/fastvideo --work /opt/fv/out/vae-silu-div --backend tpu --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+vae: compiled in 16.7 s on device TPU v5 lite
+vae chunk 1/3 0.007 s
+vae chunk 2/3 0.007 s
+vae chunk 3/3 0.003 s
+vae decode 0.017 s
+reference: [3, 9, 32, 48] |x|=40.1605 (/opt/fv/out/vae-silu-div)
+PASS f32 kernels [Rust PJRT client]: rel_l2=1.775e-06 max_abs=1.926e-06 tol=1e-05
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+vae: compiled in 5.2 s on device TPU v5 lite
+vae chunk 1/3 0.004 s
+vae chunk 2/3 0.003 s
+vae chunk 3/3 0.001 s
+vae decode 0.009 s
+PASS bf16 kernels [Rust PJRT client]: rel_l2=1.016e-02 max_abs=1.598e-02 tol=2e-02
+PASS f32 kernels [tpu via jax]: rel_l2=1.775e-06 max_abs=1.926e-06 tol=1e-05
+PASS bf16 kernels [tpu via jax]: rel_l2=1.016e-02 max_abs=1.598e-02 tol=2e-02
+[exit 0, 56 s]
+--- FASTVIDEO_TPU_VAE_NUMERICS=exp-poly
+$ FASTVIDEO_TPU_VAE_NUMERICS=exp-poly /opt/fv-venv/bin/python /opt/fv/scripts/check_wan_vae.py --bin /opt/fv/fastvideo --work /opt/fv/out/vae-exp-poly --backend tpu --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+vae: compiled in 17.5 s on device TPU v5 lite
+vae chunk 1/3 0.009 s
+vae chunk 2/3 0.007 s
+vae chunk 3/3 0.003 s
+vae decode 0.019 s
+reference: [3, 9, 32, 48] |x|=40.1605 (/opt/fv/out/vae-exp-poly)
+PASS f32 kernels [Rust PJRT client]: rel_l2=1.046e-06 max_abs=1.246e-06 tol=1e-05
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+vae: compiled in 6.0 s on device TPU v5 lite
+vae chunk 1/3 0.007 s
+vae chunk 2/3 0.003 s
+vae chunk 3/3 0.001 s
+vae decode 0.012 s
+PASS bf16 kernels [Rust PJRT client]: rel_l2=1.023e-02 max_abs=1.596e-02 tol=2e-02
+PASS f32 kernels [tpu via jax]: rel_l2=1.046e-06 max_abs=1.246e-06 tol=1e-05
+PASS bf16 kernels [tpu via jax]: rel_l2=1.023e-02 max_abs=1.596e-02 tol=2e-02
+[exit 0, 60 s]
+
+===== numerics: FastWan VAE, f32 kernels, per form, vs diffusers f32 =====
+$ HF_HUB_ENABLE_HF_TRANSFER=1 /opt/fv-venv/bin/python -c "from huggingface_hub import snapshot_download as s; s('FastVideo/FastWan2.1-T2V-1.3B-Diffusers', allow_patterns=['vae/*'], local_dir='/tmp/fastwan')"
+/opt/fv-venv/lib/python3.12/site-packages/huggingface_hub/constants.py:303: FutureWarning: The `HF_HUB_ENABLE_HF_TRANSFER` environment variable is deprecated as 'hf_transfer' is not used anymore. Please use `HF_XET_HIGH_PERFORMANCE` instead to enable high performance transfer with Xet. Visit <url> for more details.
+  warnings.warn(
+Fetching 2 files:   0%|          | 0/2 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 2 files:  50%|█████     | 1/2 [00:00<00:00,  5.82it/s]Fetching 2 files: 100%|██████████| 2/2 [00:09<00:00,  5.47s/it]Fetching 2 files: 100%|██████████| 2/2 [00:09<00:00,  4.67s/it]
+[exit 0, 10 s]
+$ /opt/fv-venv/bin/python - <<'PY'
+import sys, time, numpy as np, torch
+sys.path.insert(0, '/opt/fv/scripts')
+import run_stablehlo as r
+from diffusers import AutoencoderKLWan
+z = np.random.default_rng(0).standard_normal((16, 5, 60, 104)).astype(np.float32)
+r.write_array('/opt/fv/out/zr', z)
+vae = AutoencoderKLWan.from_pretrained('/tmp/fastwan/vae', torch_dtype=torch.float32).eval()
+mean = torch.tensor(vae.config.latents_mean).view(1, -1, 1, 1, 1)
+std = torch.tensor(vae.config.latents_std).view(1, -1, 1, 1, 1)
+t0 = time.time()
+with torch.no_grad():
+    ref = vae.decode(torch.from_numpy(z)[None] * std + mean, return_dict=False)[0][0].numpy()
+print(f'diffusers cpu decode {time.time() - t0:.0f} s', ref.shape, flush=True)
+r.write_array('/opt/fv/out/ref', ref)
+PY
+diffusers cpu decode 108 s (3, 17, 480, 832)
+[exit 0, 114 s]
+$ FASTVIDEO_TPU_VAE_NUMERICS=none /opt/fv/fastvideo tpu wan-vae --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so --vae /tmp/fastwan --vae-dtype f32 --latents /opt/fv/out/zr --out /opt/fv/out/fr-none-f32
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+vae: compiled in 66.3 s on device TPU v5 lite
+vae chunk 1/5 0.346 s
+vae chunk 2/5 0.978 s
+vae chunk 5/5 0.973 s
+vae decode 4.545 s
+[exit 0, 74 s]
+$ /opt/fv-venv/bin/python /opt/fv/scripts/compare_arrays.py /opt/fv/out/fr-none-f32 /opt/fv/out/ref --label 'FastWan VAE none f32 vs diffusers f32'
+FastWan VAE none f32 vs diffusers f32: rel_l2=1.986e-05 max_abs=8.118e-05 psnr=107.8 dB
+[exit 0, 0 s]
+$ FASTVIDEO_TPU_VAE_NUMERICS=none /opt/fv/fastvideo tpu wan-vae --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so --vae /tmp/fastwan --vae-dtype bf16 --latents /opt/fv/out/zr --out /opt/fv/out/fr-none-bf16
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+vae: compiled in 32.2 s on device TPU v5 lite
+vae chunk 1/5 0.131 s
+vae chunk 2/5 0.301 s
+vae chunk 5/5 0.298 s
+vae decode 1.664 s
+[exit 0, 36 s]
+$ /opt/fv-venv/bin/python /opt/fv/scripts/compare_arrays.py /opt/fv/out/fr-none-bf16 /opt/fv/out/ref --label 'FastWan VAE none bf16 vs diffusers f32'
+FastWan VAE none bf16 vs diffusers f32: rel_l2=3.446e-03 max_abs=1.964e-02 psnr=63.0 dB
+[exit 0, 0 s]
+$ FASTVIDEO_TPU_VAE_NUMERICS=silu-div /opt/fv/fastvideo tpu wan-vae --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so --vae /tmp/fastwan --vae-dtype f32 --latents /opt/fv/out/zr --out /opt/fv/out/fr-silu-div-f32
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+vae: compiled in 66.3 s on device TPU v5 lite
+vae chunk 1/5 0.342 s
+vae chunk 2/5 0.972 s
+vae chunk 5/5 0.968 s
+vae decode 4.511 s
+[exit 0, 73 s]
+$ /opt/fv-venv/bin/python /opt/fv/scripts/compare_arrays.py /opt/fv/out/fr-silu-div-f32 /opt/fv/out/ref --label 'FastWan VAE silu-div f32 vs diffusers f32'
+FastWan VAE silu-div f32 vs diffusers f32: rel_l2=1.596e-06 max_abs=7.004e-06 psnr=129.7 dB
+[exit 0, 0 s]
+$ FASTVIDEO_TPU_VAE_NUMERICS=exp-poly /opt/fv/fastvideo tpu wan-vae --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so --vae /tmp/fastwan --vae-dtype f32 --latents /opt/fv/out/zr --out /opt/fv/out/fr-exp-poly-f32
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+vae: compiled in 69.5 s on device TPU v5 lite
+vae chunk 1/5 0.344 s
+vae chunk 2/5 0.975 s
+vae chunk 5/5 0.971 s
+vae decode 4.523 s
+[exit 0, 76 s]
+$ /opt/fv-venv/bin/python /opt/fv/scripts/compare_arrays.py /opt/fv/out/fr-exp-poly-f32 /opt/fv/out/ref --label 'FastWan VAE exp-poly f32 vs diffusers f32'
+FastWan VAE exp-poly f32 vs diffusers f32: rel_l2=1.359e-06 max_abs=5.439e-06 psnr=131.1 dB
+[exit 0, 0 s]
+done

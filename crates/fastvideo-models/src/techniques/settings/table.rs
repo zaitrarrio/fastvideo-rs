@@ -557,7 +557,7 @@ mod rows {
             "Text encoder from its pre-quantized FP8 tree when one is valid."),
         row("FASTVIDEO_TF32", Layered, Flag, "", Value("1"), Runtime, "ffn_precision", Process,
             "TF32 tensor-core math for f32 GEMMs."),
-        row("FASTVIDEO_TPU_VAE_NUMERICS", Env, Text, "comma-separated `rsqrt-newton`, `silu-div`, `exp-poly` (empty or `none` = none); another word is an error", Unset, Runtime, "tpu", Process,
+        row("FASTVIDEO_TPU_VAE_NUMERICS", Env, Text, "comma-separated `rsqrt-newton`, `silu-div`, `exp-poly`, or `none` (the device's own ops); empty = default; another word is an error", Value("exp-poly"), Runtime, "tpu", Process,
             "Exact forms of the TPU Wan VAE's RMS-norm rsqrt, SiLU and exp (ADR-0025)."),
         row("FASTVIDEO_VAE_CHUNK", Layered, Usize, "at least 1", Value("2"), Wan, "memory", Call,
             "Latent frames per Wan VAE pass."),

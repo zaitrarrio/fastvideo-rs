@@ -120,5 +120,11 @@ I2V / Wan 2.2 MoE, LTX / H3, serving.
   59.6 dB of diffusers f32 (bf16 weights). The Pallas flash kernel brings a
   DiT forward from 7.92 s to 2.42 s and the 3-step denoise from 23.7 s to
   7.2 s; the clip is the same scene as the chunked one (latents rel-L2 2.8e-2,
-  bf16). The tiny VAE in f32 is at 3.2e-5 from diffusers on the TPU (1.4e-6
-  on XLA:CPU, the same through jax): open, the tolerance stays 1e-5.
+  bf16). The tiny VAE in f32 was at 3.2e-5 from diffusers on the TPU (1.4e-6
+  on XLA:CPU): the TPU's f32 `exp` is tens of ulp off, and `x · logistic(x)`
+  compiles to a less exact form inside the decoder. The VAE now builds `exp`
+  from adds, multiplies and exponent bits (`Body::exp_exact`, ≤ 1 ulp) and
+  writes SiLU as `x / (1 + exp(−x))`: tiny VAE 1.05e-6, FastWan VAE in f32
+  1.36e-6 of diffusers (131 dB), same decode time
+  (`docs/runs/2026-12-12-gcp-tpu-v5e-vae-numerics`). The same form may suit
+  the DiT's softmax / GELU and UMT5; not measured there yet.
