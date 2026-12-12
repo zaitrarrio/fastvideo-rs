@@ -1,10 +1,13 @@
 # Google TPU (`fastvideo tpu`)
 
 ADR-0025. A PJRT runtime (dlopen `libtpu.so`) and the Wan 2.1 / FastWan T2V
-DiT as one StableHLO program. Checked on a Cloud TPU v5e-1
-(`docs/runs/2026-12-12-gcp-tpu-v5e-fastwan`: every check passes, FastWan
-1.3B 832×480×81 denoised in 23.7 s); run the checks below on any other
-chip first.
+DiT, UMT5-XXL and the Wan VAE decoder as StableHLO programs. Checked on a
+Cloud TPU v5e-1 (`docs/runs/2026-12-12-gcp-tpu-v5e-fastwan-e2e`): FastWan
+1.3B prompt → mp4 at 832×480×81 with everything on the chip, denoise 7.2 s
+with the Pallas flash kernel (23.7 s chunked), VAE decode 6.6 s at 59.6 dB
+from diffusers. Open: the tiny VAE in f32 is at 3.2e-5 from diffusers on the
+TPU (tolerance 1e-5); every other check passes. Run the checks below on any
+other chip first.
 
 ## On a TPU VM
 
@@ -100,9 +103,16 @@ Other subcommands: `emit-wan-dit` / `emit-umt5` (the program text only),
 
 `scripts/tpu/gcp_run.sh PROJECT BUCKET [ZONE] [HOURS]` runs
 `scripts/tpu/tpu_job.py` on a spot v5e-1 TPU VM (default `us-west4-a`, 3 h
-backstop): `tpu info` / `selftest`, both tiny parity checks on the TPU, then
-FastWan 1.3B from the Hub (UMT5-XXL on the TPU against transformers f32 on
-the VM's CPU, `wan-denoise --prompt` at 832×480×81, diffusers' Wan VAE decode
-to an mp4). Log and results go to `gs://BUCKET/fv-tpu/<run>/`; the VM deletes
-itself when the job ends or the backstop fires, and the script deletes it
-again. gcloud needs TPU Admin + Storage Admin on the project.
+backstop; `FV_TPU_SPOT=0` for on-demand): `tpu info` / `selftest`, the tiny
+DiT (chunked and flash), UMT5 and VAE checks on the TPU, then FastWan 1.3B
+from the Hub (UMT5-XXL on the TPU against transformers f32 on the VM's CPU,
+one DiT forward chunked vs flash, `wan-denoise --prompt --video` both ways,
+the TPU VAE against diffusers on 5 latent frames). Log and results go to
+`gs://BUCKET/fv-tpu/<run>/`; the VM deletes itself when the job ends or the
+backstop fires, and the script deletes it again. gcloud needs TPU Admin +
+Storage Admin on the project. The VM runs as the active gcloud service
+account (`FV_TPU_SA` to choose another): the project's default compute
+account cannot read the bucket or delete the VM. The startup script reports
+its steps as guest attributes (`gcloud compute tpus tpu-vm
+get-guest-attributes NAME --zone Z --query-path fv/`) for when nothing
+reaches the bucket.

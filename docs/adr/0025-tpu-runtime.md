@@ -83,9 +83,9 @@ reference directly.
 
 In: device info, op self-test, the UMT5-XXL text encoder, the Wan 2.1 /
 FastWan T2V DiT forward (1.3B, and the 14B preset's program), the DMD
-loop, prompt → latents (`.f32` dump). Out, as follow-ups: the Wan VAE
-decoder on the TPU (latents are decoded by the CUDA path or diffusers), a
-device-side DMD step, multi-chip
+loop, prompt → latents (`.f32` dump), the Wan 2.1 VAE decoder (prompt →
+mp4, `--video`) and an optional Pallas flash attention kernel
+(`--attn-kernel`). Out, as follow-ups: a device-side DMD step, multi-chip
 sharding (the 14B's bf16 weights, 28 GB, exceed one v5e chip's 16 GB HBM),
 I2V / Wan 2.2 MoE, LTX / H3, serving.
 
@@ -114,3 +114,11 @@ I2V / Wan 2.2 MoE, LTX / H3, serving.
   compile 10.6 s), decoded by diffusers' VAE into a clean clip. The first
   readbacks came back in the device's column-major layout for some
   outputs: every readback now asks for a dense row-major host layout.
+- The whole pipeline on a TPU v5e-1
+  (`docs/runs/2026-12-12-gcp-tpu-v5e-fastwan-e2e`): prompt → mp4 with the Wan
+  VAE decoded on the chip in 6.6 s (diffusers on the host CPU: 494 s), within
+  59.6 dB of diffusers f32 (bf16 weights). The Pallas flash kernel brings a
+  DiT forward from 7.92 s to 2.42 s and the 3-step denoise from 23.7 s to
+  7.2 s; the clip is the same scene as the chunked one (latents rel-L2 2.8e-2,
+  bf16). The tiny VAE in f32 is at 3.2e-5 from diffusers on the TPU (1.4e-6
+  on XLA:CPU, the same through jax): open, the tolerance stays 1e-5.
