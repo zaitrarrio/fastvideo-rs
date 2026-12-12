@@ -1,7 +1,8 @@
 # ADR-0025: A Google TPU runtime (PJRT C API + StableHLO programs)
 
-- Status: Proposed (2026-12-12). Implemented and checked against diffusers
-  on XLA:CPU; **not yet run on a TPU**: the trust gate below is open.
+- Status: Accepted (2026-12-12). Implemented, checked against diffusers on
+  XLA:CPU, and the trust gate passed on a Cloud TPU v5e-1
+  (`docs/runs/2026-12-12-gcp-tpu-v5e-fastwan`).
 - Date: 2026-12-12
 - Decision-id: FVID-2026-12-12-tpu-runtime
 - Source: owner request, 2026-12-12 ("Implement support in fastvideo-rs for
@@ -104,5 +105,12 @@ I2V / Wan 2.2 MoE, LTX / H3, serving.
 - A second numeric path to maintain: changes to the Wan DiT's contract
   (diffusers) must be mirrored in `wan_dit.rs` and keep
   `check_wan_dit.py` green.
-- Open: the first TPU run (it needs a TPU VM in the owner's GCP project,
-  which costs money and is the owner's decision).
+- On a TPU v5e-1 (libtpu 0.0.53.3, PJRT 0.117;
+  `docs/runs/2026-12-12-gcp-tpu-v5e-fastwan`): selftest 5 / 5, the tiny
+  DiT at rel-L2 1.6e-6 (f32) / 3.0e-3 (bf16 weights) and the tiny UMT5 at
+  7.7e-6 / 3.8e-3, identical to jax on the same chip; UMT5-XXL against
+  transformers f32 at rel-L2 6.9e-3 (cosine 0.99998); FastWan 1.3B at
+  832×480×81 from a prompt denoised in 23.7 s (3 DMD steps of 7.9 s,
+  compile 10.6 s), decoded by diffusers' VAE into a clean clip. The first
+  readbacks came back in the device's column-major layout for some
+  outputs: every readback now asks for a dense row-major host layout.

@@ -1,8 +1,10 @@
 # Google TPU (`fastvideo tpu`)
 
 ADR-0025. A PJRT runtime (dlopen `libtpu.so`) and the Wan 2.1 / FastWan T2V
-DiT as one StableHLO program. Not yet run on a TPU: run the checks below on
-the chip first.
+DiT as one StableHLO program. Checked on a Cloud TPU v5e-1
+(`docs/runs/2026-12-12-gcp-tpu-v5e-fastwan`: every check passes, FastWan
+1.3B 832×480×81 denoised in 23.7 s); run the checks below on any other
+chip first.
 
 ## On a TPU VM
 
