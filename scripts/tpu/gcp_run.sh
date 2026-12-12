@@ -48,8 +48,11 @@ gcloud compute tpus tpu-vm create "$NAME" --zone "$ZONE" --project "$PROJECT" \
 echo "VM $NAME in $ZONE; logs at $PREFIX/job.log"
 until gcloud storage ls "$PREFIX/done.txt" >/dev/null 2>&1; do
   sleep 120
-  gcloud compute tpus tpu-vm describe "$NAME" --zone "$ZONE" --project "$PROJECT" \
-    --format='value(state)' 2>/dev/null || { echo "VM gone"; break; }
+  STATE=$(gcloud compute tpus tpu-vm describe "$NAME" --zone "$ZONE" --project "$PROJECT" \
+    --format='value(state)' 2>/dev/null) || { echo "VM gone"; break; }
+  echo "$STATE"
+  # A spot VM that is preempted never comes back: stop waiting.
+  case "$STATE" in PREEMPTED|TERMINATED) echo "VM $STATE"; break ;; esac
 done
 gcloud storage cp "$PREFIX/job.log" "${FV_LOG_DIR:-.}/tpu-job-$RUN.log" || true
 cleanup
