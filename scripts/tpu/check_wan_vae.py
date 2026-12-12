@@ -119,7 +119,10 @@ def main():
     z = run_stablehlo.read_array(os.path.join(work, "latents"), "f32")
     print(f"reference: {list(ref.shape)} |x|={np.linalg.norm(ref):.4f} ({work})")
     vae = os.path.join(work, "vae")
-    cases = [("f32 kernels", "f32", 1e-5), ("bf16 kernels", "bf16", 2e-2)]
+    # f32 at 1e-4: the TPU's f32 exp / rsqrt are approximate (the selftest's
+    # elementwise case: 1.6e-5), and SiLU and RMS norms run in every block.
+    # XLA:CPU gives 1.4e-6; the TPU 3.2e-5, the same through jax and our client.
+    cases = [("f32 kernels", "f32", 1e-4), ("bf16 kernels", "bf16", 2e-2)]
     failed = 0
 
     def report(name, how, got, tol):
