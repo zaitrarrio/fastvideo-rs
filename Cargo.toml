@@ -36,6 +36,9 @@ members = [
     # The lab's gold standards (docs/adr/0009): lab/gold/*.toml types, validation,
     # schema export and the profile-comment lint. CPU only; D1 adds `fv-lab`.
     "crates/fastvideo-lab",
+    # Google TPU runtime (docs/adr/0025): PJRT C API (libtpu, dlopen) +
+    # StableHLO programs. No CUDA; builds everywhere.
+    "crates/fastvideo-tpu",
 ]
 
 [workspace.package]
@@ -119,6 +122,7 @@ fastvideo-autoscale = { path = "crates/fastvideo-autoscale" }
 fastvideo-dispatch-proto = { path = "crates/fastvideo-dispatch-proto" }
 fastvideo-manifest = { path = "crates/fastvideo-manifest" }
 fastvideo-lab = { path = "crates/fastvideo-lab" }
+fastvideo-tpu = { path = "crates/fastvideo-tpu" }
 
 # ---- fastvideo-manifest (docs/adr/0005..0007) --------------------------------
 blake3 = "1"
