@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run scripts/tpu/tpu_job.py on a spot Cloud TPU v5e VM and delete it after.
+# Run scripts/tpu/tpu_job.py on a Cloud TPU v5e VM (spot unless FV_TPU_SPOT=0) and delete it after.
 #
 #   scripts/tpu/gcp_run.sh PROJECT BUCKET [ZONE] [HOURS]
 #
@@ -13,7 +13,7 @@
 # script deletes it again when the log says done (or on Ctrl-C).
 set -euo pipefail
 PROJECT=${1:?project}; BUCKET=${2:?bucket}; ZONE=${3:-us-west4-a}; HOURS=${4:-3}
-TYPE=${FV_TPU_TYPE:-v5litepod-1}; RUNTIME=${FV_TPU_RUNTIME:-v2-alpha-tpuv5-lite}
+SPOT=${FV_TPU_SPOT:-1}; TYPE=${FV_TPU_TYPE:-v5litepod-1}; RUNTIME=${FV_TPU_RUNTIME:-v2-alpha-tpuv5-lite}
 RUN=$(date -u +%Y%m%d-%H%M%S); NAME=fv-tpu-$RUN; PREFIX=gs://$BUCKET/fv-tpu/$RUN
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 BIN=${FV_BIN:-$ROOT/target/x86_64-unknown-linux-gnu/release/fastvideo}
@@ -29,6 +29,7 @@ ZONE=$ZONE; NAME=$NAME; PREFIX=$PREFIX; PROJECT=$PROJECT
 die() { gcloud compute tpus tpu-vm delete \$NAME --zone \$ZONE --project \$PROJECT --quiet --async; }
 ( sleep $((HOURS * 3600)); die ) &
 mkdir -p /opt/fv && cd /opt/fv
+echo "started \$(date -u +%FT%TZ)" > started.txt; gcloud storage cp started.txt "\$PREFIX/started.txt"
 gcloud storage cp "\$PREFIX/fastvideo" . && chmod +x fastvideo
 mkdir -p scripts && gcloud storage cp "\$PREFIX/scripts/*" scripts/
 ( while sleep 60; do gcloud storage cp /opt/fv/job.log "\$PREFIX/job.log" -q; done ) &
@@ -43,7 +44,7 @@ STARTUP_EOF
 cleanup() { gcloud compute tpus tpu-vm delete "$NAME" --zone "$ZONE" --project "$PROJECT" --quiet --async || true; }
 trap cleanup INT TERM
 gcloud compute tpus tpu-vm create "$NAME" --zone "$ZONE" --project "$PROJECT" \
-  --accelerator-type "$TYPE" --version "$RUNTIME" --spot --scopes https://www.googleapis.com/auth/cloud-platform \
+  --accelerator-type "$TYPE" --version "$RUNTIME" $([ "$SPOT" = 0 ] || echo --spot) --scopes https://www.googleapis.com/auth/cloud-platform \
   --metadata-from-file startup-script="$STARTUP"
 echo "VM $NAME in $ZONE; logs at $PREFIX/job.log"
 until gcloud storage ls "$PREFIX/done.txt" >/dev/null 2>&1; do
