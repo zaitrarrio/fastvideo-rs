@@ -26,15 +26,22 @@ STARTUP=$(mktemp)
 cat > "$STARTUP" <<STARTUP_EOF
 #!/bin/bash
 ZONE=$ZONE; NAME=$NAME; PREFIX=$PREFIX; PROJECT=$PROJECT
+exec > /var/log/fv-startup.log 2>&1; set -x
+# Progress goes to guest attributes too (namespace fv): readable through the
+# TPU API (get-guest-attributes) when nothing reaches the bucket.
+ga() { curl -s -m 10 -X PUT --data "\$2" -H "Metadata-Flavor: Google" \
+  "http://metadata.google.internal/computeMetadata/v1/instance/guest-attributes/fv/\$1" >/dev/null; }
+( while sleep 30; do ga log "\$(tail -c 1500 /var/log/fv-startup.log)"; done ) &
+ga stage "start \$(date -u +%T) user=\$(id -un) gcloud=\$(command -v gcloud)"
 die() { gcloud compute tpus tpu-vm delete \$NAME --zone \$ZONE --project \$PROJECT --quiet --async; }
 ( sleep $((HOURS * 3600)); die ) &
 mkdir -p /opt/fv && cd /opt/fv
-echo "started \$(date -u +%FT%TZ)" > started.txt; gcloud storage cp started.txt "\$PREFIX/started.txt"
+echo "started \$(date -u +%FT%TZ)" > started.txt; gcloud storage cp started.txt "\$PREFIX/started.txt"; ga stage "marker rc=\$?"
 gcloud storage cp "\$PREFIX/fastvideo" . && chmod +x fastvideo
-mkdir -p scripts && gcloud storage cp "\$PREFIX/scripts/*" scripts/
+mkdir -p scripts && gcloud storage cp "\$PREFIX/scripts/*" scripts/; ga stage "fetched rc=\$?"
 ( while sleep 60; do gcloud storage cp /opt/fv/job.log "\$PREFIX/job.log" -q; done ) &
 FV_BIN=/opt/fv/fastvideo FV_SCRIPTS=/opt/fv/scripts FV_OUT=/opt/fv/out \
-  timeout $((HOURS * 3600 - 600)) python3 -u scripts/tpu_job.py > job.log 2>&1
+  timeout $((HOURS * 3600 - 600)) python3 -u scripts/tpu_job.py > job.log 2>&1; ga stage "job rc=\$?"
 gcloud storage cp job.log "\$PREFIX/job.log"
 gcloud storage cp -r out "\$PREFIX/out" --exclude '.*\.(f32|bf16)$|.*/weights/.*'
 echo finished > done.txt; gcloud storage cp done.txt "\$PREFIX/done.txt"
