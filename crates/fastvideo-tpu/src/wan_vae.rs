@@ -396,7 +396,10 @@ impl Numerics {
     }
 
     pub fn from_env() -> std::result::Result<Self, String> {
-        Self::parse(&std::env::var("FASTVIDEO_TPU_VAE_NUMERICS").unwrap_or_default())
+        // A row of fastvideo-models' settings table (this crate does not
+        // depend on it, like FASTVIDEO_PJRT_PLUGIN).
+        const VAR: &str = "FASTVIDEO_TPU_VAE_NUMERICS";
+        Self::parse(&std::env::var(VAR).unwrap_or_default())
     }
 }
 
