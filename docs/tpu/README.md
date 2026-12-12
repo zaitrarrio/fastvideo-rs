@@ -55,8 +55,41 @@ Or from precomputed UMT5 embeddings (`[n, 4096]` f32 dump, see
 `crates/fastvideo-tpu/src/io.rs`) with `--text prompt_embeds`; `fastvideo
 tpu umt5 --text-encoder DIR --prompt … --out prompt_embeds` writes them.
 
-Writes `latents.f32` + `latents.shape` (`[16, 21, 60, 104]`), to be decoded
-by the Wan VAE (CUDA path or diffusers).
+Writes `latents.f32` + `latents.shape` (`[16, 21, 60, 104]`). Add
+`--video out.mp4` to decode them on the TPU as well (the model root's `vae/`,
+or `--vae DIR`; ffmpeg with libx264, `--ffmpeg PATH`): prompt to mp4 on the
+device. `fastvideo tpu wan-vae --vae DIR --latents PREFIX --video out.mp4`
+decodes saved latents.
+
+## The Wan VAE decoder
+
+Two StableHLO programs, the first latent frame and every later one, fed one
+latent frame at a time; every causal convolution's cache (its last two input
+frames) stays on the device between calls, as diffusers' `feat_cache`. The
+kernels are bf16 by default (`--vae-dtype f32` for the reference),
+activations f32, frames clamped to [-1, 1]. Wan 2.1's VAE only (Wan 2.2's
+residual decoder is refused).
+
+```bash
+python3 scripts/tpu/check_wan_vae.py --bin target/release/fastvideo --work /tmp/vae-check --backend tpu --plugin "$PLUGIN"
+```
+
+## Flash attention
+
+The DiT's chunked softmax is bound by its f32 score traffic. `--attn-kernel
+FILE` (on `wan-dit`, `export-wan-dit`, `wan-denoise`) runs self-attention
+through jax's Pallas TPU flash kernel instead, lowered to StableHLO and
+spliced into the program:
+
+```bash
+python3 scripts/tpu/make_flash_attention.py --heads 12 --seq 32768 --head-dim 128 --scale-dim 128 --out flash.mlir
+```
+
+Tokens are padded to a multiple of 512 (pad tokens get their own segment
+id), heads to 128 lanes; the error message names the shapes a program needs.
+Lower it with the jax that matches the libtpu running it (the Mosaic body is
+versioned). TPU only: XLA:CPU cannot run it. `check_wan_dit.py
+--attn-kernel` adds it as a case.
 
 Other subcommands: `emit-wan-dit` / `emit-umt5` (the program text only),
 `export-umt5`,
