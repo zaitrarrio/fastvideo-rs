@@ -225,6 +225,18 @@ impl Body {
         )
     }
 
+    /// `stablehlo.iota` along `dim`.
+    pub fn iota(&mut self, elem: Elem, dims: &[i64], dim: usize) -> Val {
+        let ty = Ty::new(elem, dims);
+        self.op(
+            &format!(
+                "\"stablehlo.iota\"() {{iota_dimension = {dim} : i64}} : () -> {}",
+                ty.mlir()
+            ),
+            ty,
+        )
+    }
+
     // ---- elementwise -----------------------------------------------------
 
     fn binary(&mut self, op: &str, a: &Val, b: &Val) -> Val {
@@ -246,6 +258,18 @@ impl Body {
     }
     pub fn max(&mut self, a: &Val, b: &Val) -> Val {
         self.binary("maximum", a, b)
+    }
+    pub fn min(&mut self, a: &Val, b: &Val) -> Val {
+        self.binary("minimum", a, b)
+    }
+
+    /// `min(max(a, lo), hi)` for scalar bounds.
+    pub fn clamp_scalar(&mut self, a: &Val, lo: f32, hi: f32) -> Val {
+        let dims = a.dims().to_vec();
+        let l = self.splat_elem(lo, a.elem(), &dims);
+        let h = self.splat_elem(hi, a.elem(), &dims);
+        let m = self.max(a, &l);
+        self.min(&m, &h)
     }
 
     fn unary(&mut self, op: &str, a: &Val) -> Val {
@@ -499,6 +523,48 @@ impl Body {
         self.generic("dot_general", &[lhs, rhs], &attrs, Ty::new(out, &dims))
     }
 
+    /// A 3-D convolution in PyTorch's layout: `x` is `[N, Cin, D, H, W]`,
+    /// `w` is `[Cout, Cin, kD, kH, kW]` (cross-correlation, stride 1, no
+    /// dilation), `pad` is `[(lo, hi); 3]` zero padding per spatial axis.
+    /// The output is `[N, Cout, D', H', W']` in element type `out` (f32
+    /// accumulation from bf16 operands, as `dot_general`).
+    pub fn conv3d(
+        &mut self,
+        x: &Val,
+        w: &Val,
+        pad: [(i64, i64); 3],
+        out: Elem,
+        precision: Precision,
+    ) -> Val {
+        assert_eq!(x.elem(), w.elem(), "conv3d operand types");
+        assert_eq!(x.ty.rank(), 5, "conv3d input rank");
+        assert_eq!(w.ty.rank(), 5, "conv3d kernel rank");
+        assert_eq!(
+            x.dims()[1],
+            w.dims()[1],
+            "conv3d channels {:?} x {:?}",
+            x.dims(),
+            w.dims()
+        );
+        let mut dims = vec![x.dims()[0], w.dims()[0]];
+        for (i, &(lo, hi)) in pad.iter().enumerate() {
+            let o = x.dims()[2 + i] + lo + hi - w.dims()[2 + i] + 1;
+            assert!(o > 0, "conv3d: empty output on axis {i}");
+            dims.push(o);
+        }
+        let p = precision.mlir();
+        let attrs = format!(
+            "batch_group_count = 1 : i64, \
+             dimension_numbers = #stablehlo.conv<[b, f, 0, 1, 2]x[o, i, 0, 1, 2]->[b, f, 0, 1, 2]>, \
+             feature_group_count = 1 : i64, \
+             padding = dense<[[{}, {}], [{}, {}], [{}, {}]]> : tensor<3x2xi64>, \
+             precision_config = [#stablehlo<precision {p}>, #stablehlo<precision {p}>], \
+             rhs_dilation = array<i64: 1, 1, 1>, window_strides = array<i64: 1, 1, 1>",
+            pad[0].0, pad[0].1, pad[1].0, pad[1].1, pad[2].0, pad[2].1
+        );
+        self.generic("convolution", &[x, w], &attrs, Ty::new(out, &dims))
+    }
+
     fn reduce(&mut self, a: &Val, axes: &[i64], op: &str, init: f32) -> Val {
         let init_v = self.splat_elem(init, a.elem(), &[]);
         let dims: Vec<i64> = a
@@ -748,6 +814,23 @@ mod tests {
             Precision::Highest,
         );
         assert_eq!(c.dims(), &[4, 5, 7]);
+    }
+
+    #[test]
+    fn conv3d_shape_and_text() {
+        let mut f = Func::new("main", true);
+        let x = f.param(Ty::f32(&[1, 4, 5, 6, 7]));
+        let w = f.param(Ty::f32(&[8, 4, 3, 3, 3]));
+        let y = f.body.conv3d(
+            &x,
+            &w,
+            [(0, 0), (1, 1), (1, 1)],
+            Elem::F32,
+            Precision::Highest,
+        );
+        assert_eq!(y.dims(), &[1, 8, 3, 6, 7]);
+        let text = f.finish(&[&y]);
+        assert!(text.contains("tensor<3x2xi64>"));
     }
 
     #[test]

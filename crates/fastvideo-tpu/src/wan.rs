@@ -50,7 +50,7 @@ impl HostArray {
         }
     }
 
-    fn upload(&self, client: &Client, device: &Device) -> Result<Buffer> {
+    pub(crate) fn upload(&self, client: &Client, device: &Device) -> Result<Buffer> {
         let dims: Vec<i64> = self.dims.iter().map(|&d| d as i64).collect();
         Ok(match &self.data {
             HostData::F32(v) => client.upload_f32(v, &dims, device)?,

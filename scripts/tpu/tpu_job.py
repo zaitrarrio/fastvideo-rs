@@ -5,13 +5,18 @@ Expects the `fastvideo` binary at $FV_BIN and scripts/tpu at $FV_SCRIPTS;
 writes everything under $FV_OUT (default /tmp/fv-out). Stages:
 
 1. `fastvideo tpu info` / `selftest`: libtpu through the Rust PJRT client.
-2. Tiny parity on the TPU: check_wan_dit.py and check_umt5.py build their
-   references with torch on the CPU (diffusers / transformers), then run the
-   Rust PJRT client and jax on the TPU.
+2. Tiny parity on the TPU: check_wan_dit.py (with the flash-attention
+   kernel), check_umt5.py and check_wan_vae.py build their references with
+   torch on the CPU (diffusers / transformers), then run the Rust PJRT
+   client and jax on the TPU.
 3. Real weights (FastVideo/FastWan2.1-T2V-1.3B-Diffusers from the Hub):
    a. UMT5-XXL on the TPU against transformers on the CPU (f32), one prompt;
-   b. prompt -> latents on the TPU (`wan-denoise --prompt`, 832x480x81);
-   c. the latents decoded by diffusers' Wan VAE on the CPU into an mp4.
+   b. one DiT forward at 832x480x81, chunked attention against the flash
+      kernel (time and rel-L2);
+   c. prompt -> mp4 on the TPU (`wan-denoise --prompt --video`: UMT5, DiT,
+      VAE), chunked attention, then the flash kernel;
+   d. the first 5 latent frames decoded by diffusers' Wan VAE on the CPU
+      against the TPU decode.
 
 Each stage runs even if an earlier one failed; the log says which passed.
 """
@@ -61,9 +66,17 @@ print("\n===== 1. info + selftest (Rust PJRT client) =====", flush=True)
 sh(f"{B} tpu info --plugin {plugin}", timeout=900)
 sh(f"{B} tpu selftest --plugin {plugin}", timeout=900)
 
+FFMPEG = subprocess.run([PY, "-c", "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"],
+                        capture_output=True, text=True).stdout.strip() or "ffmpeg"
+print("ffmpeg:", FFMPEG, flush=True)
+
 print("\n===== 2. tiny parity on the TPU =====", flush=True)
-sh(f"{PY} {SCRIPTS}/check_wan_dit.py --bin {B} --work {W}/wan --backend tpu --plugin {plugin}", timeout=1800)
+sh(f"{PY} {SCRIPTS}/make_flash_attention.py --heads 2 --seq 512 --head-dim 128 --scale-dim 12 "
+   f"--out {W}/flash-tiny.mlir", timeout=600)
+sh(f"{PY} {SCRIPTS}/check_wan_dit.py --bin {B} --work {W}/wan --backend tpu --plugin {plugin} "
+   f"--attn-kernel {W}/flash-tiny.mlir", timeout=1800)
 sh(f"{PY} {SCRIPTS}/check_umt5.py --bin {B} --work {W}/umt5 --backend tpu --plugin {plugin}", timeout=1800)
+sh(f"{PY} {SCRIPTS}/check_wan_vae.py --bin {B} --work {W}/vae --backend tpu --plugin {plugin}", timeout=1800)
 
 print("\n===== 3. real weights: FastWan 1.3B =====", flush=True)
 rc = sh(f"HF_HUB_ENABLE_HF_TRANSFER=1 {PY} -c \"from huggingface_hub import snapshot_download as s; "
@@ -95,30 +108,52 @@ rel = np.linalg.norm(a - b) / np.linalg.norm(b)
 cos = (a * b).sum() / np.linalg.norm(a) / np.linalg.norm(b)
 print(f'UMT5-XXL TPU (bf16 weights) vs transformers f32: rel_l2={{rel:.3e}} cos={{cos:.6f}} max_abs={{np.abs(a - b).max():.3e}}')
 PY""", timeout=3600)
-    print("\n--- 3b. prompt -> latents on the TPU ---", flush=True)
-    sh(f"{B} tpu wan-denoise --plugin {plugin} --transformer {M} --prompt \"$(cat {W}/prompt.txt)\" "
-       f"--seed 1024 --out {W}/latents", timeout=3600)
-    sh(f"{PY} -c \"import numpy as np; z=np.fromfile('{W}/latents.f32','<f4'); "
-       "print('latents', z.size, 'finite', bool(np.isfinite(z).all()), 'mean', z.mean(), 'std', z.std())\"")
-    print("\n--- 3c. decode with diffusers' Wan VAE (CPU) ---", flush=True)
+    print("\n--- 3b. one DiT forward: chunked attention vs the flash kernel ---", flush=True)
+    sh(f"{PY} {SCRIPTS}/make_flash_attention.py --heads 12 --seq 32768 --head-dim 128 --scale-dim 128 "
+       f"--out {W}/flash.mlir", timeout=600)
+    sh(f"{PY} -c \"import numpy as np, sys; sys.path.insert(0, '{SCRIPTS}'); import run_stablehlo as r; "
+       f"r.write_array('{W}/latent0', np.random.default_rng(0).standard_normal((16, 21, 60, 104)).astype('f4'))\"")
+    for tag, extra in (("chunked", ""), ("flash", f"--attn-kernel {W}/flash.mlir")):
+        sh(f"{B} tpu wan-dit --plugin {plugin} --transformer {M} --latent {W}/latent0 --t 1000 "
+           f"--text {W}/umt5_tpu {extra} --out {W}/v_{tag}", timeout=1800)
+    sh(f"{PY} -c \"import numpy as np, sys; sys.path.insert(0, '{SCRIPTS}'); import run_stablehlo as r; "
+       f"a=r.read_array('{W}/v_flash','f32'); b=r.read_array('{W}/v_chunked','f32'); "
+       f"print('DiT forward flash vs chunked: rel_l2=%.3e max_abs=%.3e' % "
+       f"(np.linalg.norm(a-b)/np.linalg.norm(b), np.abs(a-b).max()))\"")
+
+    print("\n--- 3c. prompt -> mp4 on the TPU (UMT5, DiT, VAE) ---", flush=True)
+    for tag, extra in (("chunked", ""), ("flash", f"--attn-kernel {W}/flash.mlir")):
+        sh(f"{B} tpu wan-denoise --plugin {plugin} --transformer {M} --prompt \"$(cat {W}/prompt.txt)\" "
+           f"--seed 1024 {extra} --out {W}/latents_{tag} --video {W}/fastwan_tpu_{tag}.mp4 "
+           f"--ffmpeg {FFMPEG}", timeout=3600)
+    sh(f"{PY} -c \"import numpy as np, sys; sys.path.insert(0, '{SCRIPTS}'); import run_stablehlo as r; "
+       f"a=r.read_array('{W}/latents_flash','f32'); b=r.read_array('{W}/latents_chunked','f32'); "
+       f"print('latents flash vs chunked: rel_l2=%.3e' % (np.linalg.norm(a-b)/np.linalg.norm(b)))\"")
+
+    print("\n--- 3d. TPU VAE vs diffusers (CPU, f32), first 5 latent frames ---", flush=True)
+    sh(f"{B} tpu wan-vae --plugin {plugin} --vae {M} --latents {W}/latents_chunked "
+       f"--out {W}/frames_tpu", timeout=1800)
     sh(f"""{PY} - <<'PY'
-import numpy as np, torch, time, imageio
+import sys, time, numpy as np, torch, imageio
+sys.path.insert(0, '{SCRIPTS}')
+import run_stablehlo as r
 from diffusers import AutoencoderKLWan
-from diffusers.utils import export_to_video
-shape = [int(x) for x in open('{W}/latents.shape').read().split()]
-z = torch.from_numpy(np.fromfile('{W}/latents.f32', '<f4').reshape(shape))[None]
+z = torch.from_numpy(r.read_array('{W}/latents_chunked', 'f32'))[None, :, :5]
 vae = AutoencoderKLWan.from_pretrained('{M}/vae', torch_dtype=torch.float32).eval()
 mean = torch.tensor(vae.config.latents_mean).view(1, -1, 1, 1, 1)
-std = 1.0 / torch.tensor(vae.config.latents_std).view(1, -1, 1, 1, 1)
+std = torch.tensor(vae.config.latents_std).view(1, -1, 1, 1, 1)
 t0 = time.time()
 with torch.no_grad():
-    video = vae.decode(z / std + mean, return_dict=False)[0]
-print(f'vae decode {{time.time() - t0:.0f}} s', tuple(video.shape))
-v = ((video[0].permute(1, 2, 3, 0).clamp(-1, 1) + 1) / 2).numpy()
-export_to_video(list(v), '{W}/fastwan_tpu.mp4', fps=16)
+    ref = vae.decode(z * std + mean, return_dict=False)[0][0].numpy()
+print(f'diffusers cpu decode of 5 latent frames {{time.time() - t0:.0f}} s', ref.shape)
+tpu = r.read_array('{W}/frames_tpu', 'f32')[:, :ref.shape[1]]
+d = tpu - ref
+psnr = 10 * np.log10(4.0 / np.mean(d * d))
+print(f'VAE TPU (bf16 kernels) vs diffusers f32: rel_l2={{np.linalg.norm(d) / np.linalg.norm(ref):.3e}} '
+      f'max_abs={{np.abs(d).max():.3e}} psnr={{psnr:.1f}} dB')
+v = r.read_array('{W}/frames_tpu', 'f32')
 for i in (0, 40, 80):
-    imageio.imwrite(f'{W}/frame_{{i:02d}}.png', (v[i] * 255).round().astype('uint8'))
-print('wrote fastwan_tpu.mp4')
-PY""", timeout=5400)
+    imageio.imwrite(f'{W}/frame_{{i:02d}}.png', ((v[:, i].transpose(1, 2, 0) + 1) * 127.5).round().clip(0, 255).astype('uint8'))
+PY""", timeout=3600)
 sh(f"ls -la {W}")
 print("done", flush=True)

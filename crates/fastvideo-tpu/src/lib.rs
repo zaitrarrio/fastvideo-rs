@@ -24,4 +24,5 @@ pub mod shlo;
 pub mod umt5;
 pub mod wan;
 pub mod wan_dit;
+pub mod wan_vae;
 pub mod weights;

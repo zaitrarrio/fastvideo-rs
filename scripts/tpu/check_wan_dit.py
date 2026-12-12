@@ -20,9 +20,13 @@ With `--reuse`, the reference of an earlier run in `--work` is read back
 (`ref.f32`, `t.txt`, `transformer/`), so no torch or diffusers is needed: build
 the work directory on any machine, copy it to the TPU VM.
 
+With `--attn-kernel`, a fourth case runs self-attention through the spliced
+Pallas flash kernel (bf16 weights); it needs a TPU (`--backend tpu`).
+
 Usage:
   check_wan_dit.py --bin target/release/fastvideo [--backend cpu|tpu]
                    [--plugin /path/libtpu.so] [--work DIR] [--reuse] [--no-jax]
+                   [--attn-kernel FILE]
 
 Needs torch (CPU), diffusers 0.43.0, safetensors, jax 0.12.1, ml_dtypes.
 """
@@ -108,6 +112,10 @@ def main():
     ap.add_argument("--work", default=None)
     ap.add_argument("--reuse", action="store_true", help="read the reference from --work")
     ap.add_argument("--no-jax", action="store_true", help="only the Rust PJRT client")
+    ap.add_argument("--attn-kernel", default=None,
+                    help="also check the flash-attention path with this kernel "
+                         "(make_flash_attention.py --heads 2 --seq 512 --head-dim 128 "
+                         "--scale-dim 12; TPU only)")
     a = ap.parse_args()
     if a.reuse and not a.work:
         ap.error("--reuse needs --work")
@@ -120,6 +128,9 @@ def main():
         ("f32 one chunk", ["--weights-dtype", "f32", "--attn-chunk", "4096"], 1e-5),
         ("bf16 weights", ["--weights-dtype", "bf16", "--attn-chunk", "20"], 2e-2),
     ]
+    if a.attn_kernel:
+        cases.append(("bf16 flash", ["--weights-dtype", "bf16", "--attn-kernel", a.attn_kernel],
+                      2e-2))
     failed = 0
     common = [
         "--transformer", work, "--latent", os.path.join(work, "latent"),
