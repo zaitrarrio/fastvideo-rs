@@ -467,6 +467,8 @@ mod rows {
             "`0` drops PISA's first-order term."),
         row("FASTVIDEO_PISA_KERNEL", Layered, Keyword, "", Value("fused"), Runtime, "kernel_choice", Call,
             "`legacy` runs the unfused PISA kernel."),
+        row("FASTVIDEO_PJRT_PLUGIN", Env, Text, "a file path (empty = unset)", Computed("`TPU_LIBRARY_PATH`, else the Python `libtpu` package's `libtpu.so`"), Runtime, "tpu", Process,
+            "PJRT plugin `fastvideo tpu` loads (`--plugin` wins; ADR-0025)."),
         row("FASTVIDEO_PLUG_ROOT", Env, Text, "a directory", Computed("`<base_root>/../longlive-plug`"), Wan, "lora", Load,
             "Where LongLive-Plug adapters live."),
         row("FASTVIDEO_PNG", Env, Text, "`inline`, `off` / `0` / `none`, else deferred (trimmed, any case)", Value("deferred"), Runtime, "io", Request,
