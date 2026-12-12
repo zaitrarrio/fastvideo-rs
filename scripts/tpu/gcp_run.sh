@@ -11,8 +11,13 @@
 # the job, writes job.log / results to the same prefix and deletes the VM
 # itself; a `sleep HOURS` backstop on the VM deletes it regardless, and this
 # script deletes it again when the log says done (or on Ctrl-C).
+# FV_TPU_SA names the VM's service account (it needs the bucket and
+# tpu.nodes.get / delete on its own node; a new project's default compute
+# account may have no roles, and then the VM can neither log nor delete
+# itself). Spot capacity comes and goes per zone: try another on a
+# capacity error.
 set -euo pipefail
-PROJECT=${1:?project}; BUCKET=${2:?bucket}; ZONE=${3:-us-west4-a}; HOURS=${4:-3}
+PROJECT=${1:?project}; BUCKET=${2:?bucket}; ZONE=${3:-us-east1-c}; HOURS=${4:-3}
 TYPE=${FV_TPU_TYPE:-v5litepod-1}; RUNTIME=${FV_TPU_RUNTIME:-v2-alpha-tpuv5-lite}
 RUN=$(date -u +%Y%m%d-%H%M%S); NAME=fv-tpu-$RUN; PREFIX=gs://$BUCKET/fv-tpu/$RUN
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -44,6 +49,7 @@ cleanup() { gcloud compute tpus tpu-vm delete "$NAME" --zone "$ZONE" --project "
 trap cleanup INT TERM
 gcloud compute tpus tpu-vm create "$NAME" --zone "$ZONE" --project "$PROJECT" \
   --accelerator-type "$TYPE" --version "$RUNTIME" --spot --scopes https://www.googleapis.com/auth/cloud-platform \
+  ${FV_TPU_SA:+--service-account "$FV_TPU_SA"} \
   --metadata-from-file startup-script="$STARTUP"
 echo "VM $NAME in $ZONE; logs at $PREFIX/job.log"
 until gcloud storage ls "$PREFIX/done.txt" >/dev/null 2>&1; do

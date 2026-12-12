@@ -1,7 +1,8 @@
 # ADR-0025: A Google TPU runtime (PJRT C API + StableHLO programs)
 
 - Status: Proposed (2026-12-12). Implemented and checked against diffusers
-  on XLA:CPU; **not yet run on a TPU**: the trust gate below is open.
+  on XLA:CPU and on a Cloud TPU v5e-1 (2026-12-12,
+  `docs/tpu/runs/2026-12-12-gcp-v5e-first-run`): the trust gate passed there.
 - Date: 2026-12-12
 - Decision-id: FVID-2026-12-12-tpu-runtime
 - Source: owner request, 2026-12-12 ("Implement support in fastvideo-rs for
@@ -104,5 +105,17 @@ I2V / Wan 2.2 MoE, LTX / H3, serving.
 - A second numeric path to maintain: changes to the Wan DiT's contract
   (diffusers) must be mirrored in `wan_dit.rs` and keep
   `check_wan_dit.py` green.
-- Open: the first TPU run (it needs a TPU VM in the owner's GCP project,
-  which costs money and is the owner's decision).
+- On a TPU (v5e-1 spot, libtpu 0.0.53.3, PJRT 0.117;
+  `docs/tpu/runs/2026-12-12-gcp-v5e-first-run`): selftest 5 / 5; the tiny
+  Wan DiT at rel-L2 1.6e-6 (f32) / 3.0e-3 (bf16 weights) and the tiny
+  UMT5 at 7.7e-6 / 3.8e-3, the Rust PJRT client and jax identical; UMT5-XXL
+  on real weights (bf16) against transformers f32 at rel-L2 6.9e-3, cosine
+  0.999976; FastWan 1.3B from a prompt at 832×480×81 a clean clip, DMD
+  steps 7.9 s each (denoise 23.7 s), the DiT program compiling in 10.6 s.
+- Read buffers back with an explicit row-major host layout: with none,
+  PJRT copies in the device layout, which the TPU picks column-major for
+  some outputs (a transposed dot, a `[160, 32]` UMT5 output came back
+  scrambled while jax read them right).
+- The TPU VM image's own libtpu 0.0.17 (PJRT 0.69) refused the StableHLO
+  text; the job runs the current libtpu from `jax[tpu]` in a Python 3.12
+  venv. Older plugins are not supported.

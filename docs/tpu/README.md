@@ -1,8 +1,9 @@
 # Google TPU (`fastvideo tpu`)
 
 ADR-0025. A PJRT runtime (dlopen `libtpu.so`) and the Wan 2.1 / FastWan T2V
-DiT as one StableHLO program. Not yet run on a TPU: run the checks below on
-the chip first.
+DiT as one StableHLO program. Checked on a Cloud TPU v5e-1 with libtpu
+0.0.53.3 (`runs/2026-12-12-gcp-v5e-first-run`); use a current libtpu
+(`pip install 'jax[tpu]'` in Python ≥ 3.11), not a TPU VM image's own.
 
 ## On a TPU VM
 
@@ -64,7 +65,7 @@ Other subcommands: `emit-wan-dit` / `emit-umt5` (the program text only),
 ## Running on Cloud TPU
 
 `scripts/tpu/gcp_run.sh PROJECT BUCKET [ZONE] [HOURS]` runs
-`scripts/tpu/tpu_job.py` on a spot v5e-1 TPU VM (default `us-west4-a`, 3 h
+`scripts/tpu/tpu_job.py` on a spot v5e-1 TPU VM (default `us-east1-c`, 3 h
 backstop): `tpu info` / `selftest`, both tiny parity checks on the TPU, then
 FastWan 1.3B from the Hub (UMT5-XXL on the TPU against transformers f32 on
 the VM's CPU, `wan-denoise --prompt` at 832×480×81, diffusers' Wan VAE decode
