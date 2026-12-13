@@ -206,7 +206,9 @@ FV_GCP_BUDGET_USD=10 fv-deploy up --kind tpu --family wan --preset fastwan-tpu -
 ```
 
 (`LIBOPUS_STATIC=1 LIBOPUS_NO_PKG=1` for the build where the host's libopus
-is not static: the TPU VM image has no libopus.) It creates a firewall rule
+is not static: the TPU VM image has no libopus; audiopus-sys does not rerun
+for these variables, so remove `target/<triple>/release/build/audiopus_sys`
+first if it was built without them.) It creates a firewall rule
 for port 8000 from `--source-cidr` (default: this machine's addresses) and a
 v6e-1 node in `europe-west4-a` (`--tpu-zone`, EU zones only; `--gpu
 v5litepod-1` for a v5e, whose 16 GB also hold the bf16 models), running as

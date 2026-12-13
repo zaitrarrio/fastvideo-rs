@@ -475,7 +475,14 @@ impl<'a> GcpApi<'a> {
                 }
                 return Ok(());
             }
-            cur = self.ok(Method::Post, &format!("{link}/wait"), None, what)?;
+            // An empty JSON body: Google answers a bodiless POST with 411
+            // (Length Required).
+            cur = self.ok(
+                Method::Post,
+                &format!("{link}/wait"),
+                Some(&json!({})),
+                what,
+            )?;
         }
         Err(ProviderError::Transport {
             what: what.to_owned(),
