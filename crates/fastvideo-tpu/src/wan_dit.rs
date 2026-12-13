@@ -46,6 +46,70 @@ pub struct DitProgram {
     pub precision: Precision,
     /// Query rows per attention chunk.
     pub attn_chunk: usize,
+    /// Self-attention through a fused Pallas flash-attention kernel
+    /// (`scripts/tpu/make_flash_attention.py`) instead of the chunk loop.
+    pub flash: Option<FlashKernel>,
+}
+
+/// Block size of the flash kernel's query / key tiles: the token count is
+/// padded to a multiple of it (pad keys masked by segment ids).
+pub const FLASH_BLOCK: usize = 512;
+
+/// A TPU flash-attention kernel lowered by jax (a `tpu_custom_call` with a
+/// serialized Mosaic body), spliced into the module as the private function
+/// `@fv_flash_attn(q, k, v [H, Sp, Dp] bf16, seg [Sp] i32) -> [H, Sp, Dp]
+/// bf16` with `sm_scale = 1/√D` of the real head width. Runs on a TPU only
+/// (XLA:CPU has no Mosaic).
+#[derive(Debug, Clone)]
+pub struct FlashKernel {
+    /// The function texts (`fv_flash_attn` and its callees).
+    pub text: String,
+    pub heads: usize,
+    /// Padded tokens (a multiple of [`FLASH_BLOCK`]).
+    pub seq: usize,
+    /// Padded head width (a multiple of 128).
+    pub head_dim: usize,
+}
+
+impl FlashKernel {
+    /// The padded `(seq, head_dim)` a kernel must have for `tokens` tokens
+    /// of `head_dim` channels.
+    pub fn padded(tokens: usize, head_dim: usize) -> (usize, usize) {
+        (
+            tokens.div_ceil(FLASH_BLOCK) * FLASH_BLOCK,
+            head_dim.div_ceil(128) * 128,
+        )
+    }
+
+    /// Check a `make_flash_attention.py` output against the shapes it must
+    /// take.
+    pub fn from_text(
+        text: String,
+        heads: usize,
+        seq: usize,
+        head_dim: usize,
+    ) -> Result<Self, String> {
+        let ty = format!("tensor<{heads}x{seq}x{head_dim}xbf16>");
+        let sig = format!(
+            "func.func private @fv_flash_attn(%arg0: {ty}, %arg1: {ty}, %arg2: {ty}, %arg3: tensor<{seq}xi32>)"
+        );
+        if !text.contains(&sig) {
+            return Err(format!(
+                "the flash kernel does not take {heads} heads x {seq} tokens x {head_dim}: \
+                 make it with scripts/tpu/make_flash_attention.py --heads {heads} --seq {seq} \
+                 --head-dim {head_dim} --scale-dim <D>"
+            ));
+        }
+        if text.contains("func.func public") || text.contains("module") {
+            return Err("the flash kernel text must hold private functions only".into());
+        }
+        Ok(Self {
+            text,
+            heads,
+            seq,
+            head_dim,
+        })
+    }
 }
 
 impl DitProgram {
@@ -61,6 +125,7 @@ impl DitProgram {
             weight_elem: Elem::F32,
             precision: Precision::Highest,
             attn_chunk: 1024,
+            flash: None,
         }
     }
 
@@ -104,6 +169,15 @@ impl DitProgram {
         }
         if self.attn_chunk == 0 {
             return Err("attn_chunk must be positive".into());
+        }
+        if let Some(k) = &self.flash {
+            let (sp, dp) = FlashKernel::padded(self.tokens()?, a.attention_head_dim);
+            if (k.heads, k.seq, k.head_dim) != (a.num_attention_heads, sp, dp) {
+                return Err(format!(
+                    "flash kernel for {}x{}x{}, the program needs {}x{sp}x{dp}",
+                    k.heads, k.seq, k.head_dim, a.num_attention_heads
+                ));
+            }
         }
         let [f, h, w] = self.patch_grid()?;
         if f.max(h).max(w) > a.rope_max_seq_len {
@@ -351,6 +425,35 @@ impl Ctx {
         b.dot_general(&pe, &ve, &[0], &[0], &[2], &[1], Elem::F32, self.precision)
     }
 
+    /// Self-attention through the spliced flash kernel: `q, k, v [S, H, D]`
+    /// f32 → `[S, H·D]` f32. Tokens are padded to `seq` (segment 0, masked
+    /// from the real tokens' segment 1), heads to `head_dim` with zeros
+    /// (which leave `q·k` unchanged; the kernel scales by the real width).
+    fn flash_attention(b: &mut Body, q: &Val, k: &Val, v: &Val, seq: i64, dp: i64) -> Val {
+        let [s, h, d] = [q.dims()[0], q.dims()[1], q.dims()[2]];
+        let prep = |b: &mut Body, x: &Val| {
+            let x = b.transpose(x, &[1, 0, 2]);
+            let x = b.pad_zero(&x, &[0, 0, 0], &[0, seq - s, dp - d]);
+            b.convert(&x, Elem::Bf16)
+        };
+        let qp = prep(b, q);
+        let kp = prep(b, k);
+        let vp = prep(b, v);
+        let idx = b.iota(Elem::I32, &[seq], 0);
+        let lim = b.splat_elem(s as f32, Elem::I32, &[seq]);
+        let real = b.compare_lt(&idx, &lim);
+        let seg = b.convert(&real, Elem::I32);
+        let o = b.call(
+            "fv_flash_attn",
+            &[&qp, &kp, &vp, &seg],
+            Ty::new(Elem::Bf16, &[h, seq, dp]),
+        );
+        let o = b.convert(&o, Elem::F32);
+        let o = b.slice(&o, &[0, 0, 0], &[h, s, d]);
+        let o = b.transpose(&o, &[1, 0, 2]);
+        b.reshape(&o, &[s, h * d])
+    }
+
     /// Attention over heads with query chunking: `q [S, H, D]`,
     /// `k, v [L, H, D]` → `[S, H·D]`.
     fn attention(&self, b: &mut Body, q: &Val, k: &Val, v: &Val, chunk: usize) -> Val {
@@ -456,7 +559,10 @@ fn block_function(p: &DitProgram, s: i64) -> String {
     let v = b.reshape(&v, &[s, heads, hd]);
     let q = Ctx::rope(b, &q, &cos, &sin);
     let k = Ctx::rope(b, &k, &cos, &sin);
-    let o = ctx.attention(b, &q, &k, &v, p.attn_chunk);
+    let o = match &p.flash {
+        Some(fk) => Ctx::flash_attention(b, &q, &k, &v, fk.seq as i64, fk.head_dim as i64),
+        None => ctx.attention(b, &q, &k, &v, p.attn_chunk),
+    };
     let o = ctx.linear(b, &o, &a1[6], &a1[7]);
     let og = b.mul(&o, &gate_msa);
     let x = b.add(&x, &og);
@@ -567,7 +673,11 @@ pub fn build(p: &DitProgram) -> Result<String, String> {
 
     let main = f.finish(&[&out]);
     let blk = block_function(p, s);
-    Ok(module("wan_dit", &[main, blk]))
+    let mut funcs = vec![main, blk];
+    if let Some(k) = &p.flash {
+        funcs.push(k.text.clone());
+    }
+    Ok(module("wan_dit", &funcs))
 }
 
 // ---- host-side inputs -------------------------------------------------------

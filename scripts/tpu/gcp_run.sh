@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run scripts/tpu/tpu_job.py on a spot Cloud TPU v5e VM and delete it after.
+# Run scripts/tpu/tpu_job.py on a Cloud TPU v5e VM (spot unless FV_TPU_SPOT=0) and delete it after.
+# FV_JOB=numerics runs the short f32 numerics job only.
 #
 #   scripts/tpu/gcp_run.sh PROJECT BUCKET [ZONE] [HOURS]
 #
@@ -11,14 +12,16 @@
 # the job, writes job.log / results to the same prefix and deletes the VM
 # itself; a `sleep HOURS` backstop on the VM deletes it regardless, and this
 # script deletes it again when the log says done (or on Ctrl-C).
-# FV_TPU_SA names the VM's service account (it needs the bucket and
-# tpu.nodes.get / delete on its own node; a new project's default compute
-# account may have no roles, and then the VM can neither log nor delete
-# itself). Spot capacity comes and goes per zone: try another on a
-# capacity error.
+# Spot capacity comes and goes per zone (us-west4-a had none on
+# 2026-12-12, us-east1-c did): try another zone on a capacity error.
 set -euo pipefail
 PROJECT=${1:?project}; BUCKET=${2:?bucket}; ZONE=${3:-us-east1-c}; HOURS=${4:-3}
-TYPE=${FV_TPU_TYPE:-v5litepod-1}; RUNTIME=${FV_TPU_RUNTIME:-v2-alpha-tpuv5-lite}
+# The VM runs as FV_TPU_SA (default: the active gcloud account when it is a
+# service account): it needs storage access to the bucket and tpu.nodes.delete
+# for its own backstop. The project's default compute account has neither.
+ACCT=$(gcloud config get account 2>/dev/null || true)
+SA=${FV_TPU_SA:-$([[ $ACCT == *.gserviceaccount.com ]] && echo "$ACCT")}
+SPOT=${FV_TPU_SPOT:-1}; TYPE=${FV_TPU_TYPE:-v5litepod-1}; RUNTIME=${FV_TPU_RUNTIME:-v2-alpha-tpuv5-lite}
 RUN=$(date -u +%Y%m%d-%H%M%S); NAME=fv-tpu-$RUN; PREFIX=gs://$BUCKET/fv-tpu/$RUN
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 BIN=${FV_BIN:-$ROOT/target/x86_64-unknown-linux-gnu/release/fastvideo}
@@ -31,16 +34,26 @@ STARTUP=$(mktemp)
 cat > "$STARTUP" <<STARTUP_EOF
 #!/bin/bash
 ZONE=$ZONE; NAME=$NAME; PREFIX=$PREFIX; PROJECT=$PROJECT
+exec > /var/log/fv-startup.log 2>&1; set -x
+# Progress goes to guest attributes too (namespace fv): readable through the
+# TPU API (get-guest-attributes) when nothing reaches the bucket.
+ga() { curl -s -m 10 -X PUT --data "\$2" -H "Metadata-Flavor: Google" \
+  "http://metadata.google.internal/computeMetadata/v1/instance/guest-attributes/fv/\$1" >/dev/null; }
+( while sleep 30; do ga log "\$(tail -c 1500 /var/log/fv-startup.log)"; done ) &
+ga stage "start \$(date -u +%T) user=\$(id -un) gcloud=\$(command -v gcloud)"
 die() { gcloud compute tpus tpu-vm delete \$NAME --zone \$ZONE --project \$PROJECT --quiet --async; }
 ( sleep $((HOURS * 3600)); die ) &
 mkdir -p /opt/fv && cd /opt/fv
+echo "started \$(date -u +%FT%TZ)" > started.txt; gcloud storage cp started.txt "\$PREFIX/started.txt"; ga stage "marker rc=\$?"
 gcloud storage cp "\$PREFIX/fastvideo" . && chmod +x fastvideo
-mkdir -p scripts && gcloud storage cp "\$PREFIX/scripts/*" scripts/
+mkdir -p scripts && gcloud storage cp "\$PREFIX/scripts/*" scripts/; ga stage "fetched rc=\$?"
 ( while sleep 60; do gcloud storage cp /opt/fv/job.log "\$PREFIX/job.log" -q; done ) &
-FV_BIN=/opt/fv/fastvideo FV_SCRIPTS=/opt/fv/scripts FV_OUT=/opt/fv/out \
-  timeout $((HOURS * 3600 - 600)) python3 -u scripts/tpu_job.py > job.log 2>&1
+FV_JOB=${FV_JOB:-} FV_BIN=/opt/fv/fastvideo FV_SCRIPTS=/opt/fv/scripts FV_OUT=/opt/fv/out \
+  timeout $((HOURS * 3600 - 600)) python3 -u scripts/tpu_job.py > job.log 2>&1; ga stage "job rc=\$?"
 gcloud storage cp job.log "\$PREFIX/job.log"
-gcloud storage cp -r out "\$PREFIX/out" --exclude '.*\.(f32|bf16)$|.*/weights/.*'
+# (the VM image's gcloud has no --exclude: drop the raw tensors first)
+find out \( -name '*.f32' -o -name '*.bf16' -o -path '*/weights/*' \) -type f -delete
+gcloud storage cp -r out "\$PREFIX/out"
 echo finished > done.txt; gcloud storage cp done.txt "\$PREFIX/done.txt"
 die
 STARTUP_EOF
@@ -48,14 +61,16 @@ STARTUP_EOF
 cleanup() { gcloud compute tpus tpu-vm delete "$NAME" --zone "$ZONE" --project "$PROJECT" --quiet --async || true; }
 trap cleanup INT TERM
 gcloud compute tpus tpu-vm create "$NAME" --zone "$ZONE" --project "$PROJECT" \
-  --accelerator-type "$TYPE" --version "$RUNTIME" --spot --scopes https://www.googleapis.com/auth/cloud-platform \
-  ${FV_TPU_SA:+--service-account "$FV_TPU_SA"} \
+  --accelerator-type "$TYPE" --version "$RUNTIME" $([ "$SPOT" = 0 ] || echo --spot) ${SA:+--service-account "$SA"} --scopes https://www.googleapis.com/auth/cloud-platform \
   --metadata-from-file startup-script="$STARTUP"
 echo "VM $NAME in $ZONE; logs at $PREFIX/job.log"
 until gcloud storage ls "$PREFIX/done.txt" >/dev/null 2>&1; do
   sleep 120
-  gcloud compute tpus tpu-vm describe "$NAME" --zone "$ZONE" --project "$PROJECT" \
-    --format='value(state)' 2>/dev/null || { echo "VM gone"; break; }
+  STATE=$(gcloud compute tpus tpu-vm describe "$NAME" --zone "$ZONE" --project "$PROJECT" \
+    --format='value(state)' 2>/dev/null) || { echo "VM gone"; break; }
+  echo "$STATE"
+  # A spot VM that is preempted never comes back: stop waiting.
+  case "$STATE" in PREEMPTED|TERMINATED) echo "VM $STATE"; break ;; esac
 done
 gcloud storage cp "$PREFIX/job.log" "${FV_LOG_DIR:-.}/tpu-job-$RUN.log" || true
 cleanup

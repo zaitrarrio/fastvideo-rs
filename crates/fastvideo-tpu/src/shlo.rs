@@ -225,6 +225,18 @@ impl Body {
         )
     }
 
+    /// `stablehlo.iota` along `dim`.
+    pub fn iota(&mut self, elem: Elem, dims: &[i64], dim: usize) -> Val {
+        let ty = Ty::new(elem, dims);
+        self.op(
+            &format!(
+                "\"stablehlo.iota\"() {{iota_dimension = {dim} : i64}} : () -> {}",
+                ty.mlir()
+            ),
+            ty,
+        )
+    }
+
     // ---- elementwise -----------------------------------------------------
 
     fn binary(&mut self, op: &str, a: &Val, b: &Val) -> Val {
@@ -247,6 +259,18 @@ impl Body {
     pub fn max(&mut self, a: &Val, b: &Val) -> Val {
         self.binary("maximum", a, b)
     }
+    pub fn min(&mut self, a: &Val, b: &Val) -> Val {
+        self.binary("minimum", a, b)
+    }
+
+    /// `min(max(a, lo), hi)` for scalar bounds.
+    pub fn clamp_scalar(&mut self, a: &Val, lo: f32, hi: f32) -> Val {
+        let dims = a.dims().to_vec();
+        let l = self.splat_elem(lo, a.elem(), &dims);
+        let h = self.splat_elem(hi, a.elem(), &dims);
+        let m = self.max(a, &l);
+        self.min(&m, &h)
+    }
 
     fn unary(&mut self, op: &str, a: &Val) -> Val {
         self.generic(op, &[a], "", a.ty.clone())
@@ -255,6 +279,45 @@ impl Body {
     pub fn exp(&mut self, a: &Val) -> Val {
         self.unary("exponential", a)
     }
+    /// `exp` to within 1 ulp in f32 from adds, multiplies and exponent
+    /// bits (Cephes `expf`: Cody–Waite reduction `x = k·ln2 + r`, a degree-6
+    /// polynomial in `r`, `2^k` built as `(k + 127) << 23`). The TPU's own f32
+    /// `exponential` is tens of ulp off (`scripts/tpu/probe_f32_ops.py`);
+    /// its adds and multiplies are exact. Inputs are clamped to
+    /// [−87.34, 88]: below, the result is the smallest normal; above, e^88.
+    pub fn exp_exact(&mut self, x: &Val) -> Val {
+        assert_eq!(x.elem(), Elem::F32, "exp_exact is an f32 form");
+        let dims = x.dims().to_vec();
+        let x = self.clamp_scalar(x, -87.336_54, 88.0);
+        let k = self.scale(&x, std::f32::consts::LOG2_E);
+        let k = self.unary("round_nearest_even", &k);
+        let kc1 = self.scale(&k, 0.693_359_4);
+        let r = self.sub(&x, &kc1);
+        let kc2 = self.scale(&k, -2.121_944_4e-4);
+        let r = self.sub(&r, &kc2);
+        let mut p = self.splat(1.987_569_1e-4, &dims);
+        for c in [
+            1.398_199_9e-3,
+            8.333_452e-3,
+            4.166_579_6e-2,
+            1.666_666_5e-1,
+            0.5,
+        ] {
+            let pr = self.mul(&p, &r);
+            p = self.add_scalar(&pr, c);
+        }
+        let r2 = self.mul(&r, &r);
+        let y = self.mul(&p, &r2);
+        let y = self.add(&y, &r);
+        let y = self.add_scalar(&y, 1.0);
+        let ki = self.convert(&k, Elem::I32);
+        let e = self.add_scalar(&ki, 127.0);
+        let sh = self.splat_elem(23.0, Elem::I32, &dims);
+        let e = self.binary("shift_left", &e, &sh);
+        let two_k = self.generic("bitcast_convert", &[&e], "", e.ty.with_elem(Elem::F32));
+        self.mul(&y, &two_k)
+    }
+
     pub fn rsqrt(&mut self, a: &Val) -> Val {
         self.unary("rsqrt", a)
     }
@@ -497,6 +560,48 @@ impl Body {
             list(rc)
         );
         self.generic("dot_general", &[lhs, rhs], &attrs, Ty::new(out, &dims))
+    }
+
+    /// A 3-D convolution in PyTorch's layout: `x` is `[N, Cin, D, H, W]`,
+    /// `w` is `[Cout, Cin, kD, kH, kW]` (cross-correlation, stride 1, no
+    /// dilation), `pad` is `[(lo, hi); 3]` zero padding per spatial axis.
+    /// The output is `[N, Cout, D', H', W']` in element type `out` (f32
+    /// accumulation from bf16 operands, as `dot_general`).
+    pub fn conv3d(
+        &mut self,
+        x: &Val,
+        w: &Val,
+        pad: [(i64, i64); 3],
+        out: Elem,
+        precision: Precision,
+    ) -> Val {
+        assert_eq!(x.elem(), w.elem(), "conv3d operand types");
+        assert_eq!(x.ty.rank(), 5, "conv3d input rank");
+        assert_eq!(w.ty.rank(), 5, "conv3d kernel rank");
+        assert_eq!(
+            x.dims()[1],
+            w.dims()[1],
+            "conv3d channels {:?} x {:?}",
+            x.dims(),
+            w.dims()
+        );
+        let mut dims = vec![x.dims()[0], w.dims()[0]];
+        for (i, &(lo, hi)) in pad.iter().enumerate() {
+            let o = x.dims()[2 + i] + lo + hi - w.dims()[2 + i] + 1;
+            assert!(o > 0, "conv3d: empty output on axis {i}");
+            dims.push(o);
+        }
+        let p = precision.mlir();
+        let attrs = format!(
+            "batch_group_count = 1 : i64, \
+             dimension_numbers = #stablehlo.conv<[b, f, 0, 1, 2]x[o, i, 0, 1, 2]->[b, f, 0, 1, 2]>, \
+             feature_group_count = 1 : i64, \
+             padding = dense<[[{}, {}], [{}, {}], [{}, {}]]> : tensor<3x2xi64>, \
+             precision_config = [#stablehlo<precision {p}>, #stablehlo<precision {p}>], \
+             rhs_dilation = array<i64: 1, 1, 1>, window_strides = array<i64: 1, 1, 1>",
+            pad[0].0, pad[0].1, pad[1].0, pad[1].1, pad[2].0, pad[2].1
+        );
+        self.generic("convolution", &[x, w], &attrs, Ty::new(out, &dims))
     }
 
     fn reduce(&mut self, a: &Val, axes: &[i64], op: &str, init: f32) -> Val {
@@ -748,6 +853,36 @@ mod tests {
             Precision::Highest,
         );
         assert_eq!(c.dims(), &[4, 5, 7]);
+    }
+
+    #[test]
+    fn exp_exact_emits_no_device_exponential() {
+        let mut f = Func::new("main", true);
+        let x = f.param(Ty::f32(&[4]));
+        let y = f.body.exp_exact(&x);
+        assert_eq!(y.ty, Ty::f32(&[4]));
+        let text = f.finish(&[&y]);
+        assert!(!text.contains("stablehlo.exponential"));
+        assert!(text.contains("stablehlo.round_nearest_even"));
+        assert!(text.contains("stablehlo.shift_left"));
+        assert!(text.contains("stablehlo.bitcast_convert"));
+    }
+
+    #[test]
+    fn conv3d_shape_and_text() {
+        let mut f = Func::new("main", true);
+        let x = f.param(Ty::f32(&[1, 4, 5, 6, 7]));
+        let w = f.param(Ty::f32(&[8, 4, 3, 3, 3]));
+        let y = f.body.conv3d(
+            &x,
+            &w,
+            [(0, 0), (1, 1), (1, 1)],
+            Elem::F32,
+            Precision::Highest,
+        );
+        assert_eq!(y.dims(), &[1, 8, 3, 6, 7]);
+        let text = f.finish(&[&y]);
+        assert!(text.contains("tensor<3x2xi64>"));
     }
 
     #[test]

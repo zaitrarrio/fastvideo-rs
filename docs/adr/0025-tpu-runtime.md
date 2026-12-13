@@ -1,8 +1,8 @@
 # ADR-0025: A Google TPU runtime (PJRT C API + StableHLO programs)
 
-- Status: Proposed (2026-12-12). Implemented and checked against diffusers
-  on XLA:CPU and on a Cloud TPU v5e-1 (2026-12-12,
-  `docs/tpu/runs/2026-12-12-gcp-v5e-first-run`): the trust gate passed there.
+- Status: Accepted (2026-12-12). Implemented, checked against diffusers on
+  XLA:CPU, and the trust gate passed on a Cloud TPU v5e-1
+  (`docs/runs/2026-12-12-gcp-tpu-v5e-fastwan`).
 - Date: 2026-12-12
 - Decision-id: FVID-2026-12-12-tpu-runtime
 - Source: owner request, 2026-12-12 ("Implement support in fastvideo-rs for
@@ -83,9 +83,9 @@ reference directly.
 
 In: device info, op self-test, the UMT5-XXL text encoder, the Wan 2.1 /
 FastWan T2V DiT forward (1.3B, and the 14B preset's program), the DMD
-loop, prompt → latents (`.f32` dump). Out, as follow-ups: the Wan VAE
-decoder on the TPU (latents are decoded by the CUDA path or diffusers), a
-device-side DMD step, multi-chip
+loop, prompt → latents (`.f32` dump), the Wan 2.1 VAE decoder (prompt →
+mp4, `--video`) and an optional Pallas flash attention kernel
+(`--attn-kernel`). Out, as follow-ups: a device-side DMD step, multi-chip
 sharding (the 14B's bf16 weights, 28 GB, exceed one v5e chip's 16 GB HBM),
 I2V / Wan 2.2 MoE, LTX / H3, serving.
 
@@ -105,17 +105,29 @@ I2V / Wan 2.2 MoE, LTX / H3, serving.
 - A second numeric path to maintain: changes to the Wan DiT's contract
   (diffusers) must be mirrored in `wan_dit.rs` and keep
   `check_wan_dit.py` green.
-- On a TPU (v5e-1 spot, libtpu 0.0.53.3, PJRT 0.117;
-  `docs/tpu/runs/2026-12-12-gcp-v5e-first-run`): selftest 5 / 5; the tiny
-  Wan DiT at rel-L2 1.6e-6 (f32) / 3.0e-3 (bf16 weights) and the tiny
-  UMT5 at 7.7e-6 / 3.8e-3, the Rust PJRT client and jax identical; UMT5-XXL
-  on real weights (bf16) against transformers f32 at rel-L2 6.9e-3, cosine
-  0.999976; FastWan 1.3B from a prompt at 832×480×81 a clean clip, DMD
-  steps 7.9 s each (denoise 23.7 s), the DiT program compiling in 10.6 s.
-- Read buffers back with an explicit row-major host layout: with none,
-  PJRT copies in the device layout, which the TPU picks column-major for
-  some outputs (a transposed dot, a `[160, 32]` UMT5 output came back
-  scrambled while jax read them right).
+- On a TPU v5e-1 (libtpu 0.0.53.3, PJRT 0.117;
+  `docs/runs/2026-12-12-gcp-tpu-v5e-fastwan`): selftest 5 / 5, the tiny
+  DiT at rel-L2 1.6e-6 (f32) / 3.0e-3 (bf16 weights) and the tiny UMT5 at
+  7.7e-6 / 3.8e-3, identical to jax on the same chip; UMT5-XXL against
+  transformers f32 at rel-L2 6.9e-3 (cosine 0.99998); FastWan 1.3B at
+  832×480×81 from a prompt denoised in 23.7 s (3 DMD steps of 7.9 s,
+  compile 10.6 s), decoded by diffusers' VAE into a clean clip. The first
+  readbacks came back in the device's column-major layout for some
+  outputs: every readback now asks for a dense row-major host layout.
+- The whole pipeline on a TPU v5e-1
+  (`docs/runs/2026-12-12-gcp-tpu-v5e-fastwan-e2e`): prompt → mp4 with the Wan
+  VAE decoded on the chip in 6.6 s (diffusers on the host CPU: 494 s), within
+  59.6 dB of diffusers f32 (bf16 weights). The Pallas flash kernel brings a
+  DiT forward from 7.92 s to 2.42 s and the 3-step denoise from 23.7 s to
+  7.2 s; the clip is the same scene as the chunked one (latents rel-L2 2.8e-2,
+  bf16). The tiny VAE in f32 was at 3.2e-5 from diffusers on the TPU (1.4e-6
+  on XLA:CPU): the TPU's f32 `exp` is tens of ulp off, and `x · logistic(x)`
+  compiles to a less exact form inside the decoder. The VAE now builds `exp`
+  from adds, multiplies and exponent bits (`Body::exp_exact`, ≤ 1 ulp) and
+  writes SiLU as `x / (1 + exp(−x))`: tiny VAE 1.05e-6, FastWan VAE in f32
+  1.36e-6 of diffusers (131 dB), same decode time
+  (`docs/runs/2026-12-12-gcp-tpu-v5e-vae-numerics`). The same form may suit
+  the DiT's softmax / GELU and UMT5; not measured there yet.
 - The TPU VM image's own libtpu 0.0.17 (PJRT 0.69) refused the StableHLO
   text; the job runs the current libtpu from `jax[tpu]` in a Python 3.12
   venv. Older plugins are not supported.

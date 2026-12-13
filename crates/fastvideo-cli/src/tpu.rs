@@ -8,6 +8,7 @@ use fastvideo_tpu::shlo::{Elem, Precision};
 use fastvideo_tpu::umt5::{self, Umt5Program, Umt5Tpu};
 use fastvideo_tpu::wan::{self, WanDitTpu};
 use fastvideo_tpu::wan_dit::DitProgram;
+use fastvideo_tpu::wan_vae::{self, VaeArch, WanVaeTpu};
 use std::path::{Path, PathBuf};
 
 #[derive(clap::Args)]
@@ -16,6 +17,8 @@ pub struct TpuArgs {
     command: TpuCommand,
 }
 
+// Parsed once per process: the size difference between variants is moot.
+#[allow(clippy::large_enum_variant)]
 #[derive(clap::Subcommand)]
 enum TpuCommand {
     /// Load the PJRT plugin and list its devices.
@@ -128,7 +131,99 @@ enum TpuCommand {
         /// Output prefix (dump format, `[16, F, H, W]`).
         #[arg(long)]
         out: PathBuf,
+        #[command(flatten)]
+        video: VideoArgs,
     },
+    /// Write the Wan VAE decoder's two chunk programs and their weights as a
+    /// run directory (scripts/tpu/check_wan_vae.py).
+    ExportWanVae {
+        #[command(flatten)]
+        vae: VaeArgs,
+        /// Latent grid height / width (pixels / 8).
+        #[arg(long)]
+        latent_h: usize,
+        #[arg(long)]
+        latent_w: usize,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Decode latents `[16, F, h, w]` with the Wan VAE on the device; writes
+    /// the frames `[3, T, H, W]` in [-1, 1] (dump format) and, with
+    /// `--video`, an mp4.
+    WanVae {
+        #[command(flatten)]
+        plugin: PluginArgs,
+        #[command(flatten)]
+        vae: VaeArgs,
+        /// Latents (dump format prefix), e.g. `wan-denoise --out`.
+        #[arg(long)]
+        latents: PathBuf,
+        /// Frames output prefix (dump format); omit to write only `--video`.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Encode an mp4 (ffmpeg, libx264) at this path.
+        #[arg(long)]
+        video: Option<PathBuf>,
+        #[arg(long, default_value_t = 16)]
+        fps: u32,
+        #[arg(long, default_value = "ffmpeg")]
+        ffmpeg: String,
+    },
+}
+
+#[derive(clap::Args)]
+struct VaeArgs {
+    /// Diffusers `vae/` directory (config.json + safetensors), or the model
+    /// root that contains it.
+    #[arg(long)]
+    vae: PathBuf,
+    /// Convolution kernel type on the device (activations stay f32).
+    #[arg(long, default_value = "bf16")]
+    vae_dtype: String,
+}
+
+impl VaeArgs {
+    fn dir(&self) -> PathBuf {
+        let sub = self.vae.join("vae");
+        if sub.join("config.json").is_file() {
+            sub
+        } else {
+            self.vae.clone()
+        }
+    }
+
+    fn elem(&self) -> Result<Elem> {
+        Ok(match self.vae_dtype.as_str() {
+            "f32" => Elem::F32,
+            "bf16" => Elem::Bf16,
+            o => bail!("--vae-dtype {o}: want f32 or bf16"),
+        })
+    }
+
+    fn load(&self) -> Result<(VaeArch, Vec<wan::HostArray>)> {
+        let dir = self.dir();
+        let arch = wan_vae::arch_from_dir(&dir)?;
+        let w = wan_vae::load_weights(&dir, &arch, self.elem()?)?;
+        Ok((arch, w))
+    }
+}
+
+/// `wan-denoise`'s optional decode: the VAE on the device after the DiT.
+#[derive(clap::Args)]
+struct VideoArgs {
+    /// Decode the latents on the device and encode an mp4 at this path
+    /// (the VAE from `--vae`, default the model root's `vae/`).
+    #[arg(long)]
+    video: Option<PathBuf>,
+    /// Diffusers `vae/` directory (default: next to the transformer).
+    #[arg(long)]
+    vae: Option<PathBuf>,
+    #[arg(long, default_value = "bf16")]
+    vae_dtype: String,
+    #[arg(long, default_value_t = 16)]
+    fps: u32,
+    #[arg(long, default_value = "ffmpeg")]
+    ffmpeg: String,
 }
 
 #[derive(clap::Args)]
@@ -271,6 +366,11 @@ struct ModelArgs {
     /// Query rows per attention chunk.
     #[arg(long, default_value_t = 1024)]
     attn_chunk: usize,
+    /// Self-attention through this flash-attention kernel (TPU only; from
+    /// scripts/tpu/make_flash_attention.py for the padded shapes the error
+    /// names) instead of the chunk loop.
+    #[arg(long)]
+    attn_kernel: Option<PathBuf>,
     /// Text rows the program takes (Wan: 512).
     #[arg(long)]
     text_len: Option<usize>,
@@ -307,6 +407,22 @@ impl ModelArgs {
             Some(o) => bail!("--precision {o}: want default or highest"),
         };
         p.attn_chunk = self.attn_chunk;
+        if let Some(path) = &self.attn_kernel {
+            let text = std::fs::read_to_string(path).with_context(|| path.display().to_string())?;
+            let (sp, dp) = fastvideo_tpu::wan_dit::FlashKernel::padded(
+                p.tokens().map_err(anyhow::Error::msg)?,
+                p.arch.attention_head_dim,
+            );
+            p.flash = Some(
+                fastvideo_tpu::wan_dit::FlashKernel::from_text(
+                    text,
+                    p.arch.num_attention_heads,
+                    sp,
+                    dp,
+                )
+                .map_err(anyhow::Error::msg)?,
+            );
+        }
         p.validate().map_err(anyhow::Error::msg)?;
         Ok(p)
     }
@@ -575,6 +691,7 @@ pub fn run(args: TpuArgs) -> Result<()> {
             width,
             dmd_steps,
             out,
+            video,
         } => {
             let (lf, lh, lw) = latent_grid(frames, height, width)?;
             let p = model.program(lf, lh, lw)?;
@@ -652,7 +769,134 @@ pub fn run(args: TpuArgs) -> Result<()> {
             )?;
             println!("denoise {:.3} s", t0.elapsed().as_secs_f64());
             write_out(&out, &dims, &z)?;
+            if let Some(path) = &video.video {
+                // The DiT's buffers are freed before the VAE's upload.
+                drop(m);
+                let root = model.dir();
+                let root = root.parent().unwrap_or(Path::new(".")).to_path_buf();
+                let va = VaeArgs {
+                    vae: video.vae.clone().unwrap_or_else(|| root.join("vae")),
+                    vae_dtype: video.vae_dtype.clone(),
+                };
+                let (arch, weights) = va.load()?;
+                let frames = decode_on_device(&client, arch, &weights, &z, dims)?;
+                drop(weights);
+                let [_, t, h, w] = frames.1;
+                encode_mp4(&video.ffmpeg, path, &frames.0, t, h, w, video.fps)?;
+            }
+        }
+        TpuCommand::ExportWanVae {
+            vae,
+            latent_h,
+            latent_w,
+            out,
+        } => {
+            let (arch, weights) = vae.load()?;
+            wan_vae::export(&out, &arch, latent_h, latent_w, &weights)?;
+            println!("wrote {} ({} weights)", out.display(), weights.len());
+        }
+        TpuCommand::WanVae {
+            plugin,
+            vae,
+            latents,
+            out,
+            video,
+            fps,
+            ffmpeg,
+        } => {
+            let (zs, z) = fastvideo_tpu::io::read_f32(&latents)
+                .with_context(|| latents.display().to_string())?;
+            let dims: [usize; 4] = match zs.as_slice() {
+                [1, c, f, h, w] | [c, f, h, w] => [*c, *f, *h, *w],
+                s => bail!("latents shape {s:?}: want [C, F, H, W]"),
+            };
+            let (arch, weights) = vae.load()?;
+            let (_plugin, client) = plugin.client()?;
+            let (frames, fd) = decode_on_device(&client, arch, &weights, &z, dims)?;
+            drop(weights);
+            if let Some(o) = &out {
+                write_out(o, &fd, &frames)?;
+            }
+            if let Some(v) = &video {
+                encode_mp4(&ffmpeg, v, &frames, fd[1], fd[2], fd[3], fps)?;
+            }
+            if out.is_none() && video.is_none() {
+                bail!("--out or --video");
+            }
         }
     }
+    Ok(())
+}
+
+/// Decode `z` `[C, F, h, w]` on the client's first device; returns the
+/// frames `[3, T, H, W]` and their dims.
+fn decode_on_device(
+    client: &Client,
+    arch: VaeArch,
+    weights: &[wan::HostArray],
+    z: &[f32],
+    dims: [usize; 4],
+) -> Result<(Vec<f32>, [usize; 4])> {
+    let [c, f, h, w] = dims;
+    if c != arch.z_dim {
+        bail!("latents have {c} channels, the VAE takes {}", arch.z_dim);
+    }
+    let m = WanVaeTpu::new(client, arch, h, w, weights)?;
+    println!(
+        "vae: compiled in {:.1} s on device {}",
+        m.compile_s,
+        m.device().kind
+    );
+    let t0 = std::time::Instant::now();
+    let frames = m.decode(z, f, |i, s| {
+        if i < 2 || i + 1 == f {
+            println!("vae chunk {}/{f} {s:.3} s", i + 1);
+        }
+    })?;
+    println!("vae decode {:.3} s", t0.elapsed().as_secs_f64());
+    let [_, _, oh, ow] = m.first.output_dims();
+    let t = m.first.arch.output_frames(f);
+    Ok((frames, [3, t, oh, ow]))
+}
+
+/// Frames `[3, T, H, W]` in [-1, 1] to an H.264 mp4 through ffmpeg.
+fn encode_mp4(
+    ffmpeg: &str,
+    path: &Path,
+    frames: &[f32],
+    t: usize,
+    h: usize,
+    w: usize,
+    fps: u32,
+) -> Result<()> {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(ffmpeg)
+        .args([
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+        ])
+        .args(["-s", &format!("{w}x{h}"), "-r", &fps.to_string(), "-i", "-"])
+        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("starting {ffmpeg} (set --ffmpeg)"))?;
+    {
+        let mut stdin = child.stdin.take().context("ffmpeg stdin")?;
+        for f in wan_vae::to_rgb8(frames, t, h, w) {
+            stdin.write_all(&f)?;
+        }
+    }
+    let st = child.wait()?;
+    if !st.success() {
+        bail!("{ffmpeg} exited with {st}");
+    }
+    println!("wrote {} ({t} frames {w}x{h} at {fps} fps)", path.display());
     Ok(())
 }

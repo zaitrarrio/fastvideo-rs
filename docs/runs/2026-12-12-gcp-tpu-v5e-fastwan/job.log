@@ -8,6 +8,7 @@ Mem:              47           0          45           0           1          45
 /dev/root        97G  7.9G   89G   9% /
 [exit 0, 0 s]
 $ python3 -m pip install -q uv && python3 -m uv venv -q -p 3.12 /opt/fv-venv
+WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager. It is recommended to use a virtual environment instead: <url>
 [exit 0, 12 s]
 $ python3 -m uv pip install -q -p /opt/fv-venv/bin/python 'jax[tpu]==0.12.1'
 [exit 0, 3 s]
@@ -67,6 +68,7 @@ PASS f32 one chunk [tpu via jax]: rel_l2=1.602e-06 max_abs=3.457e-06 tol=1e-05
 PASS bf16 weights [tpu via jax]: rel_l2=3.017e-03 max_abs=6.763e-03 tol=2e-02
 [exit 0, 30 s]
 $ /opt/fv-venv/bin/python /opt/fv/scripts/check_umt5.py --bin /opt/fv/fastvideo --work /opt/fv/out/umt5 --backend tpu --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00, 847.68it/s]
 padded+mask vs unpadded (torch): max_abs=1.01e-06
 reference: [160, 32] |h|=71.0577 (/opt/fv/out/umt5)
 plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
@@ -85,6 +87,8 @@ PASS bf16 weights [tpu via jax]: rel_l2=3.806e-03 max_abs=1.980e-02 tol=2e-02
 $ HF_HUB_ENABLE_HF_TRANSFER=1 /opt/fv-venv/bin/python -c "from huggingface_hub import snapshot_download as s; s('FastVideo/FastWan2.1-T2V-1.3B-Diffusers', allow_patterns=['transformer/*', 'text_encoder/*', 'tokenizer/*', 'vae/*', 'model_index.json', 'scheduler/*'], local_dir='/tmp/fastwan')"
 /opt/fv-venv/lib/python3.12/site-packages/huggingface_hub/constants.py:303: FutureWarning: The `HF_HUB_ENABLE_HF_TRANSFER` environment variable is deprecated as 'hf_transfer' is not used anymore. Please use `HF_XET_HIGH_PERFORMANCE` instead to enable high performance transfer with Xet. Visit <url> for more details.
   warnings.warn(
+Fetching 17 files:   0%|          | 0/17 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 17 files:  12%|█▏        | 2/17 [00:00<00:01, 12.68it/s]Fetching 17 files:  35%|███▌      | 6/17 [00:00<00:00, 23.63it/s]Fetching 17 files:  53%|█████▎    | 9/17 [00:00<00:01,  7.70it/s]Fetching 17 files:  59%|█████▉    | 10/17 [00:20<00:00,  7.70it/s]Fetching 17 files:  65%|██████▍   | 11/17 [00:28<00:24,  4.13s/it]Fetching 17 files:  71%|███████   | 12/17 [01:21<01:03, 12.65s/it]Fetching 17 files:  76%|███████▋  | 13/17 [03:11<02:08, 32.24s/it]Fetching 17 files:  82%|████████▏ | 14/17 [03:35<01:31, 30.45s/it]Fetching 17 files:  88%|████████▊ | 15/17 [04:09<01:02, 31.07s/it]Fetching 17 files:  94%|█████████▍| 16/17 [04:19<00:25, 25.81s/it]Fetching 17 files: 100%|██████████| 17/17 [04:27<00:00, 21.04s/it]Fetching 17 files: 100%|██████████| 17/17 [04:27<00:00, 15.74s/it]
 [exit 0, 268 s]
 $ du -sh /tmp/fastwan/*
 4.0K	/tmp/fastwan/model_index.json
@@ -121,6 +125,7 @@ cos = (a * b).sum() / np.linalg.norm(a) / np.linalg.norm(b)
 print(f'UMT5-XXL TPU (bf16 weights) vs transformers f32: rel_l2={rel:.3e} cos={cos:.6f} max_abs={np.abs(a - b).max():.3e}')
 PY
 tokens: transformers 28 rust 28
+Loading weights:   0%|          | 0/242 [00:00<?, ?it/s]Loading weights: 100%|██████████| 242/242 [00:00<00:00, 7543.32it/s]
 transformers cpu f32 encode 2 s
 UMT5-XXL TPU (bf16 weights) vs transformers f32: rel_l2=6.905e-03 cos=0.999976 max_abs=5.666e-03
 [exit 0, 9 s]

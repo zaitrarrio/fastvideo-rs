@@ -1,9 +1,15 @@
 # Google TPU (`fastvideo tpu`)
 
 ADR-0025. A PJRT runtime (dlopen `libtpu.so`) and the Wan 2.1 / FastWan T2V
-DiT as one StableHLO program. Checked on a Cloud TPU v5e-1 with libtpu
-0.0.53.3 (`runs/2026-12-12-gcp-v5e-first-run`); use a current libtpu
-(`pip install 'jax[tpu]'` in Python ≥ 3.11), not a TPU VM image's own.
+DiT, UMT5-XXL and the Wan VAE decoder as StableHLO programs. Checked on a
+Cloud TPU v5e-1 (`docs/runs/2026-12-12-gcp-tpu-v5e-fastwan-e2e`): FastWan
+1.3B prompt → mp4 at 832×480×81 with everything on the chip, denoise 7.2 s
+with the Pallas flash kernel (23.7 s chunked), VAE decode 6.6 s at 59.6 dB
+from diffusers (bf16 kernels). The VAE builds `exp` exactly
+(`FASTVIDEO_TPU_VAE_NUMERICS`, default `exp-poly`): in f32 it is 1.36e-6 of
+diffusers on the TPU (`docs/runs/2026-12-12-gcp-tpu-v5e-vae-numerics`). Run the checks below on any
+other chip first. Use a current libtpu (`pip install 'jax[tpu]'` in Python
+≥ 3.11): a TPU VM image's own (0.0.17) refuses the programs.
 
 ## On a TPU VM
 
@@ -54,8 +60,41 @@ Or from precomputed UMT5 embeddings (`[n, 4096]` f32 dump, see
 `crates/fastvideo-tpu/src/io.rs`) with `--text prompt_embeds`; `fastvideo
 tpu umt5 --text-encoder DIR --prompt … --out prompt_embeds` writes them.
 
-Writes `latents.f32` + `latents.shape` (`[16, 21, 60, 104]`), to be decoded
-by the Wan VAE (CUDA path or diffusers).
+Writes `latents.f32` + `latents.shape` (`[16, 21, 60, 104]`). Add
+`--video out.mp4` to decode them on the TPU as well (the model root's `vae/`,
+or `--vae DIR`; ffmpeg with libx264, `--ffmpeg PATH`): prompt to mp4 on the
+device. `fastvideo tpu wan-vae --vae DIR --latents PREFIX --video out.mp4`
+decodes saved latents.
+
+## The Wan VAE decoder
+
+Two StableHLO programs, the first latent frame and every later one, fed one
+latent frame at a time; every causal convolution's cache (its last two input
+frames) stays on the device between calls, as diffusers' `feat_cache`. The
+kernels are bf16 by default (`--vae-dtype f32` for the reference),
+activations f32, frames clamped to [-1, 1]. Wan 2.1's VAE only (Wan 2.2's
+residual decoder is refused).
+
+```bash
+python3 scripts/tpu/check_wan_vae.py --bin target/release/fastvideo --work /tmp/vae-check --backend tpu --plugin "$PLUGIN"
+```
+
+## Flash attention
+
+The DiT's chunked softmax is bound by its f32 score traffic. `--attn-kernel
+FILE` (on `wan-dit`, `export-wan-dit`, `wan-denoise`) runs self-attention
+through jax's Pallas TPU flash kernel instead, lowered to StableHLO and
+spliced into the program:
+
+```bash
+python3 scripts/tpu/make_flash_attention.py --heads 12 --seq 32768 --head-dim 128 --scale-dim 128 --out flash.mlir
+```
+
+Tokens are padded to a multiple of 512 (pad tokens get their own segment
+id), heads to 128 lanes; the error message names the shapes a program needs.
+Lower it with the jax that matches the libtpu running it (the Mosaic body is
+versioned). TPU only: XLA:CPU cannot run it. `check_wan_dit.py
+--attn-kernel` adds it as a case.
 
 Other subcommands: `emit-wan-dit` / `emit-umt5` (the program text only),
 `export-umt5`,
@@ -66,9 +105,22 @@ Other subcommands: `emit-wan-dit` / `emit-umt5` (the program text only),
 
 `scripts/tpu/gcp_run.sh PROJECT BUCKET [ZONE] [HOURS]` runs
 `scripts/tpu/tpu_job.py` on a spot v5e-1 TPU VM (default `us-east1-c`, 3 h
-backstop): `tpu info` / `selftest`, both tiny parity checks on the TPU, then
-FastWan 1.3B from the Hub (UMT5-XXL on the TPU against transformers f32 on
-the VM's CPU, `wan-denoise --prompt` at 832×480×81, diffusers' Wan VAE decode
-to an mp4). Log and results go to `gs://BUCKET/fv-tpu/<run>/`; the VM deletes
-itself when the job ends or the backstop fires, and the script deletes it
-again. gcloud needs TPU Admin + Storage Admin on the project.
+backstop; `FV_TPU_SPOT=0` for on-demand): `tpu info` / `selftest`, the tiny
+DiT (chunked and flash), UMT5 and VAE checks on the TPU, then FastWan 1.3B
+from the Hub (UMT5-XXL on the TPU against transformers f32 on the VM's CPU,
+one DiT forward chunked vs flash, `wan-denoise --prompt --video` both ways,
+the TPU VAE against diffusers on 5 latent frames). Log and results go to
+`gs://BUCKET/fv-tpu/<run>/`; the VM deletes itself when the job ends or the
+backstop fires, and the script deletes it again. gcloud needs TPU Admin +
+Storage Admin on the project. The VM runs as the active gcloud service
+account (`FV_TPU_SA` to choose another): the project's default compute
+account cannot read the bucket or delete the VM. The startup script reports
+its steps as guest attributes (`gcloud compute tpus tpu-vm
+get-guest-attributes NAME --zone Z --query-path fv/`) for when nothing
+reaches the bucket.
+
+`FV_JOB=numerics scripts/tpu/gcp_run.sh …` runs a short job instead (about
+15 min): `scripts/tpu/probe_f32_ops.py` (each f32 op on the TPU against
+float64), the tiny VAE in f32 with each `FASTVIDEO_TPU_VAE_NUMERICS` form, and
+the FastWan VAE on random latents against diffusers per form
+(`scripts/tpu/compare_arrays.py`).

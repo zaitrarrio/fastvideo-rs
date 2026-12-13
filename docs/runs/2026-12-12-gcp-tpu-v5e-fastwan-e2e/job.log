@@ -1,0 +1,280 @@
+$ uname -a; head -2 /etc/os-release; nproc; free -g | head -2; df -h /tmp | tail -1
+Linux t1v-n-828db289-w-0 6.5.0-1013-gcp #13~22.04.1-Ubuntu SMP Wed Jan 24 23:39:40 UTC 2024 x86_64 x86_64 x86_64 GNU/Linux
+PRETTY_NAME="Ubuntu 22.04.3 LTS"
+NAME="Ubuntu"
+24
+               total        used        free      shared  buff/cache   available
+Mem:              47           0          45           0           1          45
+/dev/root        97G  7.9G   89G   9% /
+[exit 0, 0 s]
+$ python3 -m pip install -q uv && python3 -m uv venv -q -p 3.12 /opt/fv-venv
+WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager. It is recommended to use a virtual environment instead: <url>
+[exit 0, 6 s]
+$ python3 -m uv pip install -q -p /opt/fv-venv/bin/python 'jax[tpu]==0.12.1'
+[exit 0, 6 s]
+$ python3 -m uv pip install -q -p /opt/fv-venv/bin/python torch --index-url <url>
+[exit 0, 8 s]
+$ python3 -m uv pip install -q -p /opt/fv-venv/bin/python 'diffusers==0.43.0' 'transformers==5.27.1' safetensors ml_dtypes huggingface_hub hf_transfer sentencepiece imageio imageio-ffmpeg accelerate
+[exit 0, 6 s]
+plugin: /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so True
+$ python3 -m uv pip list -p /opt/fv-venv/bin/python 2>/dev/null | grep -iE '^(jax|jaxlib|libtpu|numpy|ml.dtypes|torch|transformers|diffusers)'
+diffusers          0.43.0
+jax                0.12.1
+jaxlib             0.12.1
+libtpu             0.0.53.3
+ml-dtypes          0.7.0
+numpy              2.5.5
+torch              2.15.0+cpu
+transformers       5.27.1
+[exit 0, 0 s]
+
+===== 1. info + selftest (Rust PJRT client) =====
+$ /opt/fv/fastvideo tpu info --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+platform=tpu version=TFRT TPU v5 lite
+Built on Dec 8 2026 04:25:50 (1796732750) cl/1038968578
+device id=0 kind=TPU v5 lite TPU_0(process=0,(0,0,0,0))
+[exit 0, 2 s]
+$ /opt/fv/fastvideo tpu selftest --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+platform=tpu version=TFRT TPU v5 lite
+Built on Dec 8 2026 04:25:50 (1796732750) cl/1038968578
+device id=0 kind=TPU v5 lite TPU_0(process=0,(0,0,0,0))
+PASS elementwise (mul, add, exp, tanh) max_abs=1.609e-5 tol=5.0e-5
+PASS dot_general x Wᵀ + transpose (HIGHEST) max_abs=4.768e-7 tol=1.0e-4
+PASS reduce max / sum softmax max_abs=2.831e-7 tol=1.0e-6
+PASS while + dynamic_slice / dynamic_update_slice max_abs=0.000e0 tol=0.0e0
+PASS func.call + bf16 dot_general → f32 max_abs=5.037e-3 tol=1.0e-2
+5/5 passed
+[exit 0, 2 s]
+ffmpeg: /opt/fv-venv/lib/python3.12/site-packages/imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v9.0.2
+
+===== 2. tiny parity on the TPU =====
+$ /opt/fv-venv/bin/python /opt/fv/scripts/make_flash_attention.py --heads 2 --seq 512 --head-dim 128 --scale-dim 12 --out /opt/fv/out/flash-tiny.mlir
+wrote /opt/fv/out/flash-tiny.mlir (8322 bytes, 2x512x128, scale 1/sqrt(12))
+[exit 0, 7 s]
+$ /opt/fv-venv/bin/python /opt/fv/scripts/check_wan_dit.py --bin /opt/fv/fastvideo --work /opt/fv/out/wan --backend tpu --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so --attn-kernel /opt/fv/out/flash-tiny.mlir
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+compiled in 0.5 s on device TPU v5 lite
+forward 0.002 s
+reference: [4, 3, 8, 8] |v|=18.2721 (/opt/fv/out/wan)
+PASS f32 chunked [Rust PJRT client]: rel_l2=1.600e-06 max_abs=3.457e-06 tol=1e-05
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+compiled in 0.5 s on device TPU v5 lite
+forward 0.002 s
+PASS f32 one chunk [Rust PJRT client]: rel_l2=1.602e-06 max_abs=3.457e-06 tol=1e-05
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+compiled in 0.5 s on device TPU v5 lite
+forward 0.002 s
+PASS bf16 weights [Rust PJRT client]: rel_l2=3.017e-03 max_abs=6.763e-03 tol=2e-02
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+compiled in 0.7 s on device TPU v5 lite
+forward 0.002 s
+PASS bf16 flash [Rust PJRT client]: rel_l2=3.017e-03 max_abs=6.763e-03 tol=2e-02
+PASS f32 chunked [tpu via jax]: rel_l2=1.600e-06 max_abs=3.457e-06 tol=1e-05
+PASS f32 one chunk [tpu via jax]: rel_l2=1.602e-06 max_abs=3.457e-06 tol=1e-05
+PASS bf16 weights [tpu via jax]: rel_l2=3.017e-03 max_abs=6.763e-03 tol=2e-02
+PASS bf16 flash [tpu via jax]: rel_l2=3.017e-03 max_abs=6.763e-03 tol=2e-02
+[exit 0, 27 s]
+$ /opt/fv-venv/bin/python /opt/fv/scripts/check_umt5.py --bin /opt/fv/fastvideo --work /opt/fv/out/umt5 --backend tpu --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00, 846.31it/s]
+padded+mask vs unpadded (torch): max_abs=1.01e-06
+reference: [160, 32] |h|=71.0577 (/opt/fv/out/umt5)
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+compiled in 0.8 s on device TPU v5 lite
+encode 0.001 s (150 tokens)
+PASS f32 [Rust PJRT client]: rel_l2=7.731e-06 max_abs=4.745e-05 tol=1e-05
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+compiled in 0.8 s on device TPU v5 lite
+encode 0.001 s (150 tokens)
+PASS bf16 weights [Rust PJRT client]: rel_l2=3.806e-03 max_abs=1.980e-02 tol=2e-02
+PASS f32 [tpu via jax]: rel_l2=7.731e-06 max_abs=4.745e-05 tol=1e-05
+PASS bf16 weights [tpu via jax]: rel_l2=3.806e-03 max_abs=1.980e-02 tol=2e-02
+[exit 0, 14 s]
+$ /opt/fv-venv/bin/python /opt/fv/scripts/check_wan_vae.py --bin /opt/fv/fastvideo --work /opt/fv/out/vae --backend tpu --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+vae: compiled in 16.0 s on device TPU v5 lite
+vae chunk 1/3 0.006 s
+vae chunk 2/3 0.007 s
+vae chunk 3/3 0.003 s
+vae decode 0.016 s
+reference: [3, 9, 32, 48] |x|=40.1605 (/opt/fv/out/vae)
+FAIL f32 kernels [Rust PJRT client]: rel_l2=3.236e-05 max_abs=6.616e-05 tol=1e-05
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+vae: compiled in 5.0 s on device TPU v5 lite
+vae chunk 1/3 0.004 s
+vae chunk 2/3 0.003 s
+vae chunk 3/3 0.001 s
+vae decode 0.009 s
+PASS bf16 kernels [Rust PJRT client]: rel_l2=9.918e-03 max_abs=1.233e-02 tol=2e-02
+FAIL f32 kernels [tpu via jax]: rel_l2=3.236e-05 max_abs=6.616e-05 tol=1e-05
+PASS bf16 kernels [tpu via jax]: rel_l2=9.918e-03 max_abs=1.233e-02 tol=2e-02
+[exit 1, 55 s]
+
+===== 3. real weights: FastWan 1.3B =====
+$ HF_HUB_ENABLE_HF_TRANSFER=1 /opt/fv-venv/bin/python -c "from huggingface_hub import snapshot_download as s; s('FastVideo/FastWan2.1-T2V-1.3B-Diffusers', allow_patterns=['transformer/*', 'text_encoder/*', 'tokenizer/*', 'vae/*', 'model_index.json', 'scheduler/*'], local_dir='/tmp/fastwan')"
+/opt/fv-venv/lib/python3.12/site-packages/huggingface_hub/constants.py:303: FutureWarning: The `HF_HUB_ENABLE_HF_TRANSFER` environment variable is deprecated as 'hf_transfer' is not used anymore. Please use `HF_XET_HIGH_PERFORMANCE` instead to enable high performance transfer with Xet. Visit <url> for more details.
+  warnings.warn(
+Fetching 17 files:   0%|          | 0/17 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 17 files:   6%|▌         | 1/17 [00:00<00:02,  7.57it/s]Fetching 17 files:  24%|██▎       | 4/17 [00:00<00:00, 16.07it/s]Fetching 17 files:  35%|███▌      | 6/17 [00:00<00:00, 14.46it/s]Fetching 17 files:  47%|████▋     | 8/17 [00:03<00:04,  1.86it/s]Fetching 17 files:  53%|█████▎    | 9/17 [00:03<00:03,  2.21it/s]Fetching 17 files:  59%|█████▉    | 10/17 [00:03<00:03,  2.20it/s]Fetching 17 files:  65%|██████▍   | 11/17 [00:31<00:43,  7.27s/it]Fetching 17 files:  71%|███████   | 12/17 [01:29<01:43, 20.78s/it]Fetching 17 files:  76%|███████▋  | 13/17 [03:14<02:54, 43.73s/it]Fetching 17 files:  82%|████████▏ | 14/17 [04:05<02:17, 45.88s/it]Fetching 17 files:  88%|████████▊ | 15/17 [04:10<01:08, 34.17s/it]Fetching 17 files:  94%|█████████▍| 16/17 [04:28<00:29, 29.46s/it]Fetching 17 files: 100%|██████████| 17/17 [04:29<00:00, 21.20s/it]Fetching 17 files: 100%|██████████| 17/17 [04:29<00:00, 15.87s/it]
+[exit 0, 270 s]
+$ du -sh /tmp/fastwan/*
+4.0K	/tmp/fastwan/model_index.json
+8.0K	/tmp/fastwan/scheduler
+22G	/tmp/fastwan/text_encoder
+21M	/tmp/fastwan/tokenizer
+5.6G	/tmp/fastwan/transformer
+485M	/tmp/fastwan/vae
+[exit 0, 0 s]
+
+--- 3a. UMT5-XXL on the TPU vs transformers on the CPU ---
+$ /opt/fv/fastvideo tpu umt5 --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so --text-encoder /tmp/fastwan/text_encoder --prompt "$(cat /opt/fv/out/prompt.txt)" --out /opt/fv/out/umt5_tpu
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+compiled in 3.8 s on device TPU v5 lite
+encode 0.060 s (28 tokens)
+[exit 0, 14 s]
+$ /opt/fv-venv/bin/python - <<'PY'
+import numpy as np, torch, time
+from transformers import AutoTokenizer, UMT5EncoderModel
+tok = AutoTokenizer.from_pretrained('/tmp/fastwan/tokenizer')
+ids = tok(open('/opt/fv/out/prompt.txt').read(), return_tensors='pt').input_ids
+shape = [int(x) for x in open('/opt/fv/out/umt5_tpu.shape').read().split()]
+tpu = np.fromfile('/opt/fv/out/umt5_tpu.f32', '<f4').reshape(shape)
+print('tokens: transformers', ids.shape[1], 'rust', shape[0])
+t0 = time.time()
+m = UMT5EncoderModel.from_pretrained('/tmp/fastwan/text_encoder', torch_dtype=torch.float32).eval()
+with torch.no_grad():
+    ref = m(input_ids=ids).last_hidden_state[0].numpy()
+print(f'transformers cpu f32 encode {time.time() - t0:.0f} s')
+n = min(len(ref), len(tpu))
+a, b = tpu[:n], ref[:n]
+rel = np.linalg.norm(a - b) / np.linalg.norm(b)
+cos = (a * b).sum() / np.linalg.norm(a) / np.linalg.norm(b)
+print(f'UMT5-XXL TPU (bf16 weights) vs transformers f32: rel_l2={rel:.3e} cos={cos:.6f} max_abs={np.abs(a - b).max():.3e}')
+PY
+tokens: transformers 28 rust 28
+Loading weights:   0%|          | 0/242 [00:00<?, ?it/s]Loading weights: 100%|██████████| 242/242 [00:00<00:00, 7779.61it/s]
+transformers cpu f32 encode 2 s
+UMT5-XXL TPU (bf16 weights) vs transformers f32: rel_l2=6.905e-03 cos=0.999976 max_abs=5.666e-03
+[exit 0, 9 s]
+
+--- 3b. one DiT forward: chunked attention vs the flash kernel ---
+$ /opt/fv-venv/bin/python /opt/fv/scripts/make_flash_attention.py --heads 12 --seq 32768 --head-dim 128 --scale-dim 128 --out /opt/fv/out/flash.mlir
+wrote /opt/fv/out/flash.mlir (12149 bytes, 12x32768x128, scale 1/sqrt(128))
+[exit 0, 3 s]
+$ /opt/fv-venv/bin/python -c "import numpy as np, sys; sys.path.insert(0, '/opt/fv/scripts'); import run_stablehlo as r; r.write_array('/opt/fv/out/latent0', np.random.default_rng(0).standard_normal((16, 21, 60, 104)).astype('f4'))"
+[exit 0, 0 s]
+$ /opt/fv/fastvideo tpu wan-dit --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so --transformer /tmp/fastwan --latent /opt/fv/out/latent0 --t 1000 --text /opt/fv/out/umt5_tpu  --out /opt/fv/out/v_chunked
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+compiled in 11.2 s on device TPU v5 lite
+forward 7.921 s
+[exit 0, 24 s]
+$ /opt/fv/fastvideo tpu wan-dit --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so --transformer /tmp/fastwan --latent /opt/fv/out/latent0 --t 1000 --text /opt/fv/out/umt5_tpu --attn-kernel /opt/fv/out/flash.mlir --out /opt/fv/out/v_flash
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+compiled in 10.4 s on device TPU v5 lite
+forward 2.420 s
+[exit 0, 18 s]
+$ /opt/fv-venv/bin/python -c "import numpy as np, sys; sys.path.insert(0, '/opt/fv/scripts'); import run_stablehlo as r; a=r.read_array('/opt/fv/out/v_flash','f32'); b=r.read_array('/opt/fv/out/v_chunked','f32'); print('DiT forward flash vs chunked: rel_l2=%.3e max_abs=%.3e' % (np.linalg.norm(a-b)/np.linalg.norm(b), np.abs(a-b).max()))"
+DiT forward flash vs chunked: rel_l2=5.314e-03 max_abs=3.262e-01
+[exit 0, 0 s]
+
+--- 3c. prompt -> mp4 on the TPU (UMT5, DiT, VAE) ---
+$ /opt/fv/fastvideo tpu wan-denoise --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so --transformer /tmp/fastwan --prompt "$(cat /opt/fv/out/prompt.txt)" --seed 1024  --out /opt/fv/out/latents_chunked --video /opt/fv/out/fastwan_tpu_chunked.mp4 --ffmpeg /opt/fv-venv/lib/python3.12/site-packages/imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v9.0.2
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+umt5: compiled in 3.7 s, encode 0.056 s (28 tokens)
+compiled in 10.7 s on device TPU v5 lite
+dmd step 1/3 t=1000 7.945 s
+dmd step 2/3 t=757 7.860 s
+dmd step 3/3 t=522 7.847 s
+denoise 23.653 s
+vae: compiled in 31.8 s on device TPU v5 lite
+vae chunk 1/21 0.213 s
+vae chunk 2/21 0.299 s
+vae chunk 21/21 0.296 s
+vae decode 6.577 s
+wrote /opt/fv/out/fastwan_tpu_chunked.mp4 (81 frames 832x480 at 16 fps)
+[exit 0, 91 s]
+$ /opt/fv/fastvideo tpu wan-denoise --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so --transformer /tmp/fastwan --prompt "$(cat /opt/fv/out/prompt.txt)" --seed 1024 --attn-kernel /opt/fv/out/flash.mlir --out /opt/fv/out/latents_flash --video /opt/fv/out/fastwan_tpu_flash.mp4 --ffmpeg /opt/fv-venv/lib/python3.12/site-packages/imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v9.0.2
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+umt5: compiled in 3.7 s, encode 0.059 s (28 tokens)
+compiled in 10.2 s on device TPU v5 lite
+dmd step 1/3 t=1000 2.455 s
+dmd step 2/3 t=757 2.365 s
+dmd step 3/3 t=522 2.352 s
+denoise 7.172 s
+vae: compiled in 31.6 s on device TPU v5 lite
+vae chunk 1/21 0.207 s
+vae chunk 2/21 0.299 s
+vae chunk 21/21 0.296 s
+vae decode 6.560 s
+wrote /opt/fv/out/fastwan_tpu_flash.mp4 (81 frames 832x480 at 16 fps)
+[exit 0, 74 s]
+$ /opt/fv-venv/bin/python -c "import numpy as np, sys; sys.path.insert(0, '/opt/fv/scripts'); import run_stablehlo as r; a=r.read_array('/opt/fv/out/latents_flash','f32'); b=r.read_array('/opt/fv/out/latents_chunked','f32'); print('latents flash vs chunked: rel_l2=%.3e' % (np.linalg.norm(a-b)/np.linalg.norm(b)))"
+latents flash vs chunked: rel_l2=2.797e-02
+[exit 0, 0 s]
+
+--- 3d. TPU VAE vs diffusers (CPU, f32), first 5 latent frames ---
+$ /opt/fv/fastvideo tpu wan-vae --plugin /opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so --vae /tmp/fastwan --latents /opt/fv/out/latents_chunked --out /opt/fv/out/frames_tpu
+plugin=/opt/fv-venv/lib/python3.12/site-packages/libtpu/libtpu.so pjrt_c_api=0.117
+vae: compiled in 32.3 s on device TPU v5 lite
+vae chunk 1/21 0.132 s
+vae chunk 2/21 0.306 s
+vae chunk 21/21 0.303 s
+vae decode 6.508 s
+[exit 0, 41 s]
+$ /opt/fv-venv/bin/python - <<'PY'
+import sys, time, numpy as np, torch, imageio
+sys.path.insert(0, '/opt/fv/scripts')
+import run_stablehlo as r
+from diffusers import AutoencoderKLWan
+z = torch.from_numpy(r.read_array('/opt/fv/out/latents_chunked', 'f32'))[None, :, :5]
+vae = AutoencoderKLWan.from_pretrained('/tmp/fastwan/vae', torch_dtype=torch.float32).eval()
+mean = torch.tensor(vae.config.latents_mean).view(1, -1, 1, 1, 1)
+std = torch.tensor(vae.config.latents_std).view(1, -1, 1, 1, 1)
+t0 = time.time()
+with torch.no_grad():
+    ref = vae.decode(z * std + mean, return_dict=False)[0][0].numpy()
+print(f'diffusers cpu decode of 5 latent frames {time.time() - t0:.0f} s', ref.shape)
+tpu = r.read_array('/opt/fv/out/frames_tpu', 'f32')[:, :ref.shape[1]]
+d = tpu - ref
+psnr = 10 * np.log10(4.0 / np.mean(d * d))
+print(f'VAE TPU (bf16 kernels) vs diffusers f32: rel_l2={np.linalg.norm(d) / np.linalg.norm(ref):.3e} '
+      f'max_abs={np.abs(d).max():.3e} psnr={psnr:.1f} dB')
+v = r.read_array('/opt/fv/out/frames_tpu', 'f32')
+for i in (0, 40, 80):
+    imageio.imwrite(f'/opt/fv/out/frame_{i:02d}.png', ((v[:, i].transpose(1, 2, 0) + 1) * 127.5).round().clip(0, 255).astype('uint8'))
+PY
+diffusers cpu decode of 5 latent frames 104 s (3, 17, 480, 832)
+VAE TPU (bf16 kernels) vs diffusers f32: rel_l2=3.544e-03 max_abs=1.824e-01 psnr=59.6 dB
+[exit 0, 111 s]
+$ ls -la /opt/fv/out
+total 424724
+drwxr-xr-x 5 root root      4096 Dec 12 21:38 .
+drwxr-xr-x 4 root root      4096 Dec 12 21:24 ..
+-rw-r--r-- 1 root root   1330254 Dec 12 21:34 fastwan_tpu_chunked.mp4
+-rw-r--r-- 1 root root   1331249 Dec 12 21:35 fastwan_tpu_flash.mp4
+-rw-r--r-- 1 root root      8322 Dec 12 21:25 flash-tiny.mlir
+-rw-r--r-- 1 root root     12149 Dec 12 21:32 flash.mlir
+-rw-r--r-- 1 root root    517363 Dec 12 21:38 frame_00.png
+-rw-r--r-- 1 root root    538251 Dec 12 21:38 frame_40.png
+-rw-r--r-- 1 root root    529584 Dec 12 21:38 frame_80.png
+-rw-r--r-- 1 root root 388177920 Dec 12 21:36 frames_tpu.f32
+-rw-r--r-- 1 root root        12 Dec 12 21:36 frames_tpu.shape
+-rw-r--r-- 1 root root   8386560 Dec 12 21:32 latent0.f32
+-rw-r--r-- 1 root root        12 Dec 12 21:32 latent0.shape
+-rw-r--r-- 1 root root   8386560 Dec 12 21:33 latents_chunked.f32
+-rw-r--r-- 1 root root        12 Dec 12 21:33 latents_chunked.shape
+-rw-r--r-- 1 root root   8386560 Dec 12 21:34 latents_flash.f32
+-rw-r--r-- 1 root root        12 Dec 12 21:34 latents_flash.shape
+-rw-r--r-- 1 root root       109 Dec 12 21:31 prompt.txt
+drwxr-xr-x 5 root root      4096 Dec 12 21:26 umt5
+-rw-r--r-- 1 root root    458752 Dec 12 21:31 umt5_tpu.f32
+-rw-r--r-- 1 root root         7 Dec 12 21:31 umt5_tpu.shape
+-rw-r--r-- 1 root root   8386560 Dec 12 21:32 v_chunked.f32
+-rw-r--r-- 1 root root        12 Dec 12 21:32 v_chunked.shape
+-rw-r--r-- 1 root root   8386560 Dec 12 21:32 v_flash.f32
+-rw-r--r-- 1 root root        12 Dec 12 21:32 v_flash.shape
+drwxr-xr-x 5 root root      4096 Dec 12 21:26 vae
+drwxr-xr-x 7 root root      4096 Dec 12 21:25 wan
+[exit 0, 0 s]
+done

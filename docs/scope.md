@@ -494,6 +494,7 @@ process: the first read is cached).
 | `FASTVIDEO_TECHNIQUES` | env | text: a profile path or compiled-in name | unset | at start-up | runtime | `techniques` | Technique profile to install when no `--techniques` flag did (`docs/techniques.md`). |
 | `FASTVIDEO_TEXT_FP8_TREE` | env | text: `0` (trimmed) skips the tree | `1` | per load | text encoders | `weights` | Text encoder from its pre-quantized FP8 tree when one is valid. |
 | `FASTVIDEO_TF32` | env, then profile | flag | `1` | once per process | runtime | `ffn_precision` | TF32 tensor-core math for f32 GEMMs. |
+| `FASTVIDEO_TPU_VAE_NUMERICS` | env | text: comma-separated `rsqrt-newton`, `silu-div`, `exp-poly`, or `none` (the device's own ops); empty = default; another word is an error | `exp-poly` | once per process | runtime | `tpu` | Exact forms of the TPU Wan VAE's RMS-norm rsqrt, SiLU and exp (ADR-0025). |
 | `FASTVIDEO_VAE_CHUNK` | env, then profile | usize: at least 1 | `2` | per call | Wan | `memory` | Latent frames per Wan VAE pass. |
 | `FASTVIDEO_VERIFY_UPLOAD` | env, then profile | flag | `0` | once per process | runtime | `debug` | Read back every staged upload and compare. |
 | `FASTVIDEO_VSA` | env, then profile | flag: the `fastvideo` CLI's VSA-id check reads `1` / `true` (any case, not trimmed) from the environment only | `0` | once per process | runtime | `attention_backend` | Wan block-sparse video attention. |
