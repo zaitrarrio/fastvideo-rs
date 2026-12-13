@@ -89,7 +89,9 @@ mp4, `--video`) and an optional Pallas flash attention kernel
 Pallas fine stage), the DMD loop as one device program (`--device-loop`)
 and the TAEHV decoder (`tpu taehv`, `--decoder taehv`). Out, as follow-ups: multi-chip
 sharding (the 14B's bf16 weights, 28 GB, exceed one v5e chip's 16 GB HBM),
-I2V / Wan 2.2 MoE, LTX / H3, serving.
+I2V / Wan 2.2 MoE, LTX / H3. Serving followed on 2026-12-13: fv-serve's
+`tpu` engine (one compiled canvas, FastWan 1.3B T2V) and fv-deploy's
+`--kind tpu` (a Cloud TPU node running it; docs/tpu/README.md "fv-serve").
 
 ## Consequences
 

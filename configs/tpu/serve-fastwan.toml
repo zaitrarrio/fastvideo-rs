@@ -1,0 +1,58 @@
+# fv-serve on a Cloud TPU VM (v6e-1): FastWan 1.3B text-to-video, UMT5, the
+# DiT (3 DMD steps, the built-in flash kernel) and TAEHV resident on one TPU
+# (fastvideo_tpu::pipeline; docs/tpu/README.md "fv-serve"). Booted by
+# `fv-deploy up --kind tpu` (crates/fastvideo-deploy/src/provider/tpu.rs).
+#
+# Kept outside configs/serve: those configs run on the fake / CUDA engines in
+# the capability and parameter goldens; this one needs `--features tpu` and a
+# TPU (crates/fastvideo-serve/tests/e2e.rs `tpu_config_resolves` checks it).
+#
+# One canvas, 832x480x81: every program is compiled for it at load (a job
+# asking for another size is refused with the reason). No WebRTC, director
+# or Reactor: the TPU engine has no causal sessions.
+
+[server]
+bind = "0.0.0.0:8000"
+state_dir = "/fvstate"
+shutdown_grace_s = 25
+
+[auth]
+mode = "keys"
+
+[artifacts]
+backend = "auto"
+url_ttl_s = 86400
+
+[jobs]
+backend = "auto"
+progress_interval_ms = 1000
+stale_after_s = 900
+
+[engine]
+backend = "tpu"
+post_encoder = "cpu-test-x264"
+job_deadline_s = 900
+
+[engine.tpu]
+width = 832
+height = 480
+frames = 81
+
+[[models]]
+variant = "fastwan21-1.3b-taehv"
+resident = true
+
+[protocols]
+fal_apps = ["fastvideo/fastwan21-1.3b"]
+openai_videos = true
+fastwan = true
+minimax = false
+fal = true
+fal_director = false
+ltx = false
+reactor = false
+native = true
+
+[limits]
+queue_max = 8
+body_max_mb = 16

@@ -7,9 +7,11 @@
 //! Programs are whole model forwards (one DiT step is one executable), the
 //! sampler stays on the host.
 //!
-//! Families: Wan 2.1 T2V DiT ([`wan_dit`], [`wan`]): one forward and
-//! FastWan's DMD sampler. The text encoder and the VAE are not ported yet
-//! (the DMD loop takes precomputed UMT5 embeddings and writes latents).
+//! Models: the Wan 2.1 T2V DiT ([`wan_dit`], [`wan`]: one forward and
+//! FastWan's DMD sampler, dense or VSA), UMT5 ([`umt5`]), the Wan VAE
+//! decoder ([`wan_vae`]) and TAEHV ([`taehv`]). [`pipeline`] keeps UMT5, the
+//! DiT and TAEHV resident for prompt-to-RGB text-to-video (what fv-serve's
+//! TPU engine and `fastvideo tpu generate` run).
 //!
 //! Trust: the Wan program is held to diffusers' `WanTransformer3DModel` by
 //! `scripts/tpu/check_wan_dit.py` (the exported program run by XLA's CPU
@@ -18,6 +20,7 @@
 
 pub mod compile_options;
 pub mod io;
+pub mod pipeline;
 pub mod pjrt;
 pub mod selftest;
 pub mod shlo;

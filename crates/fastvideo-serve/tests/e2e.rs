@@ -843,3 +843,35 @@ async fn multi_worker_with_shared_jobs_reads_across_workers() {
     let (s, _, _) = call(b, "GET", "/fv/v1/admin/keys", None, true).await;
     assert_eq!(s, StatusCode::NOT_FOUND, "minted keys are not shared here");
 }
+
+/// The TPU config (`configs/tpu/serve-fastwan.toml`, booted by `fv-deploy up
+/// --kind tpu`): parses under today's schema, validates, selects the TPU
+/// engine, and its one `[[models]]` entry resolves against the catalog to a
+/// Wan model (the TPU engine refuses any other family).
+#[test]
+fn tpu_config_resolves() {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../configs/tpu/serve-fastwan.toml");
+    let text = std::fs::read_to_string(&p).unwrap();
+    let c = Config::from_toml(&text, &p.display().to_string()).unwrap();
+    c.validate().unwrap();
+    assert_eq!(
+        c.engine.backend,
+        fastvideo_serve::config::EngineBackendKind::Tpu
+    );
+    assert_eq!(
+        (c.engine.tpu.width, c.engine.tpu.height, c.engine.tpu.frames),
+        (832, 480, 81)
+    );
+    let models = fastvideo_serve::app::cuda_models(&c).unwrap();
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].family(), fastvideo_protocol::Family::Wan);
+    // Built without `tpu`, the engine says so instead of starting another.
+    #[cfg(not(feature = "tpu"))]
+    {
+        let e = fastvideo_serve::app::build_engine(&c)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("without the `tpu` feature"), "{e}");
+    }
+}

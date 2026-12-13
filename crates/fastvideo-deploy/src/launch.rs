@@ -318,6 +318,7 @@ pub fn from_preset(repo: &Repo, req: &PresetRequest, stamp: &str) -> Result<Laun
         ProviderKind::RunpodPod | ProviderKind::RunpodServerless => runpod_launch(repo, req, stamp),
         ProviderKind::Vast => vast_launch(repo, req, stamp),
         ProviderKind::Gcp => gcp_launch(repo, req, stamp),
+        ProviderKind::GcpTpu => tpu_launch(repo, req, stamp),
     }
 }
 
@@ -453,7 +454,7 @@ fn runpod_launch(repo: &Repo, req: &PresetRequest, stamp: &str) -> Result<Launch
                 serverless: Some(default_serverless()),
             }
         }
-        ProviderKind::Vast | ProviderKind::Gcp => {
+        ProviderKind::Vast | ProviderKind::Gcp | ProviderKind::GcpTpu => {
             return Err(LaunchError::Preset(format!(
                 "{} is not a Runpod kind",
                 req.kind
@@ -791,6 +792,97 @@ pub fn gcp_options(
         idle_s,
         source_ranges,
         secret_manager,
+    })
+}
+
+/// The one Cloud TPU preset: FastWan 1.3B at 832×480×81 on fv-serve's TPU
+/// engine (family `wan`).
+pub const TPU_PRESET: &str = "fastwan-tpu";
+/// Its worker config (outside `configs/serve`: the goldens render every
+/// file there on the fake engine).
+pub const TPU_CONFIG: &str = "configs/tpu/serve-fastwan.toml";
+
+/// A Cloud TPU launch (`crate::provider::tpu`): `--preset fastwan-tpu
+/// --family wan`, `--image gs://…/fv-serve` (a portable fv-serve built with
+/// `--features tpu`), the accelerator (`--gpu`, default `v6e-1`), the EU
+/// zone that lists v6e (`europe-west4-a`), weights from the Hub, the
+/// config inline.
+pub fn tpu_launch(repo: &Repo, req: &PresetRequest, stamp: &str) -> Result<Launch, LaunchError> {
+    if req.preset != TPU_PRESET || req.family != "wan" {
+        return Err(LaunchError::Preset(format!(
+            "TPU: only --family wan --preset {TPU_PRESET}; got {} / {}",
+            req.family, req.preset
+        )));
+    }
+    let zone = match req.region.as_str() {
+        EU_REGION => crate::provider::tpu::DEFAULT_ZONE.to_owned(),
+        "us" => return Err(LaunchError::Region(guard::US_GONE.into())),
+        other => return Err(LaunchError::Region(format!("unknown region {other} (eu)"))),
+    };
+    let image = req
+        .image
+        .clone()
+        .filter(|i| i.starts_with("gs://"))
+        .ok_or_else(|| {
+            LaunchError::Preset(
+                "TPU: --image gs://…/fv-serve (a portable fv-serve built with --features tpu)"
+                    .into(),
+            )
+        })?;
+    let mut env = image_ident_env(&image, None);
+    for (k, v) in [
+        ("FV_SERVE_MODE", "http"),
+        ("FV_STATE_DIR", "/fvstate"),
+        ("FV_WEIGHTS", "/workspace/weights"),
+        ("RUST_LOG", "info"),
+        ("FV_API_KEYS", req.key_hash.as_str()),
+        ("FV_WEIGHTS_SOURCE", WeightsSource::Hub.as_str()),
+    ] {
+        env.insert(k.into(), v.into());
+    }
+    let (k, v) = inline_config(&read(&repo.root.join(TPU_CONFIG))?)
+        .map_err(|why| LaunchError::Preset(format!("{TPU_CONFIG}: {why}")))?;
+    env.insert(k, v);
+    let accelerators = if req.gpu_types.is_empty() {
+        vec![crate::provider::tpu::ACCELERATOR.to_owned()]
+    } else {
+        req.gpu_types.clone()
+    };
+    Ok(Launch {
+        schema: LAUNCH_SCHEMA,
+        name: format!("fv-deploy-{TPU_PRESET}-{stamp}"),
+        provider: ProviderKind::GcpTpu,
+        source: Some(LaunchSource {
+            family: req.family.clone(),
+            preset: TPU_PRESET.into(),
+            image: "tpu-binary".into(),
+            config: TPU_CONFIG.into(),
+        }),
+        image,
+        entrypoint: Vec::new(),
+        args: Vec::new(),
+        env,
+        ports: vec!["8000/tcp".into()],
+        gpu: GpuSpec {
+            types: accelerators,
+            count: 1,
+            allowed_cuda: Vec::new(),
+            min_cuda: None,
+            min_ram_gb: None,
+        },
+        placement: Placement {
+            region: Some(req.region.clone()),
+            data_centers: vec![zone],
+            volume: None,
+            cloud: CloudType::Secure,
+        },
+        disk: Disk {
+            container_gb: 100,
+            volume_gb: 0,
+        },
+        weights: WeightsSource::Hub,
+        guards: req.guards,
+        serverless: None,
     })
 }
 

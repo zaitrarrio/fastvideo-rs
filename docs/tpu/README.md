@@ -175,3 +175,48 @@ was preempted once).
 float64), the tiny VAE in f32 with each `FASTVIDEO_TPU_VAE_NUMERICS` form, and
 the FastWan VAE on random latents against diffusers per form
 (`scripts/tpu/compare_arrays.py`).
+
+## fv-serve
+
+`fv-serve` serves FastWan 1.3B on one TPU chip when built with
+`--features tpu` and given `engine.backend = "tpu"` (`configs/tpu/serve-fastwan.toml`;
+`fastvideo_engine_service::tpu::TpuBackend`). The engine holds UMT5-XXL, the
+DiT and TAEHV resident (bf16 weights, about 12 GB on a 32 GB v6e) and serves
+one compiled canvas, `[engine.tpu]` `width` × `height` × `frames` (default
+832×480×81): its capabilities advertise only that size, text-to-video, no
+audio, the seed knob, and a job asking for anything else is refused. The
+program is the host DMD loop (3 steps) with dense attention through the
+built-in Pallas flash kernel for 12 heads × 32760 tokens × 128
+(`kernels/flash_h12_s32768_d128.mlir`, lowered by jax 0.12.1 for libtpu
+0.0.53.3; VSA was slower on the v6e), decoded by TAEHV and muxed by ffmpeg.
+The PJRT plugin is `[engine.tpu] plugin`, else `FASTVIDEO_PJRT_PLUGIN`, else
+the usual libtpu locations; TAEHV is `[engine.tpu] taehv`, else
+`$FV_TAE_DIR/taew2_1.safetensors`, else
+`$FV_WEIGHTS/auxiliary/tae/taew2_1.safetensors`.
+
+`fastvideo tpu generate --model DIR --taehv F --prompt … --video out.mp4
+[--runs N]` runs the same pipeline from the command line.
+
+fv-deploy creates one (`--kind tpu`, `provider::tpu::GcpTpu`):
+
+```bash
+cargo zigbuild --release -p fastvideo-serve --bin fv-serve --features tpu,http-client --target x86_64-unknown-linux-gnu.2.31
+gcloud storage cp target/x86_64-unknown-linux-gnu/release/fv-serve gs://BUCKET/fv-tpu/serve/fv-serve
+FV_GCP_BUDGET_USD=10 fv-deploy up --kind tpu --family wan --preset fastwan-tpu --image gs://BUCKET/fv-tpu/serve/fv-serve --cap-s 5400 --yes --params '{"width":832,"height":480,"short_edge":null,"aspect_ratio":null}'
+```
+
+(`LIBOPUS_STATIC=1 LIBOPUS_NO_PKG=1` for the build where the host's libopus
+is not static: the TPU VM image has no libopus; audiopus-sys does not rerun
+for these variables, so remove `target/<triple>/release/build/audiopus_sys`
+first if it was built without them.) It creates a firewall rule
+for port 8000 from `--source-cidr` (default: this machine's addresses) and a
+v6e-1 node in `europe-west4-a` (`--tpu-zone`, EU zones only; `--gpu
+v5litepod-1` for a v5e, whose 16 GB also hold the bf16 models), running as
+`FV_TPU_SA` or the key's service account. The node's startup script
+(`scripts/tpu/serve-startup.sh`) deletes the node at the cap (`fv-cap-s`;
+fv-deploy's detached backstop deletes it too), installs ffmpeg and libtpu
+0.0.53.3, copies the binary, fetches FastWan from the Hub and taew2_1 from
+GitHub (sha256-checked) and starts fv-serve on port 8000 with the run's key.
+`fv-deploy logs ID --kind tpu` reads its progress from guest attributes.
+The price table (`provider::tpu::TPU_PRICES`) holds high estimates, not
+catalog prices.

@@ -522,7 +522,7 @@ pub fn deployment_of(kind: ProviderKind, id: &InstanceId) -> Option<(&'static st
                 .map_or(id.as_str(), |(e, _)| e)
                 .to_owned(),
         )),
-        ProviderKind::Vast | ProviderKind::Gcp => None,
+        ProviderKind::Vast | ProviderKind::Gcp | ProviderKind::GcpTpu => None,
     }
 }
 

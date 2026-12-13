@@ -87,7 +87,7 @@ describe("fv-deploy's types in TypeScript (src/launch-gen.ts, gen-configs.mjs)",
     expect(DEPLOY_SCHEMAS).toEqual(["launch", "instance", "offer", "account"]);
     expect(readFileSync(join(repo, "control/src/launch-gen.ts"), "utf8")).toBe((OUTPUTS as Record<string, () => string>)["src/launch-gen.ts"]!());
     const ts = launchGenTs();
-    for (const t of ["interface Launch ", "interface Instance ", "interface Offer ", "interface Account ", 'type ProviderKind = "runpod-pod" | "runpod-serverless" | "vast" | "gcp";', "LaunchZ: z.ZodType<Launch>"]) expect(ts).toContain(t);
+    for (const t of ["interface Launch ", "interface Instance ", "interface Offer ", "interface Account ", 'type ProviderKind = "runpod-pod" | "runpod-serverless" | "vast" | "gcp" | "gcp-tpu";', "LaunchZ: z.ZodType<Launch>"]) expect(ts).toContain(t);
   });
   it("validates as serde reads: unknown fields, a wrong kind, a negative disk or a missing guard are refused", () => {
     for (const l of [scriptPod(), scriptEndpoint()]) expect(LaunchZ.safeParse(wire(l)).success, l.provider).toBe(true);
@@ -177,7 +177,7 @@ describe("fv-deploy's types in TypeScript (src/launch-gen.ts, gen-configs.mjs)",
       }
       expect(err).toContain("stale: src/launch-gen.ts");
       gen();
-      expect(readFileSync(join(root, "control/src/launch-gen.ts"), "utf8")).toContain('export type ProviderKind = "runpod-pod" | "runpod-serverless" | "vast" | "gcp" | "gmi";');
+      expect(readFileSync(join(root, "control/src/launch-gen.ts"), "utf8")).toContain('export type ProviderKind = "runpod-pod" | "runpod-serverless" | "vast" | "gcp" | "gcp-tpu" | "gmi";');
       gen("--check");
     } finally {
       rmSync(root, { recursive: true, force: true });

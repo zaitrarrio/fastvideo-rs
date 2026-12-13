@@ -50,6 +50,7 @@ use fastvideo_deploy::provider::gcp::{
 };
 use fastvideo_deploy::provider::runpod::Flavour;
 use fastvideo_deploy::provider::runpod::{Pod, RunpodApi, RunpodUrls, Serverless};
+use fastvideo_deploy::provider::tpu::{self, GcpTpu, TpuOptions};
 use fastvideo_deploy::provider::vast::{Vast, VastApi};
 use fastvideo_deploy::provider::{
     schema, Cursor, Guards, Instance, InstanceId, Launch, Provider, ProviderKind, ReachOptions,
@@ -289,6 +290,10 @@ struct GcpArgs {
     /// balance); default FV_GCP_BUDGET_USD.
     #[arg(long)]
     budget_usd: Option<f64>,
+    /// Cloud TPU (`--kind tpu`): the zone (default europe-west4-a; EU zones
+    /// only).
+    #[arg(long)]
+    tpu_zone: Option<String>,
 }
 
 #[derive(Args, Clone)]
@@ -471,7 +476,7 @@ impl Ctx {
                 fastvideo_deploy::provider::runpod::API_KEY_VAR
             }
             ProviderKind::Vast => fastvideo_deploy::provider::vast::API_KEY_VAR,
-            ProviderKind::Gcp => gcp::TOKEN_VAR,
+            ProviderKind::Gcp | ProviderKind::GcpTpu => gcp::TOKEN_VAR,
         };
         self.env.get(var).unwrap_or("").to_owned()
     }
@@ -483,6 +488,20 @@ impl Ctx {
         kind: ProviderKind,
         keyed: bool,
         gcp_opts: Option<GcpOptions>,
+        budget: Option<f64>,
+        zone: Option<&str>,
+    ) -> Result<Box<dyn Provider + '_>, String> {
+        self.provider_with(kind, keyed, gcp_opts, None, budget, zone)
+    }
+
+    /// [`Ctx::provider`] with a Cloud TPU node's settings (`tpu_opts`;
+    /// defaults for id commands).
+    fn provider_with(
+        &self,
+        kind: ProviderKind,
+        keyed: bool,
+        gcp_opts: Option<GcpOptions>,
+        tpu_opts: Option<TpuOptions>,
         budget: Option<f64>,
         zone: Option<&str>,
     ) -> Result<Box<dyn Provider + '_>, String> {
@@ -541,6 +560,23 @@ impl Ctx {
                 });
                 Box::new(GcpVm::new(api, opts, assets, prices))
             }
+            ProviderKind::GcpTpu => {
+                let mut api = GcpApi::from_env(http, &self.clock, self.token.as_ref(), &self.env);
+                if let Some(b) = budget {
+                    api.budget_usd = Some(b);
+                }
+                // The launch's zone; the backstop's GCP_ZONE; else the default.
+                match (zone, self.env.get("GCP_ZONE")) {
+                    (Some(z), _) => api.zone = z.to_owned(),
+                    (None, Some(_)) => {}
+                    (None, None) => api.zone = tpu::DEFAULT_ZONE.to_owned(),
+                }
+                let mut p = GcpTpu::new(api, tpu_opts.unwrap_or_default());
+                if let Some(u) = self.env.get("FV_GCP_TPU_API") {
+                    p.tpu_api = u.trim_end_matches('/').to_owned();
+                }
+                Box::new(p)
+            }
         })
     }
 }
@@ -567,6 +603,38 @@ fn gcp_options(
     )
     .map(Some)
     .map_err(|e| e.to_string())
+}
+
+/// A Cloud TPU node's settings: the run stamp, `--spot`, who may reach it,
+/// and its service account (`FV_TPU_SA`, else the service-account key's
+/// `client_email`).
+fn tpu_options(a: &LaunchArgs, env: &BootEnv, stamp: &str, cidrs: Vec<String>) -> TpuOptions {
+    let from_key = || {
+        env.get("GCP_SA_KEY_JSON")
+            .map(str::to_owned)
+            .or_else(|| {
+                env.get("GCP_SA_KEY_FILE")
+                    .and_then(|f| std::fs::read_to_string(f).ok())
+            })
+            .and_then(|k| tpu::key_client_email(&k))
+    };
+    TpuOptions {
+        run: stamp.to_owned(),
+        spot: a.gcp.spot,
+        source_ranges: cidrs,
+        service_account: env
+            .get("FV_TPU_SA")
+            .map(str::to_owned)
+            .or_else(from_key)
+            .unwrap_or_default(),
+    }
+}
+
+/// `--tpu-zone` on a Cloud TPU launch.
+fn apply_tpu_zone(a: &LaunchArgs, l: &mut Launch) {
+    if let (ProviderKind::GcpTpu, Some(z)) = (l.provider, &a.gcp.tpu_zone) {
+        l.placement.data_centers = vec![z.clone()];
+    }
 }
 
 /// `--source-cidr`, else `FV_GCP_SOURCE_CIDR` (comma or space separated);
@@ -677,17 +745,25 @@ fn cmd_plan(a: &LaunchArgs) -> Result<(), String> {
     let ctx = Ctx::new(Some(root), true)?;
     let stamp = launch::utc_stamp(ctx.clock.now());
     let req = request(a, KEY_HASH_PLACEHOLDER)?;
-    let l = launch::from_preset(&repo, &req, &stamp).map_err(|e| e.to_string())?;
+    let mut l = launch::from_preset(&repo, &req, &stamp).map_err(|e| e.to_string())?;
+    apply_tpu_zone(a, &mut l);
     guard::check_guards(&l.guards).map_err(|e| e.to_string())?;
     guard::check_region(&l).map_err(|e| e.to_string())?;
     let cidrs = source_cidrs(a, &ctx.env, None)?;
+    let tpu_opts = (l.provider == ProviderKind::GcpTpu)
+        .then(|| tpu_options(a, &ctx.env, &stamp, cidrs.clone()));
     let opts = gcp_options(a, &repo, &req, &stamp, cidrs)?;
     let zone = l.placement.data_centers.first().map(String::as_str);
-    let p = ctx.provider(l.provider, false, opts, a.gcp.budget_usd, zone)?;
+    let p = ctx.provider_with(l.provider, false, opts, tpu_opts, a.gcp.budget_usd, zone)?;
     let mut calls = p.payload(&l).map_err(|e| e.to_string())?;
     if l.provider == ProviderKind::Gcp {
         for c in &mut calls {
             gcp::redact_for_display(&mut c.body);
+        }
+    }
+    if l.provider == ProviderKind::GcpTpu {
+        for c in &mut calls {
+            tpu::redact_for_display(&mut c.body);
         }
     }
     print_json(&json!({
@@ -756,7 +832,8 @@ fn cmd_up(u: &UpArgs) -> Result<bool, String> {
     let stamp = launch::utc_stamp(clock.now());
     let req = request(&u.launch, &launch::key_hash(&key))?;
     let mut l = launch::from_preset(&repo, &req, &stamp).map_err(|e| e.to_string())?;
-    if l.provider == ProviderKind::Gcp
+    apply_tpu_zone(&u.launch, &mut l);
+    if matches!(l.provider, ProviderKind::Gcp | ProviderKind::GcpTpu)
         && ctx.env.get(gcp::TOKEN_VAR).is_some()
         && l.guards.cap_s.unwrap_or(0) > STATIC_TOKEN_MAX_CAP_S
     {
@@ -767,13 +844,25 @@ fn cmd_up(u: &UpArgs) -> Result<bool, String> {
             gcp::TOKEN_VAR
         ));
     }
-    let opts = if l.provider == ProviderKind::Gcp {
-        let cidrs = source_cidrs(&u.launch, &ctx.env, Some(ctx.http.as_ref()))?;
-        gcp_options(&u.launch, &repo, &req, &stamp, cidrs)?
-    } else {
-        None
+    let mut tpu_opts = None;
+    let opts = match l.provider {
+        ProviderKind::Gcp => {
+            let cidrs = source_cidrs(&u.launch, &ctx.env, Some(ctx.http.as_ref()))?;
+            gcp_options(&u.launch, &repo, &req, &stamp, cidrs)?
+        }
+        ProviderKind::GcpTpu => {
+            let cidrs = source_cidrs(&u.launch, &ctx.env, Some(ctx.http.as_ref()))?;
+            tpu_opts = Some(tpu_options(&u.launch, &ctx.env, &stamp, cidrs));
+            None
+        }
+        _ => None,
     };
-    let pinned = launch::ghcr_resolve(ctx.http.as_ref(), &l.image).map_err(|e| e.to_string())?;
+    // A TPU node runs a gs:// binary, not an image: nothing to pin.
+    let pinned = if l.provider == ProviderKind::GcpTpu {
+        l.image.clone()
+    } else {
+        launch::ghcr_resolve(ctx.http.as_ref(), &l.image).map_err(|e| e.to_string())?
+    };
     launch::pin_image(&mut l, &pinned);
     log.line(&format!(
         "[fv-deploy] {} {} on {}: image {pinned}",
@@ -785,7 +874,14 @@ fn cmd_up(u: &UpArgs) -> Result<bool, String> {
     let api_key = ctx.key(l.provider);
     let leaks = |s: &str| !api_key.is_empty() && s.contains(api_key.as_str());
     let zone = l.placement.data_centers.first().map(String::as_str);
-    let p = ctx.provider(l.provider, true, opts, u.launch.gcp.budget_usd, zone)?;
+    let p = ctx.provider_with(
+        l.provider,
+        true,
+        opts,
+        tpu_opts,
+        u.launch.gcp.budget_usd,
+        zone,
+    )?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut backstop = DetachedBackstop::new(
         exe,
@@ -895,7 +991,7 @@ fn id_kind(
 /// environment: for GCP the zone, the project, the budget and the repository
 /// root (its token script), which `up` may have taken from elsewhere.
 fn backstop_env(ctx: &Ctx, l: &Launch, budget: Option<f64>) -> Vec<(String, String)> {
-    if l.provider != ProviderKind::Gcp {
+    if !matches!(l.provider, ProviderKind::Gcp | ProviderKind::GcpTpu) {
         // Runpod: the repository root, where the backstop finds
         // deploy/d1/registry.sql for its ledger write (C3d).
         return ctx
@@ -935,7 +1031,10 @@ fn with_provider<T>(
     let clock = &ctx.clock;
     let url = match kind {
         ProviderKind::RunpodPod => Some(RunpodUrls::from_env(&ctx.env).pod_url(&a.id)),
-        ProviderKind::RunpodServerless | ProviderKind::Vast | ProviderKind::Gcp => None,
+        ProviderKind::RunpodServerless
+        | ProviderKind::Vast
+        | ProviderKind::Gcp
+        | ProviderKind::GcpTpu => None,
     };
     let inst = rec.unwrap_or(Instance {
         id: InstanceId::new(a.id.clone()),
@@ -952,7 +1051,7 @@ fn with_provider<T>(
     });
     // GCP: the zone `up` recorded, else --zone; never a default.
     let zone = match kind {
-        ProviderKind::Gcp => Some(
+        ProviderKind::Gcp | ProviderKind::GcpTpu => Some(
             a.zone
                 .clone()
                 .or_else(|| inst.data_center.clone())
@@ -1099,7 +1198,7 @@ fn run() -> Result<bool, String> {
             let clock = &ctx.clock;
             let p = ctx.provider(kind, true, None, None, None)?;
             // GCP: a token must come now, not first at the deadline.
-            if kind == ProviderKind::Gcp {
+            if matches!(kind, ProviderKind::Gcp | ProviderKind::GcpTpu) {
                 p.status(&InstanceId::new(id.clone()))
                     .map_err(|e| format!("GCP backstop: {e}"))?;
             }

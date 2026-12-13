@@ -130,6 +130,7 @@ pub fn check_region(l: &Launch) -> Result<(), GuardError> {
         ProviderKind::RunpodPod | ProviderKind::RunpodServerless => {}
         ProviderKind::Vast => return check_vast(l),
         ProviderKind::Gcp => return check_gcp(l),
+        ProviderKind::GcpTpu => return check_tpu(l),
     }
     if l.weights == WeightsSource::R2 {
         // Every tree comes from R2 (owner decision 2026-11-30): no volume,
@@ -220,6 +221,26 @@ fn check_gcp(l: &Launch) -> Result<(), GuardError> {
     }
 }
 
+/// Cloud TPU: an EU zone (CLAUDE.md: EU only), no volume, the public
+/// weights from the Hub (the node holds no credentials).
+fn check_tpu(l: &Launch) -> Result<(), GuardError> {
+    let Some(zone) = l.placement.data_centers.first() else {
+        return Err(GuardError::Region("TPU: no zone".into()));
+    };
+    if !zone.starts_with("europe-") {
+        return Err(GuardError::Region(format!(
+            "TPU zone {zone}: EU zones only (europe-*; CLAUDE.md)"
+        )));
+    }
+    if l.placement.volume.is_some() || l.weights != WeightsSource::Hub {
+        return Err(GuardError::Region(format!(
+            "TPU: weights source {}: a TPU node mounts no volume and fetches the public weights from the Hub (hub)",
+            l.weights.as_str()
+        )));
+    }
+    Ok(())
+}
+
 /// The default price cap of a provider ($/hr): Runpod's for one GPU
 /// ([`MAX_USD_PER_HR`]), the scripts' for Vast (`VAST_MAX_DPH` 0.60) and for
 /// a whole GCP VM (`FV_GCP_MAX_DPH` 6.0).
@@ -227,7 +248,7 @@ pub fn default_max_usd_per_hr(kind: ProviderKind) -> f64 {
     match kind {
         ProviderKind::RunpodPod | ProviderKind::RunpodServerless => MAX_USD_PER_HR,
         ProviderKind::Vast => VAST_MAX_USD_PER_HR,
-        ProviderKind::Gcp => crate::provider::gcp::MAX_USD_PER_HR,
+        ProviderKind::Gcp | ProviderKind::GcpTpu => crate::provider::gcp::MAX_USD_PER_HR,
     }
 }
 

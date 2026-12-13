@@ -27,11 +27,16 @@ uuid.workspace = true
 
 # Only this crate may touch CUDA, and only behind `cuda` (design §2.2).
 fastvideo-cudarc = { workspace = true, optional = true }
+# The Google TPU runtime (libtpu through PJRT, dlopened), behind `tpu`.
+fastvideo-tpu = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
 
 [features]
 default = []
 # CudaBackend over the fastvideo-cudarc pipelines (WP-11). FakeBackend is always built.
 cuda = ["dep:fastvideo-cudarc", "fastvideo-cudarc/cuda"]
+# TpuBackend: FastWan T2V on one TPU (fastvideo-tpu; no CUDA).
+tpu = ["dep:fastvideo-tpu", "dep:bytes"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["sync", "time", "rt", "rt-multi-thread", "macros", "test-util"] }
