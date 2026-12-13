@@ -15,6 +15,7 @@ pub enum Elem {
     F32,
     Bf16,
     I32,
+    U8,
     I1,
 }
 
@@ -24,6 +25,7 @@ impl Elem {
             Elem::F32 => "f32",
             Elem::Bf16 => "bf16",
             Elem::I32 => "i32",
+            Elem::U8 => "ui8",
             Elem::I1 => "i1",
         }
     }
@@ -190,7 +192,7 @@ impl Body {
         // A bf16 constant is written as an f32 literal converted below.
         let lit = match elem {
             Elem::F32 | Elem::Bf16 => fmt_f32(v),
-            Elem::I32 => format!("{}", v as i64),
+            Elem::I32 | Elem::U8 => format!("{}", v as i64),
             Elem::I1 => (if v != 0.0 { "true" } else { "false" }).to_string(),
         };
         let celem = if elem == Elem::Bf16 { Elem::F32 } else { elem };
@@ -361,6 +363,29 @@ impl Body {
         )
     }
 
+    /// `a <dir> b` elementwise, `dir` one of `EQ NE LT LE GT GE`.
+    pub fn compare(&mut self, a: &Val, b: &Val, dir: &str) -> Val {
+        assert_eq!(a.ty, b.ty, "compare: operand types differ");
+        assert!(
+            ["EQ", "NE", "LT", "LE", "GT", "GE"].contains(&dir),
+            "compare direction {dir}"
+        );
+        let out = a.ty.with_elem(Elem::I1);
+        self.generic(
+            "compare",
+            &[a, b],
+            &format!("comparison_direction = #stablehlo<comparison_direction {dir}>"),
+            out,
+        )
+    }
+
+    /// `pred ? a : b` elementwise.
+    pub fn select(&mut self, pred: &Val, a: &Val, b: &Val) -> Val {
+        assert_eq!(a.ty, b.ty, "select: operand types differ");
+        assert_eq!(pred.ty, a.ty.with_elem(Elem::I1), "select: predicate type");
+        self.generic("select", &[pred, a, b], "", a.ty.clone())
+    }
+
     // ---- shapes ----------------------------------------------------------
 
     pub fn reshape(&mut self, a: &Val, dims: &[i64]) -> Val {
@@ -505,6 +530,79 @@ impl Body {
         self.generic("dynamic_update_slice", &ins, "", a.ty.clone())
     }
 
+    /// Rows of `table` (its leading axis) at `idx` (i32, any shape):
+    /// `out[i..., r...] = table[idx[i...], r...]`, i.e. `table[idx]` in numpy.
+    /// Out-of-range indices are clamped (the `gather` semantics).
+    pub fn take(&mut self, table: &Val, idx: &Val) -> Val {
+        assert_eq!(idx.elem(), Elem::I32, "take: indices must be i32");
+        let ir = idx.ty.rank() as i64;
+        let tr = table.ty.rank() as i64;
+        assert!(tr >= 1, "take: table rank");
+        let mut dims: Vec<i64> = idx.dims().to_vec();
+        dims.extend_from_slice(&table.dims()[1..]);
+        let offset: Vec<i64> = (ir..ir + tr - 1).collect();
+        let mut sizes = vec![1i64];
+        sizes.extend_from_slice(&table.dims()[1..]);
+        let attrs = format!(
+            "dimension_numbers = #stablehlo.gather<offset_dims = {}, collapsed_slice_dims = [0], \
+             start_index_map = [0], index_vector_dim = {ir}>, indices_are_sorted = false, \
+             slice_sizes = {}",
+            list(&offset),
+            arr(&sizes)
+        );
+        self.generic(
+            "gather",
+            &[table, idx],
+            &attrs,
+            Ty::new(table.elem(), &dims),
+        )
+    }
+
+    /// Sort `keys` descending along its last axis, stably (equal keys keep
+    /// their order, so the lower index comes first), carrying the i32 index
+    /// along that axis. Returns `(sorted keys, indices)`.
+    pub fn sort_desc_with_index(&mut self, keys: &Val) -> (Val, Val) {
+        let r = keys.ty.rank();
+        assert!(r >= 1, "sort rank");
+        let idx = self.iota(Elem::I32, keys.dims(), r - 1);
+        let s = Ty::new(keys.elem(), &[]).mlir();
+        let i = Ty::new(Elem::I32, &[]).mlir();
+        let (a, b, c, d, g) = (
+            self.fresh(),
+            self.fresh(),
+            self.fresh(),
+            self.fresh(),
+            self.fresh(),
+        );
+        let base = self.fresh();
+        let pad = "  ".repeat(self.indent);
+        let text = format!(
+            "{base}:2 = \"stablehlo.sort\"({}, {}) ({{\n\
+             {pad}  ^bb0({a}: {s}, {b}: {s}, {c}: {i}, {d}: {i}):\n\
+             {pad}    {g} = \"stablehlo.compare\"({a}, {b}) {{comparison_direction = #stablehlo<comparison_direction GT>}} : ({s}, {s}) -> tensor<i1>\n\
+             {pad}    \"stablehlo.return\"({g}) : (tensor<i1>) -> ()\n\
+             {pad}}}) {{dimension = {} : i64, is_stable = true}} : ({}, {}) -> ({}, {})",
+            keys.name,
+            idx.name,
+            r - 1,
+            keys.ty.mlir(),
+            idx.ty.mlir(),
+            keys.ty.mlir(),
+            idx.ty.mlir()
+        );
+        self.emit(text);
+        (
+            Val {
+                name: format!("{base}#0"),
+                ty: keys.ty.clone(),
+            },
+            Val {
+                name: format!("{base}#1"),
+                ty: idx.ty.clone(),
+            },
+        )
+    }
+
     // ---- contractions and reductions --------------------------------------
 
     /// `dot_general` with the given batch / contracting axes; the output is
@@ -602,6 +700,40 @@ impl Body {
             pad[0].0, pad[0].1, pad[1].0, pad[1].1, pad[2].0, pad[2].1
         );
         self.generic("convolution", &[x, w], &attrs, Ty::new(out, &dims))
+    }
+
+    /// A 2-D convolution in PyTorch's layout: `x` `[N, Cin, H, W]`, `w`
+    /// `[Cout, Cin, kH, kW]`, stride 1, zero padding `pad` on every side.
+    pub fn conv2d(&mut self, x: &Val, w: &Val, pad: i64, out: Elem, precision: Precision) -> Val {
+        assert_eq!(x.elem(), w.elem(), "conv2d operand types");
+        assert_eq!(x.ty.rank(), 4, "conv2d input rank");
+        assert_eq!(w.ty.rank(), 4, "conv2d kernel rank");
+        assert_eq!(
+            x.dims()[1],
+            w.dims()[1],
+            "conv2d channels {:?} x {:?}",
+            x.dims(),
+            w.dims()
+        );
+        let oh = x.dims()[2] + 2 * pad - w.dims()[2] + 1;
+        let ow = x.dims()[3] + 2 * pad - w.dims()[3] + 1;
+        assert!(oh > 0 && ow > 0, "conv2d: empty output");
+        let p = precision.mlir();
+        let attrs = format!(
+            "batch_group_count = 1 : i64, \
+             dimension_numbers = #stablehlo.conv<[b, f, 0, 1]x[o, i, 0, 1]->[b, f, 0, 1]>, \
+             feature_group_count = 1 : i64, \
+             padding = dense<[[{pad}, {pad}], [{pad}, {pad}]]> : tensor<2x2xi64>, \
+             precision_config = [#stablehlo<precision {p}>, #stablehlo<precision {p}>], \
+             rhs_dilation = array<i64: 1, 1>, window_strides = array<i64: 1, 1>"
+        );
+        let dims = [x.dims()[0], w.dims()[0], oh, ow];
+        self.generic("convolution", &[x, w], &attrs, Ty::new(out, &dims))
+    }
+
+    /// Round half to even.
+    pub fn round_even(&mut self, a: &Val) -> Val {
+        self.unary("round_nearest_even", a)
     }
 
     fn reduce(&mut self, a: &Val, axes: &[i64], op: &str, init: f32) -> Val {
@@ -900,6 +1032,32 @@ mod tests {
         let a = f.param(Ty::f32(&[2]));
         let b = f.param(Ty::f32(&[3]));
         f.body.add(&a, &b);
+    }
+
+    #[test]
+    fn take_shapes_and_text() {
+        let mut f = Func::new("main", true);
+        let t = f.param(Ty::f32(&[10, 3, 4]));
+        let i = f.param(Ty::new(Elem::I32, &[2, 5]));
+        let g = f.body.take(&t, &i);
+        assert_eq!(g.dims(), &[2, 5, 3, 4]);
+        let text = f.finish(&[&g]);
+        assert!(text.contains("offset_dims = [2, 3]"));
+        assert!(text.contains("index_vector_dim = 2"));
+        assert!(text.contains("slice_sizes = array<i64: 1, 3, 4>"));
+    }
+
+    #[test]
+    fn sort_returns_keys_and_indices() {
+        let mut f = Func::new("main", true);
+        let a = f.param(Ty::f32(&[3, 7]));
+        let (k, i) = f.body.sort_desc_with_index(&a);
+        assert_eq!(k.ty, Ty::f32(&[3, 7]));
+        assert_eq!(i.ty, Ty::new(Elem::I32, &[3, 7]));
+        let text = f.finish(&[&k, &i]);
+        assert!(text.contains("is_stable = true"));
+        assert!(text.contains("dimension = 1 : i64"));
+        assert!(text.contains("comparison_direction GT"));
     }
 
     #[test]

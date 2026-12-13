@@ -19,6 +19,11 @@ writes everything under $FV_OUT (default /tmp/fv-out). Stages:
       against the TPU decode.
 
 Each stage runs even if an earlier one failed; the log says which passed.
+
+FV_JOB=fast runs the fast-path job instead (VSA, the device DMD loop,
+TAEHV; the v6e run): tiny parity for each, then FastWan at 832x480x81 with
+every attention path timed on one forward, the denoise with the host and the
+device loop, and TAEHV against the Wan VAE on the same latents.
 """
 import os
 import sys
@@ -107,6 +112,115 @@ PY""", timeout=1800)
                f"--vae-dtype {dt} --latents {W}/zr --out {out}", timeout=1800)
             sh(f"{PY} {SCRIPTS}/compare_arrays.py {out} {W}/ref "
                f"--label 'FastWan VAE {form} {dt} vs diffusers f32'")
+    print("done", flush=True)
+    sys.exit(0)
+
+TAEHV_URL = ("https://huggingface.co/madebyollin/taehv/resolve/"
+             "e589fddc076e77f5ba8cd6baabe4ba3260b261cd/safetensors/taew2_1.safetensors")
+TAEHV_SHA = "04766eac0221b5390b985ae3fdcca652cbb4b1e8b82b28ea7ff89dfad1b1a93f"
+
+
+def compare(a, b, label, psnr_range=None):
+    """rel-L2 (and PSNR over `psnr_range`) between two dump files."""
+    extra = ""
+    if psnr_range:
+        extra = (f"d=a-b; print('  psnr=%.2f dB' % (10*np.log10({psnr_range}**2/np.mean(d*d))))")
+    sh(f"{PY} -c \"import numpy as np, sys; sys.path.insert(0, '{SCRIPTS}'); import run_stablehlo as r; "
+       f"a=r.read_array('{a}','f32'); b=r.read_array('{b}','f32'); "
+       f"print('{label}: rel_l2=%.3e max_abs=%.3e' % (np.linalg.norm(a-b)/np.linalg.norm(b), np.abs(a-b).max())); "
+       f"{extra}\"")
+
+
+if os.environ.get("FV_JOB") == "fast":
+    FFMPEG = subprocess.run([PY, "-c", "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"],
+                            capture_output=True, text=True).stdout.strip() or "ffmpeg"
+    print("\n===== fast 1. tiny parity: VSA (XLA + Pallas), TAEHV, flash =====", flush=True)
+    sh(f"{PY} {SCRIPTS}/make_vsa_attention.py --check", timeout=900)
+    sh(f"{PY} {SCRIPTS}/make_flash_attention.py --heads 2 --seq 512 --head-dim 128 --scale-dim 12 "
+       f"--out {W}/flash-tiny.mlir", timeout=600)
+    sh(f"{PY} {SCRIPTS}/make_vsa_attention.py --tiles 8 --topk 2 --head-dim 128 --scale-dim 12 "
+       f"--group 4 --out {W}/vsa-tiny.mlir", timeout=600)
+    sh(f"{PY} {SCRIPTS}/check_wan_dit.py --bin {B} --work {W}/wan --backend tpu --plugin {plugin} "
+       f"--attn-kernel {W}/flash-tiny.mlir --vsa --vsa-kernel {W}/vsa-tiny.mlir", timeout=2400)
+    sh(f"{PY} {SCRIPTS}/check_taehv.py --bin {B} --work {W}/taehv --backend tpu --plugin {plugin}",
+       timeout=1800)
+    sh(f"curl -sSfL -o {W}/taew2_1.safetensors {TAEHV_URL} && "
+       f"echo '{TAEHV_SHA}  {W}/taew2_1.safetensors' | sha256sum -c", timeout=600)
+    sh(f"{PY} {SCRIPTS}/check_taehv.py --bin {B} --work {W}/taehv-real --backend tpu --plugin {plugin} "
+       f"--weights {W}/taew2_1.safetensors", timeout=1800)
+
+    print("\n===== fast 2. FastWan 1.3B at 832x480x81 =====", flush=True)
+    rc = sh(f"HF_HUB_ENABLE_HF_TRANSFER=1 {PY} -c \"from huggingface_hub import snapshot_download as s; "
+            "s('FastVideo/FastWan2.1-T2V-1.3B-Diffusers', allow_patterns=['transformer/*', 'text_encoder/*', "
+            f"'tokenizer/*', 'vae/*', 'model_index.json', 'scheduler/*'], local_dir='{M}')\"", timeout=3600)
+    if rc != 0:
+        sys.exit(1)
+    with open(f"{W}/prompt.txt", "w") as f:
+        f.write(PROMPT)
+    # 21 x 30 x 52 patch grid: 32760 tokens, 624 VSA tiles, top 125 at 0.8.
+    sh(f"{PY} {SCRIPTS}/make_flash_attention.py --heads 12 --seq 32768 --head-dim 128 --scale-dim 128 "
+       f"--out {W}/flash.mlir", timeout=600)
+    sh(f"{PY} {SCRIPTS}/make_vsa_attention.py --tiles 624 --topk 125 --head-dim 128 --scale-dim 128 "
+       f"--group 4 --out {W}/vsa.mlir", timeout=600)
+    sh(f"{B} tpu umt5 --plugin {plugin} --text-encoder {M}/text_encoder --prompt \"$(cat {W}/prompt.txt)\" "
+       f"--out {W}/umt5_tpu", timeout=3600)
+
+    print("\n--- fast 2a. one DiT forward per attention path ---", flush=True)
+    sh(f"{PY} -c \"import numpy as np, sys; sys.path.insert(0, '{SCRIPTS}'); import run_stablehlo as r; "
+       f"r.write_array('{W}/latent0', np.random.default_rng(0).standard_normal((16, 21, 60, 104)).astype('f4'))\"")
+    paths = {
+        "flash": f"--attn-kernel {W}/flash.mlir",
+        "vsa-pallas": f"--vsa-sparsity 0.8 --vsa-kernel {W}/vsa.mlir",
+        "vsa-xla": "--vsa-sparsity 0.8 --vsa-chunk 24",
+    }
+    for tag, extra in paths.items():
+        sh(f"{B} tpu wan-dit --plugin {plugin} --transformer {M} --latent {W}/latent0 --t 757 "
+           f"--text {W}/umt5_tpu {extra} --out {W}/v_{tag}", timeout=2400)
+    compare(f"{W}/v_vsa-pallas", f"{W}/v_vsa-xla", "DiT forward VSA pallas vs VSA xla")
+    compare(f"{W}/v_vsa-pallas", f"{W}/v_flash", "DiT forward VSA (0.8) vs dense flash")
+
+    print("\n--- fast 2b. denoise: host loop vs device loop ---", flush=True)
+    base = f"{B} tpu wan-denoise --plugin {plugin} --transformer {M} --text {W}/umt5_tpu --seed 1024"
+    runs = {
+        "flash-host": paths["flash"],
+        "flash-device": paths["flash"] + " --device-loop",
+        "vsa-host": paths["vsa-pallas"],
+        "vsa-device": paths["vsa-pallas"] + " --device-loop",
+    }
+    for tag, extra in runs.items():
+        sh(f"{base} {extra} --out {W}/lat_{tag}", timeout=3600)
+    compare(f"{W}/lat_flash-device", f"{W}/lat_flash-host", "latents flash device loop vs host loop")
+    compare(f"{W}/lat_vsa-device", f"{W}/lat_vsa-host", "latents VSA device loop vs host loop")
+    compare(f"{W}/lat_vsa-host", f"{W}/lat_flash-host", "latents VSA vs flash (host loops)")
+
+    print("\n--- fast 2c. decoders on the VSA latents: TAEHV vs the Wan VAE ---", flush=True)
+    sh(f"{B} tpu taehv --plugin {plugin} --taehv {W}/taew2_1.safetensors --latents {W}/lat_vsa-device "
+       f"--out {W}/frames_taehv", timeout=1800)
+    sh(f"{B} tpu taehv --plugin {plugin} --taehv {W}/taew2_1.safetensors --latents {W}/lat_vsa-device "
+       f"--video {W}/fastwan_tpu_taehv.mp4 --ffmpeg {FFMPEG}", timeout=1800)
+    sh(f"{B} tpu wan-vae --plugin {plugin} --vae {M} --latents {W}/lat_vsa-device "
+       f"--out {W}/frames_vae --video {W}/fastwan_tpu_vae.mp4 --ffmpeg {FFMPEG}", timeout=1800)
+    sh(f"""{PY} - <<'PY'
+import sys, numpy as np, imageio
+sys.path.insert(0, '{SCRIPTS}')
+import run_stablehlo as r
+t = r.read_array('{W}/frames_taehv', 'f32')           # [T, 3, H, W] in [0, 1]
+v = (r.read_array('{W}/frames_vae', 'f32') + 1) / 2   # [3, T, H, W] in [-1, 1]
+v = np.clip(v.transpose(1, 0, 2, 3), 0, 1)
+n = min(len(t), len(v))
+d = t[:n] - v[:n]
+print(f'TAEHV vs Wan VAE on the same latents: {{n}} frames, psnr={{10 * np.log10(1 / np.mean(d * d)):.2f}} dB')
+for i in (0, 40, 80):
+    imageio.imwrite(f'{W}/taehv_{{i:02d}}.png', (t[i].transpose(1, 2, 0) * 255).round().astype('uint8'))
+    imageio.imwrite(f'{W}/vae_{{i:02d}}.png', (v[i].transpose(1, 2, 0) * 255).round().astype('uint8'))
+PY""", timeout=1800)
+
+    print("\n--- fast 2d. end to end: prompt -> mp4 (UMT5, VSA, device loop, TAEHV) ---", flush=True)
+    sh(f"{B} tpu wan-denoise --plugin {plugin} --transformer {M} "
+       f"--prompt \"$(cat {W}/prompt.txt)\" --seed 1024 {runs['vsa-device']} --out {W}/lat_e2e "
+       f"--video {W}/fastwan_tpu_e2e.mp4 --decoder taehv --taehv {W}/taew2_1.safetensors "
+       f"--ffmpeg {FFMPEG}", timeout=3600)
+    sh(f"ls -la {W}")
     print("done", flush=True)
     sys.exit(0)
 

@@ -855,6 +855,10 @@ pub fn export(
                 crate::io::write_bf16(&prefix, &a.dims, v).map_err(|e| ioe(&prefix, e))?;
                 "bf16"
             }
+            HostData::I32(v) => {
+                crate::io::write_i32(&prefix, &a.dims, v).map_err(|e| ioe(&prefix, e))?;
+                "i32"
+            }
         };
         list.push(serde_json::json!({
             "file": format!("args/{i:04}"), "name": a.name, "dims": a.dims, "dtype": dtype,

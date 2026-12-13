@@ -5,6 +5,7 @@ use fastvideo_models::wan::{tokenize_prompt, WanVideoArchConfig};
 use fastvideo_models::DmdSchedule;
 use fastvideo_tpu::pjrt::{default_plugin_path, Client, Plugin};
 use fastvideo_tpu::shlo::{Elem, Precision};
+use fastvideo_tpu::taehv::{self, Frames, TaeProgram, TaeTpu};
 use fastvideo_tpu::umt5::{self, Umt5Program, Umt5Tpu};
 use fastvideo_tpu::wan::{self, WanDitTpu};
 use fastvideo_tpu::wan_dit::DitProgram;
@@ -128,6 +129,10 @@ enum TpuCommand {
         /// DMD timesteps (default FastWan 1.3B's).
         #[arg(long, value_delimiter = ',')]
         dmd_steps: Option<Vec<i32>>,
+        /// Run the whole DMD loop as one device program (noise and
+        /// schedule uploaded once) instead of one forward call per step.
+        #[arg(long)]
+        device_loop: bool,
         /// Output prefix (dump format, `[16, F, H, W]`).
         #[arg(long)]
         out: PathBuf,
@@ -169,6 +174,115 @@ enum TpuCommand {
         #[arg(long, default_value = "ffmpeg")]
         ffmpeg: String,
     },
+    /// Write a TAEHV decode (program + latents + weights) as a run directory
+    /// (scripts/tpu/check_taehv.py).
+    ExportTaehv {
+        #[command(flatten)]
+        tae: TaeArgs,
+        /// Latents `[16, T, h, w]` (dump format prefix).
+        #[arg(long)]
+        latents: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Decode latents `[16, T, h, w]` with TAEHV on the device; writes the
+    /// frames `[4T − 3, 3, H, W]` in [0, 1] (dump format) and / or an mp4.
+    Taehv {
+        #[command(flatten)]
+        plugin: PluginArgs,
+        #[command(flatten)]
+        tae: TaeArgs,
+        #[arg(long)]
+        latents: PathBuf,
+        /// Frames output prefix (dump format, f32).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        video: Option<PathBuf>,
+        #[arg(long, default_value_t = 16)]
+        fps: u32,
+        #[arg(long, default_value = "ffmpeg")]
+        ffmpeg: String,
+    },
+}
+
+#[derive(clap::Args)]
+struct TaeArgs {
+    /// `taew2_1.safetensors`, or the directory holding it.
+    #[arg(long)]
+    taehv: PathBuf,
+    /// Convolution kernel type on the device.
+    #[arg(long, default_value = "bf16")]
+    taehv_dtype: String,
+    /// Latent frames per device loop iteration.
+    #[arg(long)]
+    taehv_chunk: Option<usize>,
+}
+
+/// A TAEHV program for latents `[16, t, h, w]`.
+fn tae_program(
+    t: usize,
+    h: usize,
+    w: usize,
+    dtype: &str,
+    chunk: Option<usize>,
+    rgb8: bool,
+) -> Result<TaeProgram> {
+    let mut p = TaeProgram::new(t, h, w);
+    match dtype {
+        "bf16" => {}
+        "f32" => {
+            p.weight_elem = Elem::F32;
+            p.precision = Precision::Highest;
+        }
+        o => bail!("--taehv-dtype {o}: want f32 or bf16"),
+    }
+    if let Some(c) = chunk {
+        p.chunk = c;
+    }
+    p.out_u8 = rgb8;
+    p.validate().map_err(anyhow::Error::msg)?;
+    Ok(p)
+}
+
+fn read_latents(path: &Path) -> Result<(Vec<f32>, [usize; 4])> {
+    let (zs, z) = fastvideo_tpu::io::read_f32(path).with_context(|| path.display().to_string())?;
+    let dims: [usize; 4] = match zs.as_slice() {
+        [1, c, f, h, w] | [c, f, h, w] => [*c, *f, *h, *w],
+        s => bail!("latents shape {s:?}: want [C, F, H, W]"),
+    };
+    Ok((z, dims))
+}
+
+/// TAEHV on the client's first device: `z [16, t, h, w]` → frames.
+fn taehv_on_device(
+    client: &Client,
+    p: TaeProgram,
+    weights: &[wan::HostArray],
+    z: &[f32],
+) -> Result<Frames> {
+    let device = client
+        .devices()?
+        .into_iter()
+        .next()
+        .context("no PJRT device")?;
+    let m = TaeTpu::new(client, &device, p, weights)?;
+    println!(
+        "taehv: compiled in {:.1} s on device {}",
+        m.compile_s, device.kind
+    );
+    // The first call includes the transfer warm-up; time a second one too.
+    let t0 = std::time::Instant::now();
+    let f = m.decode(z)?;
+    let first = t0.elapsed().as_secs_f64();
+    let t0 = std::time::Instant::now();
+    let f2 = m.decode(z)?;
+    println!(
+        "taehv decode {first:.3} s (again {:.3} s)",
+        t0.elapsed().as_secs_f64()
+    );
+    drop(f);
+    Ok(f2)
 }
 
 #[derive(clap::Args)]
@@ -220,6 +334,16 @@ struct VideoArgs {
     vae: Option<PathBuf>,
     #[arg(long, default_value = "bf16")]
     vae_dtype: String,
+    /// `vae` (the released Wan VAE) or `taehv` (the tiny decoder, `--taehv`).
+    #[arg(long, default_value = "vae")]
+    decoder: String,
+    /// `taew2_1.safetensors` (a file or its directory) for `--decoder taehv`.
+    #[arg(long)]
+    taehv: Option<PathBuf>,
+    /// TAEHV latent frames per device loop iteration (default: the largest
+    /// divisor of the latent frames up to 3).
+    #[arg(long)]
+    taehv_chunk: Option<usize>,
     #[arg(long, default_value_t = 16)]
     fps: u32,
     #[arg(long, default_value = "ffmpeg")]
@@ -374,6 +498,18 @@ struct ModelArgs {
     /// Text rows the program takes (Wan: 512).
     #[arg(long)]
     text_len: Option<usize>,
+    /// Self-attention through video sparse attention at this sparsity
+    /// (FastWan: 0.8); the checkpoint needs `to_gate_compress`.
+    #[arg(long)]
+    vsa_sparsity: Option<f64>,
+    /// VSA fine stage through this Pallas kernel (TPU only; from
+    /// scripts/tpu/make_vsa_attention.py for the shape the error names)
+    /// instead of XLA gathers.
+    #[arg(long, requires = "vsa_sparsity")]
+    vsa_kernel: Option<PathBuf>,
+    /// VSA fine stage without a kernel: query tiles per loop iteration.
+    #[arg(long, default_value_t = 16)]
+    vsa_chunk: usize,
 }
 
 impl ModelArgs {
@@ -422,6 +558,28 @@ impl ModelArgs {
                 )
                 .map_err(anyhow::Error::msg)?,
             );
+        }
+        if let Some(sparsity) = self.vsa_sparsity {
+            use fastvideo_tpu::vsa::{self, VsaConfig, VsaFine, VsaKernel};
+            let fine = match &self.vsa_kernel {
+                Some(path) => {
+                    let [f, h, w] = p.patch_grid().map_err(anyhow::Error::msg)?;
+                    let nb = vsa::TilePlan::new((f, h, w))
+                        .map_err(anyhow::Error::msg)?
+                        .num_tiles();
+                    let topk = vsa::topk_for(sparsity, nb);
+                    let dp = VsaKernel::padded_head_dim(p.arch.attention_head_dim);
+                    let text = std::fs::read_to_string(path)
+                        .with_context(|| path.display().to_string())?;
+                    VsaFine::Pallas(
+                        VsaKernel::from_text(text, nb, topk, dp).map_err(anyhow::Error::msg)?,
+                    )
+                }
+                None => VsaFine::Xla {
+                    chunk: self.vsa_chunk,
+                },
+            };
+            p.vsa = Some(VsaConfig { sparsity, fine });
         }
         p.validate().map_err(anyhow::Error::msg)?;
         Ok(p)
@@ -614,7 +772,17 @@ pub fn run(args: TpuArgs) -> Result<()> {
             m.set_text(&text)?;
             let t0 = std::time::Instant::now();
             let v = m.forward(&latent, dit.t)?;
-            println!("forward {:.3} s", t0.elapsed().as_secs_f64());
+            let first = t0.elapsed().as_secs_f64();
+            // The first call carries one-time costs; the second is steady.
+            let t0 = std::time::Instant::now();
+            let v2 = m.forward(&latent, dit.t)?;
+            println!(
+                "forward {first:.3} s, again {:.3} s",
+                t0.elapsed().as_secs_f64()
+            );
+            if v != v2 {
+                println!("note: the two forwards differ");
+            }
             write_out(&dit.out, &out_dims, &v)?;
         }
         TpuCommand::EmitUmt5 {
@@ -690,6 +858,7 @@ pub fn run(args: TpuArgs) -> Result<()> {
             height,
             width,
             dmd_steps,
+            device_loop,
             out,
             video,
         } => {
@@ -749,31 +918,83 @@ pub fn run(args: TpuArgs) -> Result<()> {
                 None => DmdSchedule::fast_wan_1_3b(),
             };
             let latents = wan::initial_latents(seed, dims.iter().product());
-            let t0 = std::time::Instant::now();
-            let mut last = t0;
-            let z = wan::dmd_denoise(
-                &sched,
-                seed,
-                latents,
-                |x, t| m.forward(x, t),
-                |i, t, _| {
-                    let now = std::time::Instant::now();
-                    println!(
-                        "dmd step {}/{} t={t:.0} {:.3} s",
-                        i + 1,
-                        sched.num_steps(),
-                        (now - last).as_secs_f64()
-                    );
-                    last = now;
-                },
-            )?;
-            println!("denoise {:.3} s", t0.elapsed().as_secs_f64());
+            let z = if device_loop {
+                let cs = m.compile_dmd(sched.num_steps())?;
+                println!("dmd program compiled in {cs:.1} s");
+                // The first call carries one-time transfer / launch costs;
+                // the second is the steady-state number.
+                let t0 = std::time::Instant::now();
+                let z = m.denoise_on_device(&sched, seed, &latents)?;
+                let first = t0.elapsed().as_secs_f64();
+                let t0 = std::time::Instant::now();
+                let z2 = m.denoise_on_device(&sched, seed, &latents)?;
+                println!(
+                    "denoise (device loop) {first:.3} s, again {:.3} s",
+                    t0.elapsed().as_secs_f64()
+                );
+                if z != z2 {
+                    println!("note: the two device-loop runs differ");
+                }
+                z
+            } else {
+                let t0 = std::time::Instant::now();
+                let mut last = t0;
+                let z = wan::dmd_denoise(
+                    &sched,
+                    seed,
+                    latents.clone(),
+                    |x, t| m.forward(x, t),
+                    |i, t, _| {
+                        let now = std::time::Instant::now();
+                        println!(
+                            "dmd step {}/{} t={t:.0} {:.3} s",
+                            i + 1,
+                            sched.num_steps(),
+                            (now - last).as_secs_f64()
+                        );
+                        last = now;
+                    },
+                )?;
+                let first = t0.elapsed().as_secs_f64();
+                // Again without the first call's one-time costs.
+                let t0 = std::time::Instant::now();
+                let z2 =
+                    wan::dmd_denoise(&sched, seed, latents, |x, t| m.forward(x, t), |_, _, _| {})?;
+                println!(
+                    "denoise {first:.3} s, again {:.3} s",
+                    t0.elapsed().as_secs_f64()
+                );
+                if z != z2 {
+                    println!("note: the two host-loop runs differ");
+                }
+                z
+            };
             write_out(&out, &dims, &z)?;
             if let Some(path) = &video.video {
-                // The DiT's buffers are freed before the VAE's upload.
+                // The DiT's buffers are freed before the decoder's upload.
                 drop(m);
                 let root = model.dir();
                 let root = root.parent().unwrap_or(Path::new(".")).to_path_buf();
+                if video.decoder == "taehv" {
+                    let tp = video
+                        .taehv
+                        .clone()
+                        .context("--decoder taehv needs --taehv FILE")?;
+                    let [_, t, h, w] = dims;
+                    let p = tae_program(t, h, w, &video.vae_dtype, video.taehv_chunk, true)?;
+                    let weights = taehv::load_weights(&tp, &p)?;
+                    let [vt, vh, vw, _] = p.output_dims()[..] else {
+                        bail!("unexpected TAEHV output dims");
+                    };
+                    let f = taehv_on_device(&client, p, &weights, &z)?;
+                    let Frames::Rgb8(f) = f else {
+                        bail!("TAEHV returned f32 frames");
+                    };
+                    encode_rgb8(&video.ffmpeg, path, &f, vt, vh, vw, video.fps)?;
+                    return Ok(());
+                } else if video.decoder != "vae" {
+                    bail!("--decoder {}: want vae or taehv", video.decoder);
+                }
                 let va = VaeArgs {
                     vae: video.vae.clone().unwrap_or_else(|| root.join("vae")),
                     vae_dtype: video.vae_dtype.clone(),
@@ -824,6 +1045,62 @@ pub fn run(args: TpuArgs) -> Result<()> {
                 bail!("--out or --video");
             }
         }
+        TpuCommand::ExportTaehv { tae, latents, out } => {
+            let (z, [c, t, h, w]) = read_latents(&latents)?;
+            if c != taehv::LATENT_CHANNELS {
+                bail!("latents have {c} channels, TAEHV takes 16");
+            }
+            let p = tae_program(t, h, w, &tae.taehv_dtype, tae.taehv_chunk, false)?;
+            let weights = taehv::load_weights(&tae.taehv, &p)?;
+            taehv::export(&out, &p, &z, &weights)?;
+            println!(
+                "wrote {} ({} weights, frames {:?})",
+                out.display(),
+                weights.len(),
+                p.output_dims()
+            );
+        }
+        TpuCommand::Taehv {
+            plugin,
+            tae,
+            latents,
+            out,
+            video,
+            fps,
+            ffmpeg,
+        } => {
+            if out.is_none() && video.is_none() {
+                bail!("--out or --video");
+            }
+            let (z, [c, t, h, w]) = read_latents(&latents)?;
+            if c != taehv::LATENT_CHANNELS {
+                bail!("latents have {c} channels, TAEHV takes 16");
+            }
+            let (_plugin, client) = plugin.client()?;
+            // f32 frames for --out, RGB8 for an mp4 alone.
+            let rgb8 = out.is_none();
+            let p = tae_program(t, h, w, &tae.taehv_dtype, tae.taehv_chunk, rgb8)?;
+            let od = p.output_dims();
+            let weights = taehv::load_weights(&tae.taehv, &p)?;
+            let f = taehv_on_device(&client, p, &weights, &z)?;
+            match f {
+                Frames::Rgb8(f) => {
+                    let v = video.as_ref().context("RGB8 frames without --video")?;
+                    encode_rgb8(&ffmpeg, v, &f, od[0], od[1], od[2], fps)?;
+                }
+                Frames::F32(f) => {
+                    let o = out.as_ref().context("f32 frames without --out")?;
+                    write_out(o, &od, &f)?;
+                    if let Some(v) = &video {
+                        let [vt, _, vh, vw] = od[..] else {
+                            bail!("unexpected TAEHV output dims");
+                        };
+                        let rgb = taehv::to_rgb8_hwc(&f, vt, vh, vw);
+                        encode_rgb8(&ffmpeg, v, &rgb, vt, vh, vw, fps)?;
+                    }
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -869,8 +1146,25 @@ fn encode_mp4(
     w: usize,
     fps: u32,
 ) -> Result<()> {
+    let rgb: Vec<u8> = wan_vae::to_rgb8(frames, t, h, w).concat();
+    encode_rgb8(ffmpeg, path, &rgb, t, h, w, fps)
+}
+
+/// RGB frames `[T, H, W, 3]` to an H.264 mp4 through ffmpeg.
+fn encode_rgb8(
+    ffmpeg: &str,
+    path: &Path,
+    rgb: &[u8],
+    t: usize,
+    h: usize,
+    w: usize,
+    fps: u32,
+) -> Result<()> {
     use std::io::Write as _;
     use std::process::{Command, Stdio};
+    if rgb.len() != t * h * w * 3 {
+        bail!("{} RGB bytes for {t} frames of {w}x{h}", rgb.len());
+    }
     let mut child = Command::new(ffmpeg)
         .args([
             "-y",
@@ -889,9 +1183,7 @@ fn encode_mp4(
         .with_context(|| format!("starting {ffmpeg} (set --ffmpeg)"))?;
     {
         let mut stdin = child.stdin.take().context("ffmpeg stdin")?;
-        for f in wan_vae::to_rgb8(frames, t, h, w) {
-            stdin.write_all(&f)?;
-        }
+        stdin.write_all(rgb)?;
     }
     let st = child.wait()?;
     if !st.success() {

@@ -31,6 +31,7 @@ pub type Result<T> = std::result::Result<T, WanTpuError>;
 pub enum HostData {
     F32(Vec<f32>),
     Bf16(Vec<u16>),
+    I32(Vec<i32>),
 }
 
 /// One program argument on the host.
@@ -42,11 +43,19 @@ pub struct HostArray {
 }
 
 impl HostArray {
-    fn f32(name: &str, dims: &[usize], data: Vec<f32>) -> Self {
+    pub(crate) fn f32(name: &str, dims: &[usize], data: Vec<f32>) -> Self {
         Self {
             name: name.into(),
             dims: dims.to_vec(),
             data: HostData::F32(data),
+        }
+    }
+
+    pub(crate) fn i32(name: &str, dims: &[usize], data: Vec<i32>) -> Self {
+        Self {
+            name: name.into(),
+            dims: dims.to_vec(),
+            data: HostData::I32(data),
         }
     }
 
@@ -55,6 +64,7 @@ impl HostArray {
         Ok(match &self.data {
             HostData::F32(v) => client.upload_f32(v, &dims, device)?,
             HostData::Bf16(v) => client.upload_bf16(v, &dims, device)?,
+            HostData::I32(v) => client.upload_i32(v, &dims, device)?,
         })
     }
 }
@@ -63,7 +73,7 @@ impl HostArray {
 /// linear weights in the program's weight element type.
 pub fn load_weights(dir: &Path, program: &DitProgram) -> Result<Vec<HostArray>> {
     let st = SafetensorsDir::open(dir)?;
-    wan_dit::weight_specs(&program.arch)
+    wan_dit::weight_specs_for(program)
         .into_iter()
         .map(|WeightSpec { name, dims, matmul }| {
             let dims: Vec<usize> = dims.iter().map(|&d| d as usize).collect();
@@ -112,8 +122,22 @@ pub fn rope_args(program: &DitProgram) -> Result<(HostArray, HostArray)> {
     ))
 }
 
-/// The five data arguments for one forward (latent, t_freq, padded text,
-/// rope tables).
+/// The VSA tile-index arguments of `program` (none for dense attention).
+pub fn vsa_args(program: &DitProgram) -> Result<Vec<HostArray>> {
+    let Some(plan) = program.vsa_plan().map_err(WanTpuError::Input)? else {
+        return Ok(Vec::new());
+    };
+    Ok(plan
+        .program_arrays()
+        .into_iter()
+        .zip(plan.program_dims())
+        .zip(crate::vsa::IDX_NAMES)
+        .map(|((data, n), name)| HostArray::i32(name, &[n], data))
+        .collect())
+}
+
+/// The data arguments for one forward (latent, t_freq, padded text, rope
+/// tables, and under VSA the tile indices).
 pub fn data_args(
     program: &DitProgram,
     latent: &[f32],
@@ -128,7 +152,7 @@ pub fn data_args(
         )));
     }
     let (cos, sin) = rope_args(program)?;
-    Ok(vec![
+    let mut v = vec![
         HostArray::f32("latent", &ld, latent.to_vec()),
         HostArray::f32(
             "t_freq",
@@ -142,7 +166,9 @@ pub fn data_args(
         ),
         cos,
         sin,
-    ])
+    ];
+    v.extend(vsa_args(program)?);
+    Ok(v)
 }
 
 /// Write a self-contained run directory: `program.mlir`, every argument as
@@ -183,6 +209,10 @@ pub fn export_program(
                 io::write_bf16(&prefix, &a.dims, v).map_err(|e| ioe(&prefix, e))?;
                 "bf16"
             }
+            HostData::I32(v) => {
+                io::write_i32(&prefix, &a.dims, v).map_err(|e| ioe(&prefix, e))?;
+                "i32"
+            }
         };
         list.push(serde_json::json!({
             "file": format!("args/{i:04}"),
@@ -213,7 +243,11 @@ pub struct WanDitTpu {
     exe: Executable,
     weights: Vec<Buffer>,
     rope: (Buffer, Buffer),
+    /// The VSA tile indices (empty for dense attention).
+    vsa_idx: Vec<Buffer>,
     text: Option<Buffer>,
+    /// The device-side DMD program and its step count.
+    dmd: Option<(Executable, usize)>,
     /// Seconds spent in `PJRT_Client_Compile`.
     pub compile_s: f64,
 }
@@ -231,7 +265,7 @@ impl WanDitTpu {
         let t0 = std::time::Instant::now();
         let exe = client.compile(&mlir, &compile_options::single_device())?;
         let compile_s = t0.elapsed().as_secs_f64();
-        let specs = wan_dit::weight_specs(&program.arch);
+        let specs = wan_dit::weight_specs_for(&program);
         if weights.len() != specs.len() {
             return Err(WanTpuError::Input(format!(
                 "{} weights, the program takes {}",
@@ -251,6 +285,10 @@ impl WanDitTpu {
         }
         let (c, s) = rope_args(&program)?;
         let rope = (c.upload(client, &device)?, s.upload(client, &device)?);
+        let vsa_idx = vsa_args(&program)?
+            .iter()
+            .map(|a| a.upload(client, &device))
+            .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             program,
             client: client.clone(),
@@ -258,9 +296,94 @@ impl WanDitTpu {
             exe,
             weights: bufs,
             rope,
+            vsa_idx,
             text: None,
+            dmd: None,
             compile_s,
         })
+    }
+
+    /// Compile the device-side DMD program ([`wan_dit::build_dmd`]) for
+    /// `steps` steps; it shares this model's resident weights. Returns the
+    /// compile seconds.
+    pub fn compile_dmd(&mut self, steps: usize) -> Result<f64> {
+        let mlir = wan_dit::build_dmd(&self.program, steps).map_err(WanTpuError::Input)?;
+        let t0 = std::time::Instant::now();
+        let exe = self
+            .client
+            .compile(&mlir, &compile_options::single_device())?;
+        let s = t0.elapsed().as_secs_f64();
+        self.dmd = Some((exe, steps));
+        Ok(s)
+    }
+
+    /// FastWan's DMD sampler in one device call (after [`Self::compile_dmd`]
+    /// for this schedule's step count): the same latents, noise and steps as
+    /// [`dmd_denoise`] around [`Self::forward`], with `x0` computed in f32
+    /// on the device instead of f64 on the host.
+    pub fn denoise_on_device(
+        &self,
+        sched: &DmdSchedule,
+        seed: u64,
+        latents: &[f32],
+    ) -> Result<Vec<f32>> {
+        let (exe, steps) = self
+            .dmd
+            .as_ref()
+            .ok_or_else(|| WanTpuError::Input("compile_dmd before denoise_on_device".into()))?;
+        if *steps != sched.num_steps() {
+            return Err(WanTpuError::Input(format!(
+                "the DMD program runs {steps} steps, the schedule has {}",
+                sched.num_steps()
+            )));
+        }
+        let text = self
+            .text
+            .as_ref()
+            .ok_or_else(|| WanTpuError::Input("set_text before denoise_on_device".into()))?;
+        let ld = self.program.latent_dims();
+        let n = ld.iter().product::<usize>();
+        if latents.len() != n {
+            return Err(WanTpuError::Input(format!(
+                "latents of {} values, the program takes {ld:?}",
+                latents.len()
+            )));
+        }
+        let fd = self.program.arch.freq_dim;
+        let mut noise = Vec::with_capacity(steps * n);
+        let mut tfreqs = Vec::with_capacity(steps * fd);
+        let mut sig = Vec::with_capacity(*steps);
+        let mut sig_next = Vec::with_capacity(*steps);
+        for (i, &t) in sched.train_timesteps.iter().enumerate() {
+            let c = sched.step_coeffs(i);
+            tfreqs.extend(wan_dit::timestep_freqs(t as f32, fd));
+            sig.push(c.sigma_t as f32);
+            sig_next.push(c.sigma_next.unwrap_or(0.0) as f32);
+            if sched.is_last(i) {
+                noise.extend(std::iter::repeat_n(0.0, n));
+            } else {
+                noise.extend(dmd_noise(seed, i, n));
+            }
+        }
+        let dev = &self.device;
+        let ldi: Vec<i64> = ld.iter().map(|&d| d as i64).collect();
+        let mut nd = vec![*steps as i64];
+        nd.extend_from_slice(&ldi);
+        let x = self.client.upload_f32(latents, &ldi, dev)?;
+        let e = self.client.upload_f32(&noise, &nd, dev)?;
+        let tf = self
+            .client
+            .upload_f32(&tfreqs, &[*steps as i64, fd as i64], dev)?;
+        let s = self.client.upload_f32(&sig, &[*steps as i64], dev)?;
+        let sn = self.client.upload_f32(&sig_next, &[*steps as i64], dev)?;
+        let mut ins: Vec<&Buffer> = vec![&x, &e, &tf, &s, &sn, text, &self.rope.0, &self.rope.1];
+        ins.extend(self.vsa_idx.iter());
+        ins.extend(self.weights.iter());
+        let out = exe.execute(&ins)?;
+        let z = out
+            .first()
+            .ok_or_else(|| WanTpuError::Input("program returned nothing".into()))?;
+        Ok(z.to_host_f32()?)
     }
 
     pub fn device(&self) -> &Device {
@@ -291,6 +414,7 @@ impl WanDitTpu {
             .client
             .upload_f32(&tf, &[tf.len() as i64], &self.device)?;
         let mut ins: Vec<&Buffer> = vec![&x, &tf, text, &self.rope.0, &self.rope.1];
+        ins.extend(self.vsa_idx.iter());
         ins.extend(self.weights.iter());
         let out = self.exe.execute(&ins)?;
         let v = out

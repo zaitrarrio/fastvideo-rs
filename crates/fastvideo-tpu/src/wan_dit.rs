@@ -1,9 +1,10 @@
 //! The Wan 2.1 DiT forward (`WanTransformer3DModel`, diffusers 0.43.0) as one
 //! StableHLO program, plus the host-side inputs it takes.
 //!
-//! Scope: text-to-video, batch 1, dense attention, the Diffusers checkpoint
+//! Scope: text-to-video, batch 1, dense attention or VSA ([`crate::vsa`],
+//! with the checkpoint's `to_gate_compress`), the Diffusers checkpoint
 //! layout (`Wan-AI/Wan2.1-T2V-1.3B-Diffusers`, FastWan 1.3B, 14B). Not here:
-//! image conditioning (`image_dim` / added K/V), causal masks, VSA.
+//! image conditioning (`image_dim` / added K/V), causal masks.
 //!
 //! Program `main` parameters, in order:
 //!
@@ -14,7 +15,8 @@
 //! | 2 | text | `[text_len, text_dim]` f32 (UMT5 output, zero-padded) |
 //! | 3 | rope_cos | `[S, head_dim / 2]` f32, [`rope_tables`] |
 //! | 4 | rope_sin | `[S, head_dim / 2]` f32 |
-//! | 5.. | weights | [`weight_specs`] order |
+//! | (VSA) 5..9 | tile indices | [`crate::vsa::TilePlan::program_arrays`] |
+//! | then | weights | [`weight_specs_for`] order |
 //!
 //! and one result, the velocity `[C_out, F, H, W]` f32. `S = F/pt · H/ph ·
 //! W/pw` tokens. Linear weights (and the patch embedding) take
@@ -29,6 +31,7 @@
 //! at 480p would not fit any TPU's HBM).
 
 use crate::shlo::{module, Body, Elem, Func, Precision, Ty, Val};
+use crate::vsa::{self, TilePlan, VsaConfig, VsaFine, VsaIdx};
 use fastvideo_models::wan::WanVideoArchConfig;
 
 /// Shapes and numerics of one compiled forward.
@@ -49,6 +52,9 @@ pub struct DitProgram {
     /// Self-attention through a fused Pallas flash-attention kernel
     /// (`scripts/tpu/make_flash_attention.py`) instead of the chunk loop.
     pub flash: Option<FlashKernel>,
+    /// Self-attention through VSA (takes precedence over `flash`); the
+    /// weights then include every block's `to_gate_compress`.
+    pub vsa: Option<VsaConfig>,
 }
 
 /// Block size of the flash kernel's query / key tiles: the token count is
@@ -126,7 +132,22 @@ impl DitProgram {
             precision: Precision::Highest,
             attn_chunk: 1024,
             flash: None,
+            vsa: None,
         }
+    }
+
+    /// The VSA tiling of this program's patch grid.
+    pub fn vsa_plan(&self) -> Result<Option<TilePlan>, String> {
+        if self.vsa.is_none() {
+            return Ok(None);
+        }
+        let [f, h, w] = self.patch_grid()?;
+        TilePlan::new((f, h, w)).map(Some)
+    }
+
+    /// Non-weight parameters before the weights.
+    pub fn data_params(&self) -> usize {
+        DATA_PARAMS + if self.vsa.is_some() { 4 } else { 0 }
     }
 
     pub fn patch_grid(&self) -> Result<[usize; 3], String> {
@@ -179,6 +200,24 @@ impl DitProgram {
                 ));
             }
         }
+        if let Some(cfg) = &self.vsa {
+            if !(0.0..1.0).contains(&cfg.sparsity) {
+                return Err(format!("VSA sparsity {} outside [0, 1)", cfg.sparsity));
+            }
+            if let VsaFine::Pallas(k) = &cfg.fine {
+                let plan = self.vsa_plan()?.expect("vsa set");
+                let nb = plan.num_tiles();
+                let topk = vsa::topk_for(cfg.sparsity, nb);
+                let dp = vsa::VsaKernel::padded_head_dim(a.attention_head_dim);
+                if (k.tiles, k.topk, k.head_dim) != (nb, topk, dp) {
+                    return Err(format!(
+                        "VSA kernel for {} tiles top {} width {}, the program needs {nb} tiles \
+                         top {topk} width {dp}",
+                        k.tiles, k.topk, k.head_dim
+                    ));
+                }
+            }
+        }
         let [f, h, w] = self.patch_grid()?;
         if f.max(h).max(w) > a.rope_max_seq_len {
             return Err(format!(
@@ -217,7 +256,7 @@ fn spec(name: String, dims: &[usize]) -> WeightSpec {
     }
 }
 
-fn block_specs(a: &WanVideoArchConfig, i: usize) -> Vec<WeightSpec> {
+fn block_specs(a: &WanVideoArchConfig, i: usize, gate: bool) -> Vec<WeightSpec> {
     let d = a.hidden_size();
     let p = |s: &str| format!("blocks.{i}.{s}");
     let mut v = vec![spec(p("scale_shift_table"), &[1, 6, d])];
@@ -235,14 +274,32 @@ fn block_specs(a: &WanVideoArchConfig, i: usize) -> Vec<WeightSpec> {
     v.push(spec(p("ffn.net.0.proj.bias"), &[a.ffn_dim]));
     v.push(spec(p("ffn.net.2.weight"), &[d, a.ffn_dim]));
     v.push(spec(p("ffn.net.2.bias"), &[d]));
+    if gate {
+        v.push(spec(p("to_gate_compress.weight"), &[d, d]));
+        v.push(spec(p("to_gate_compress.bias"), &[d]));
+    }
     v
 }
 
 const BLOCK_WEIGHTS: usize = 1 + 2 * (8 + 2) + 2 + 4;
 
-/// Every weight the program takes, in parameter order: the embedders, each
-/// block's weights ([`block_specs`] order), the head.
+fn block_weights(gate: bool) -> usize {
+    BLOCK_WEIGHTS + if gate { 2 } else { 0 }
+}
+
+/// Every weight a dense program takes (see [`weight_specs_for`]).
 pub fn weight_specs(a: &WanVideoArchConfig) -> Vec<WeightSpec> {
+    specs_with(a, false)
+}
+
+/// Every weight `p` takes, in parameter order: the embedders, each block's
+/// weights ([`block_specs`] order, with `to_gate_compress` under VSA), the
+/// head.
+pub fn weight_specs_for(p: &DitProgram) -> Vec<WeightSpec> {
+    specs_with(&p.arch, p.vsa.is_some())
+}
+
+fn specs_with(a: &WanVideoArchConfig, gate: bool) -> Vec<WeightSpec> {
     let d = a.hidden_size();
     let [pt, ph, pw] = a.patch_size;
     let mut v = vec![
@@ -287,7 +344,7 @@ pub fn weight_specs(a: &WanVideoArchConfig) -> Vec<WeightSpec> {
         ),
     ];
     for i in 0..a.num_layers {
-        v.extend(block_specs(a, i));
+        v.extend(block_specs(a, i, gate));
     }
     v.push(spec("scale_shift_table".into(), &[1, 2, d]));
     v.push(spec(
@@ -526,14 +583,15 @@ fn block_function(p: &DitProgram, s: i64) -> String {
     let tproj = f.param(Ty::f32(&[6, d]));
     let cos = f.param(Ty::f32(&[s, hd / 2]));
     let sin = f.param(Ty::f32(&[s, hd / 2]));
-    let w: Vec<Val> = block_specs(a, 0)
+    let idx = vsa_params(&mut f, p);
+    let w: Vec<Val> = block_specs(a, 0, p.vsa.is_some())
         .into_iter()
         .map(|ws| {
             let elem = if ws.matmul { p.weight_elem } else { Elem::F32 };
             f.param(Ty::new(elem, &ws.dims))
         })
         .collect();
-    assert_eq!(w.len(), BLOCK_WEIGHTS);
+    assert_eq!(w.len(), block_weights(p.vsa.is_some()));
     let b = &mut f.body;
     // w: [table, attn1 (q w,b k w,b v w,b o w,b nq nk), attn2 (same), norm2 w b, ffn0 w b, ffn2 w b]
     let table = b.reshape(&w[0], &[6, d]);
@@ -559,9 +617,19 @@ fn block_function(p: &DitProgram, s: i64) -> String {
     let v = b.reshape(&v, &[s, heads, hd]);
     let q = Ctx::rope(b, &q, &cos, &sin);
     let k = Ctx::rope(b, &k, &cos, &sin);
-    let o = match &p.flash {
-        Some(fk) => Ctx::flash_attention(b, &q, &k, &v, fk.seq as i64, fk.head_dim as i64),
-        None => ctx.attention(b, &q, &k, &v, p.attn_chunk),
+    let o = match (&p.vsa, &idx, &p.flash) {
+        (Some(cfg), Some(ix), _) => {
+            let gate = ctx.linear(b, &n1, &w[27], &w[28]);
+            let ix = VsaIdx {
+                slot_src: &ix[0],
+                token_slot: &ix[1],
+                tile_of_token: &ix[2],
+                counts: &ix[3],
+            };
+            vsa::attention(b, &q, &k, &v, &gate, &ix, cfg, ctx.elem, ctx.precision)
+        }
+        (_, _, Some(fk)) => Ctx::flash_attention(b, &q, &k, &v, fk.seq as i64, fk.head_dim as i64),
+        _ => ctx.attention(b, &q, &k, &v, p.attn_chunk),
     };
     let o = ctx.linear(b, &o, &a1[6], &a1[7]);
     let og = b.mul(&o, &gate_msa);
@@ -593,9 +661,155 @@ fn block_function(p: &DitProgram, s: i64) -> String {
     f.finish(&[&x])
 }
 
-/// The whole module (`main` + `wan_block`).
+/// The VSA index parameters of a function, when `p` runs VSA.
+fn vsa_params(f: &mut Func, p: &DitProgram) -> Option<Vec<Val>> {
+    let plan = p.vsa_plan().expect("validated")?;
+    Some(
+        plan.program_dims()
+            .iter()
+            .map(|&n| f.param(Ty::new(Elem::I32, &[n as i64])))
+            .collect(),
+    )
+}
+
+/// The types of `p`'s parameters, in order (data, VSA indices, weights).
+fn param_types(p: &DitProgram) -> Result<Vec<Ty>, String> {
+    let a = &p.arch;
+    let s = p.tokens()? as i64;
+    let hd = a.attention_head_dim as i64;
+    let mut v = vec![
+        Ty::f32(&p.latent_dims().map(|v| v as i64)),
+        Ty::f32(&[a.freq_dim as i64]),
+        Ty::f32(&[p.text_len as i64, a.text_dim as i64]),
+        Ty::f32(&[s, hd / 2]),
+        Ty::f32(&[s, hd / 2]),
+    ];
+    if let Some(plan) = p.vsa_plan()? {
+        v.extend(
+            plan.program_dims()
+                .iter()
+                .map(|&n| Ty::new(Elem::I32, &[n as i64])),
+        );
+    }
+    for ws in weight_specs_for(p) {
+        let elem = if ws.matmul { p.weight_elem } else { Elem::F32 };
+        v.push(Ty::new(elem, &ws.dims));
+    }
+    Ok(v)
+}
+
+/// The private functions every module of `p` holds: `wan_forward` (the
+/// whole forward, `main`'s parameters → velocity), `wan_block` and the
+/// spliced kernels.
+fn shared_functions(p: &DitProgram) -> Result<Vec<String>, String> {
+    let s = p.tokens()? as i64;
+    let mut funcs = vec![forward_function(p)?, block_function(p, s)];
+    if let Some(VsaConfig {
+        fine: VsaFine::Pallas(k),
+        ..
+    }) = &p.vsa
+    {
+        funcs.push(k.text.clone());
+    } else if let Some(k) = &p.flash {
+        funcs.push(k.text.clone());
+    }
+    Ok(funcs)
+}
+
+/// The whole module (`main` → `wan_forward` → `wan_block`).
 pub fn build(p: &DitProgram) -> Result<String, String> {
     p.validate()?;
+    let mut f = Func::new("main", true);
+    let params: Vec<Val> = param_types(p)?.into_iter().map(|t| f.param(t)).collect();
+    let refs: Vec<&Val> = params.iter().collect();
+    let out = f.body.call(
+        "wan_forward",
+        &refs,
+        Ty::f32(&p.output_dims().map(|v| v as i64)),
+    );
+    let mut funcs = vec![f.finish(&[&out])];
+    funcs.extend(shared_functions(p)?);
+    Ok(module("wan_dit", &funcs))
+}
+
+/// FastWan's DMD sampler on the device: one program runs every step.
+///
+/// `main(latent, noise [n, C, F, H, W], t_freqs [n, freq_dim], sigma [n],
+/// sigma_next [n], text, rope_cos, rope_sin, (VSA indices), weights...)` →
+/// the final latents. Step `i`: `v = forward(x, t_freqs[i])`, `x0 = x −
+/// sigma[i]·v`, `x = (1 − sigma_next[i])·x0 + sigma_next[i]·noise[i]`; the
+/// last step passes `sigma_next = 0` and zero noise, which leaves `x0`.
+pub fn build_dmd(p: &DitProgram, steps: usize) -> Result<String, String> {
+    p.validate()?;
+    if steps == 0 {
+        return Err("a DMD program needs at least one step".into());
+    }
+    let a = &p.arch;
+    let ld = p.latent_dims().map(|v| v as i64);
+    let n = steps as i64;
+    let types = param_types(p)?;
+    let mut f = Func::new("main", true);
+    let latent = f.param(types[0].clone());
+    let mut nd = vec![n];
+    nd.extend_from_slice(&ld);
+    let noise = f.param(Ty::f32(&nd));
+    let tfreqs = f.param(Ty::f32(&[n, a.freq_dim as i64]));
+    let sig = f.param(Ty::f32(&[n]));
+    let sig_next = f.param(Ty::f32(&[n]));
+    // everything after the latent and t_freq: text, rope, indices, weights
+    let rest: Vec<Val> = types[2..].iter().map(|t| f.param(t.clone())).collect();
+    let b = &mut f.body;
+    let i0 = b.const_i32(0);
+    let nn = b.const_i32(n as i32);
+    let mut carried: Vec<&Val> = vec![&i0, &latent, &noise, &tfreqs, &sig, &sig_next, &nn];
+    carried.extend(rest.iter());
+    let out_ty = Ty::f32(&ld);
+    let fd = a.freq_dim as i64;
+    let res = b.while_loop(
+        &carried,
+        |r, c| r.compare_lt(&c[0], &c[6]),
+        |r, c| {
+            let (i, x, noise, tfreqs, sig, sig_next) = (&c[0], &c[1], &c[2], &c[3], &c[4], &c[5]);
+            let z = r.const_i32(0);
+            let tf = r.dynamic_slice(tfreqs, &[i, &z], &[1, fd]);
+            let tf = r.reshape(&tf, &[fd]);
+            let mut ins: Vec<&Val> = vec![x, &tf];
+            ins.extend(c[7..].iter());
+            let v = r.call("wan_forward", &ins, out_ty.clone());
+            let s = r.dynamic_slice(sig, &[i], &[1]);
+            let s = r.reshape(&s, &[]);
+            let s = r.broadcast_in_dim(&s, &ld, &[]);
+            let sn = r.dynamic_slice(sig_next, &[i], &[1]);
+            let sn = r.reshape(&sn, &[]);
+            let sn = r.broadcast_in_dim(&sn, &ld, &[]);
+            let sv = r.mul(&s, &v);
+            let x0 = r.sub(x, &sv);
+            let zs: Vec<Val> = (0..ld.len()).map(|_| r.const_i32(0)).collect();
+            let mut starts: Vec<&Val> = vec![i];
+            starts.extend(zs.iter());
+            let mut sz = vec![1];
+            sz.extend_from_slice(&ld);
+            let e = r.dynamic_slice(noise, &starts, &sz);
+            let e = r.reshape(&e, &ld);
+            let one = r.splat(1.0, &ld);
+            let keep = r.sub(&one, &sn);
+            let a1 = r.mul(&keep, &x0);
+            let a2 = r.mul(&sn, &e);
+            let xn = r.add(&a1, &a2);
+            let o = r.const_i32(1);
+            let i1 = r.add(i, &o);
+            let mut next = vec![i1, xn];
+            next.extend(c[2..].iter().cloned());
+            next
+        },
+    );
+    let mut funcs = vec![f.finish(&[&res[1]])];
+    funcs.extend(shared_functions(p)?);
+    Ok(module("wan_dmd", &funcs))
+}
+
+/// `wan_forward`: the forward graph as a private function.
+fn forward_function(p: &DitProgram) -> Result<String, String> {
     let a = &p.arch;
     let [fp, hp, wp] = p.patch_grid()?.map(|v| v as i64);
     let [pt, ph, pw] = a.patch_size.map(|v| v as i64);
@@ -610,14 +824,16 @@ pub fn build(p: &DitProgram) -> Result<String, String> {
         eps: a.eps,
     };
 
-    let mut f = Func::new("main", true);
+    let mut f = Func::new("wan_forward", false);
     let latent = f.param(Ty::f32(&p.latent_dims().map(|v| v as i64)));
     let t_freq = f.param(Ty::f32(&[a.freq_dim as i64]));
     let text = f.param(Ty::f32(&[p.text_len as i64, a.text_dim as i64]));
     let cos = f.param(Ty::f32(&[s, hd / 2]));
     let sin = f.param(Ty::f32(&[s, hd / 2]));
     assert_eq!(f.num_params(), DATA_PARAMS);
-    let specs = weight_specs(a);
+    let idx = vsa_params(&mut f, p);
+    assert_eq!(f.num_params(), p.data_params());
+    let specs = weight_specs_for(p);
     let w: Vec<Val> = specs
         .iter()
         .map(|ws| {
@@ -649,15 +865,19 @@ pub fn build(p: &DitProgram) -> Result<String, String> {
 
     // blocks
     let first = 12;
+    let bw = block_weights(p.vsa.is_some());
     for i in 0..a.num_layers {
-        let base = first + i * BLOCK_WEIGHTS;
+        let base = first + i * bw;
         let mut ins: Vec<&Val> = vec![&x, &te, &tproj, &cos, &sin];
-        ins.extend(w[base..base + BLOCK_WEIGHTS].iter());
+        if let Some(ix) = &idx {
+            ins.extend(ix.iter());
+        }
+        ins.extend(w[base..base + bw].iter());
         x = b.call("wan_block", &ins, Ty::f32(&[s, d]));
     }
 
     // head
-    let hb = first + a.num_layers * BLOCK_WEIGHTS;
+    let hb = first + a.num_layers * bw;
     let table = b.reshape(&w[hb], &[2, d]);
     let tb = b.broadcast_in_dim(&temb, &[2, d], &[0, 1]);
     let m = b.add(&table, &tb);
@@ -671,13 +891,7 @@ pub fn build(p: &DitProgram) -> Result<String, String> {
     let out = b.reshape(&y, &p.output_dims().map(|v| v as i64));
     assert_eq!(w.len(), hb + 3);
 
-    let main = f.finish(&[&out]);
-    let blk = block_function(p, s);
-    let mut funcs = vec![main, blk];
-    if let Some(k) = &p.flash {
-        funcs.push(k.text.clone());
-    }
-    Ok(module("wan_dit", &funcs))
+    Ok(f.finish(&[&out]))
 }
 
 // ---- host-side inputs -------------------------------------------------------
@@ -746,6 +960,89 @@ mod tests {
         assert!(text.contains("func.func public @main"));
         assert!(text.contains("func.func private @wan_block"));
         assert_eq!(text.matches("func.call @wan_block").count(), 1);
+        assert_eq!(text.matches("func.call @wan_forward").count(), 1);
+    }
+
+    fn vsa_program() -> DitProgram {
+        // grid 5x8x8 → tiles 2x2x2, partial along time
+        let mut p = DitProgram::reference(WanVideoArchConfig::tiny(), 5, 16, 16);
+        p.vsa = Some(VsaConfig {
+            sparsity: 0.8,
+            fine: VsaFine::Xla { chunk: 4 },
+        });
+        p
+    }
+
+    #[test]
+    fn vsa_program_takes_indices_and_gates() {
+        let p = vsa_program();
+        assert_eq!(p.data_params(), DATA_PARAMS + 4);
+        let specs = weight_specs_for(&p);
+        assert_eq!(
+            specs.len(),
+            weight_specs(&p.arch).len() + 2 * p.arch.num_layers
+        );
+        assert!(specs
+            .iter()
+            .any(|s| s.name == "blocks.0.to_gate_compress.weight" && s.matmul));
+        let text = build(&p).unwrap();
+        assert!(text.contains("stablehlo.gather"));
+        assert!(text.contains("stablehlo.sort"));
+        assert!(text.contains("tensor<512xi32>"), "8 tiles x 64 slots");
+    }
+
+    #[test]
+    fn vsa_pallas_kernel_shape_is_checked() {
+        let mut p = vsa_program();
+        let text = "  func.func private @fv_vsa_fine(%arg0: tensor<16xi32>, %arg1: tensor<8xi32>, \
+                    %arg2: tensor<512x128xbf16>) {\n";
+        let k = vsa::VsaKernel::from_text(text.into(), 8, 2, 128).unwrap();
+        p.vsa.as_mut().unwrap().fine = VsaFine::Pallas(k.clone());
+        let m = build(&p).unwrap();
+        assert_eq!(
+            m.matches("func.call @fv_vsa_fine").count(),
+            p.arch.num_attention_heads
+        );
+        let mut bad = k;
+        bad.topk = 3;
+        p.vsa.as_mut().unwrap().fine = VsaFine::Pallas(bad);
+        assert!(build(&p).is_err());
+    }
+
+    #[test]
+    fn dmd_program_loops_over_steps() {
+        let p = DitProgram::reference(WanVideoArchConfig::tiny(), 2, 4, 4);
+        let text = build_dmd(&p, 3).unwrap();
+        assert!(text.contains("module @wan_dmd"));
+        assert!(text.contains("stablehlo.while"));
+        assert_eq!(text.matches("func.call @wan_forward").count(), 1);
+        assert!(build_dmd(&p, 0).is_err());
+        let text = build_dmd(&vsa_program(), 3).unwrap();
+        assert!(text.contains("stablehlo.sort"));
+    }
+
+    /// Writes the tiny DMD programs (dense, VSA) to `$FV_DMD_EMIT` for an
+    /// XLA compile check (`run_stablehlo.py --compile-only`).
+    #[test]
+    #[ignore]
+    fn emit_dmd_programs() {
+        let Ok(dir) = std::env::var("FV_DMD_EMIT") else {
+            return;
+        };
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir).unwrap();
+        let p = DitProgram::reference(WanVideoArchConfig::tiny(), 2, 4, 4);
+        std::fs::write(dir.join("dmd_dense.mlir"), build_dmd(&p, 3).unwrap()).unwrap();
+        let mut v = vsa_program();
+        v.weight_elem = Elem::Bf16;
+        v.precision = Precision::Default;
+        std::fs::write(dir.join("dmd_vsa.mlir"), build_dmd(&v, 3).unwrap()).unwrap();
+        let t = crate::taehv::TaeProgram::new(21, 60, 104);
+        std::fs::write(
+            dir.join("taehv_480p.mlir"),
+            crate::taehv::build(&t).unwrap(),
+        )
+        .unwrap();
     }
 
     #[test]
