@@ -1,0 +1,781 @@
+//! A small StableHLO text emitter.
+//!
+//! Programs are written as MLIR text in the generic op form
+//! (`"stablehlo.add"(%a, %b) : (T, T) -> T`), which the StableHLO parser in
+//! every PJRT plugin accepts without the pretty-printer's per-op syntax. Each
+//! value carries its static type, every op checks the shapes it is given and
+//! panics on a mismatch: a graph builder bug, found when the program is built
+//! (in tests on the host), never on the device.
+
+use std::fmt::Write as _;
+
+/// Element types used by the programs here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Elem {
+    F32,
+    Bf16,
+    I32,
+    I1,
+}
+
+impl Elem {
+    fn mlir(self) -> &'static str {
+        match self {
+            Elem::F32 => "f32",
+            Elem::Bf16 => "bf16",
+            Elem::I32 => "i32",
+            Elem::I1 => "i1",
+        }
+    }
+}
+
+/// A ranked tensor type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ty {
+    pub elem: Elem,
+    pub dims: Vec<i64>,
+}
+
+impl Ty {
+    pub fn new(elem: Elem, dims: &[i64]) -> Self {
+        Self {
+            elem,
+            dims: dims.to_vec(),
+        }
+    }
+    pub fn f32(dims: &[i64]) -> Self {
+        Self::new(Elem::F32, dims)
+    }
+    pub fn numel(&self) -> i64 {
+        self.dims.iter().product()
+    }
+    pub fn rank(&self) -> usize {
+        self.dims.len()
+    }
+    pub fn mlir(&self) -> String {
+        let mut s = String::from("tensor<");
+        for d in &self.dims {
+            let _ = write!(s, "{d}x");
+        }
+        s.push_str(self.elem.mlir());
+        s.push('>');
+        s
+    }
+    fn with_elem(&self, elem: Elem) -> Self {
+        Self {
+            elem,
+            dims: self.dims.clone(),
+        }
+    }
+}
+
+/// An SSA value with its type.
+#[derive(Debug, Clone)]
+pub struct Val {
+    name: String,
+    pub ty: Ty,
+}
+
+impl Val {
+    pub fn dims(&self) -> &[i64] {
+        &self.ty.dims
+    }
+    pub fn elem(&self) -> Elem {
+        self.ty.elem
+    }
+}
+
+/// Matmul precision (`precision_config`). `Highest` keeps f32 GEMMs in f32
+/// on TPU (several bf16 passes); `Default` lets the TPU use one bf16 pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Precision {
+    Default,
+    Highest,
+}
+
+impl Precision {
+    fn mlir(self) -> &'static str {
+        match self {
+            Precision::Default => "DEFAULT",
+            Precision::Highest => "HIGHEST",
+        }
+    }
+}
+
+fn arr(v: &[i64]) -> String {
+    if v.is_empty() {
+        return "array<i64>".into();
+    }
+    let parts: Vec<String> = v.iter().map(|d| d.to_string()).collect();
+    format!("array<i64: {}>", parts.join(", "))
+}
+
+fn list(v: &[i64]) -> String {
+    let parts: Vec<String> = v.iter().map(|d| d.to_string()).collect();
+    format!("[{}]", parts.join(", "))
+}
+
+fn fmt_f32(v: f32) -> String {
+    // MLIR float literals: a hex bit pattern is exact for every value,
+    // including infinities.
+    format!("0x{:08X}", v.to_bits())
+}
+
+/// The body of one function or region: its ops, as text, and the counter that
+/// names values (shared with nested regions, so names never repeat).
+pub struct Body {
+    lines: Vec<String>,
+    next: usize,
+    indent: usize,
+}
+
+impl Body {
+    fn new(next: usize, indent: usize) -> Self {
+        Self {
+            lines: Vec::new(),
+            next,
+            indent,
+        }
+    }
+
+    fn fresh(&mut self) -> String {
+        let n = format!("%v{}", self.next);
+        self.next += 1;
+        n
+    }
+
+    fn emit(&mut self, line: String) {
+        self.lines
+            .push(format!("{}{}", "  ".repeat(self.indent), line));
+    }
+
+    fn op(&mut self, text: &str, ty: Ty) -> Val {
+        let name = self.fresh();
+        self.emit(format!("{name} = {text}"));
+        Val { name, ty }
+    }
+
+    fn sig(ins: &[&Val], out: &Ty) -> String {
+        let i: Vec<String> = ins.iter().map(|v| v.ty.mlir()).collect();
+        format!("({}) -> {}", i.join(", "), out.mlir())
+    }
+
+    fn names(ins: &[&Val]) -> String {
+        let n: Vec<&str> = ins.iter().map(|v| v.name.as_str()).collect();
+        n.join(", ")
+    }
+
+    fn generic(&mut self, op: &str, ins: &[&Val], attrs: &str, out: Ty) -> Val {
+        let attrs = if attrs.is_empty() {
+            String::new()
+        } else {
+            format!(" {{{attrs}}}")
+        };
+        let text = format!(
+            "\"stablehlo.{op}\"({}){attrs} : {}",
+            Self::names(ins),
+            Self::sig(ins, &out)
+        );
+        self.op(&text, out)
+    }
+
+    // ---- constants -------------------------------------------------------
+
+    /// A scalar f32 constant broadcast to `dims`.
+    pub fn splat(&mut self, v: f32, dims: &[i64]) -> Val {
+        self.splat_elem(v, Elem::F32, dims)
+    }
+
+    pub fn splat_elem(&mut self, v: f32, elem: Elem, dims: &[i64]) -> Val {
+        // A bf16 constant is written as an f32 literal converted below.
+        let lit = match elem {
+            Elem::F32 | Elem::Bf16 => fmt_f32(v),
+            Elem::I32 => format!("{}", v as i64),
+            Elem::I1 => (if v != 0.0 { "true" } else { "false" }).to_string(),
+        };
+        let celem = if elem == Elem::Bf16 { Elem::F32 } else { elem };
+        let sty = Ty::new(celem, &[]);
+        let c = self.op(
+            &format!(
+                "\"stablehlo.constant\"() {{value = dense<{lit}> : {}}} : () -> {}",
+                sty.mlir(),
+                sty.mlir()
+            ),
+            sty,
+        );
+        let c = if elem == Elem::Bf16 {
+            self.convert(&c, Elem::Bf16)
+        } else {
+            c
+        };
+        if dims.is_empty() {
+            c
+        } else {
+            self.broadcast_in_dim(&c, dims, &[])
+        }
+    }
+
+    pub fn const_i32(&mut self, v: i32) -> Val {
+        let ty = Ty::new(Elem::I32, &[]);
+        self.op(
+            &format!(
+                "\"stablehlo.constant\"() {{value = dense<{v}> : tensor<i32>}} : () -> tensor<i32>"
+            ),
+            ty,
+        )
+    }
+
+    // ---- elementwise -----------------------------------------------------
+
+    fn binary(&mut self, op: &str, a: &Val, b: &Val) -> Val {
+        assert_eq!(a.ty, b.ty, "stablehlo.{op}: operand types differ");
+        self.generic(op, &[a, b], "", a.ty.clone())
+    }
+
+    pub fn add(&mut self, a: &Val, b: &Val) -> Val {
+        self.binary("add", a, b)
+    }
+    pub fn sub(&mut self, a: &Val, b: &Val) -> Val {
+        self.binary("subtract", a, b)
+    }
+    pub fn mul(&mut self, a: &Val, b: &Val) -> Val {
+        self.binary("multiply", a, b)
+    }
+    pub fn div(&mut self, a: &Val, b: &Val) -> Val {
+        self.binary("divide", a, b)
+    }
+    pub fn max(&mut self, a: &Val, b: &Val) -> Val {
+        self.binary("maximum", a, b)
+    }
+
+    fn unary(&mut self, op: &str, a: &Val) -> Val {
+        self.generic(op, &[a], "", a.ty.clone())
+    }
+
+    pub fn exp(&mut self, a: &Val) -> Val {
+        self.unary("exponential", a)
+    }
+    pub fn rsqrt(&mut self, a: &Val) -> Val {
+        self.unary("rsqrt", a)
+    }
+    pub fn tanh(&mut self, a: &Val) -> Val {
+        self.unary("tanh", a)
+    }
+    pub fn logistic(&mut self, a: &Val) -> Val {
+        self.unary("logistic", a)
+    }
+    pub fn neg(&mut self, a: &Val) -> Val {
+        self.unary("negate", a)
+    }
+
+    /// `a * s` for a scalar constant `s`.
+    pub fn scale(&mut self, a: &Val, s: f32) -> Val {
+        let c = self.splat_elem(s, a.elem(), &a.ty.dims.clone());
+        self.mul(a, &c)
+    }
+
+    /// `a + s` for a scalar constant `s`.
+    pub fn add_scalar(&mut self, a: &Val, s: f32) -> Val {
+        let c = self.splat_elem(s, a.elem(), &a.ty.dims.clone());
+        self.add(a, &c)
+    }
+
+    pub fn convert(&mut self, a: &Val, elem: Elem) -> Val {
+        if a.elem() == elem {
+            return a.clone();
+        }
+        self.generic("convert", &[a], "", a.ty.with_elem(elem))
+    }
+
+    pub fn compare_lt(&mut self, a: &Val, b: &Val) -> Val {
+        assert_eq!(a.ty, b.ty, "compare: operand types differ");
+        let out = a.ty.with_elem(Elem::I1);
+        self.generic(
+            "compare",
+            &[a, b],
+            "comparison_direction = #stablehlo<comparison_direction LT>",
+            out,
+        )
+    }
+
+    // ---- shapes ----------------------------------------------------------
+
+    pub fn reshape(&mut self, a: &Val, dims: &[i64]) -> Val {
+        let out = Ty::new(a.elem(), dims);
+        assert_eq!(
+            a.ty.numel(),
+            out.numel(),
+            "reshape {:?} -> {dims:?}",
+            a.dims()
+        );
+        if a.dims() == dims {
+            return a.clone();
+        }
+        self.generic("reshape", &[a], "", out)
+    }
+
+    pub fn transpose(&mut self, a: &Val, perm: &[i64]) -> Val {
+        assert_eq!(perm.len(), a.ty.rank(), "transpose rank");
+        let mut seen = vec![false; perm.len()];
+        for &p in perm {
+            assert!(!seen[p as usize], "transpose: repeated axis");
+            seen[p as usize] = true;
+        }
+        let dims: Vec<i64> = perm.iter().map(|&p| a.dims()[p as usize]).collect();
+        self.generic(
+            "transpose",
+            &[a],
+            &format!("permutation = {}", arr(perm)),
+            Ty::new(a.elem(), &dims),
+        )
+    }
+
+    /// `broadcast_in_dim`: operand axis `i` becomes output axis `map[i]`.
+    pub fn broadcast_in_dim(&mut self, a: &Val, dims: &[i64], map: &[i64]) -> Val {
+        assert_eq!(map.len(), a.ty.rank(), "broadcast_in_dim: map rank");
+        for (i, &m) in map.iter().enumerate() {
+            let d = a.dims()[i];
+            assert!(
+                d == 1 || d == dims[m as usize],
+                "broadcast_in_dim {:?} -> {dims:?} via {map:?}",
+                a.dims()
+            );
+        }
+        self.generic(
+            "broadcast_in_dim",
+            &[a],
+            &format!("broadcast_dimensions = {}", arr(map)),
+            Ty::new(a.elem(), dims),
+        )
+    }
+
+    /// Broadcast a trailing-aligned operand (numpy rules without new leading
+    /// size-1 handling beyond rank extension) to `dims`.
+    pub fn broadcast_to(&mut self, a: &Val, dims: &[i64]) -> Val {
+        if a.dims() == dims {
+            return a.clone();
+        }
+        let off = dims.len() - a.ty.rank();
+        let map: Vec<i64> = (0..a.ty.rank()).map(|i| (i + off) as i64).collect();
+        self.broadcast_in_dim(a, dims, &map)
+    }
+
+    pub fn slice(&mut self, a: &Val, start: &[i64], limit: &[i64]) -> Val {
+        let rank = a.ty.rank();
+        assert!(start.len() == rank && limit.len() == rank, "slice rank");
+        let dims: Vec<i64> = (0..rank)
+            .map(|i| {
+                assert!(start[i] >= 0 && start[i] <= limit[i] && limit[i] <= a.dims()[i]);
+                limit[i] - start[i]
+            })
+            .collect();
+        let strides = vec![1i64; rank];
+        self.generic(
+            "slice",
+            &[a],
+            &format!(
+                "start_indices = {}, limit_indices = {}, strides = {}",
+                arr(start),
+                arr(limit),
+                arr(&strides)
+            ),
+            Ty::new(a.elem(), &dims),
+        )
+    }
+
+    pub fn concatenate(&mut self, parts: &[&Val], dim: usize) -> Val {
+        let first = parts[0];
+        let mut dims = first.dims().to_vec();
+        dims[dim] = 0;
+        for p in parts {
+            assert_eq!(p.elem(), first.elem());
+            for (i, (&a, &b)) in p.dims().iter().zip(first.dims()).enumerate() {
+                if i != dim {
+                    assert_eq!(a, b, "concatenate: axis {i}");
+                }
+            }
+            dims[dim] += p.dims()[dim];
+        }
+        self.generic(
+            "concatenate",
+            parts,
+            &format!("dimension = {dim} : i64"),
+            Ty::new(first.elem(), &dims),
+        )
+    }
+
+    pub fn pad_zero(&mut self, a: &Val, low: &[i64], high: &[i64]) -> Val {
+        let rank = a.ty.rank();
+        let zero = self.splat_elem(0.0, a.elem(), &[]);
+        let dims: Vec<i64> = (0..rank).map(|i| a.dims()[i] + low[i] + high[i]).collect();
+        let interior = vec![0i64; rank];
+        self.generic(
+            "pad",
+            &[a, &zero],
+            &format!(
+                "edge_padding_low = {}, edge_padding_high = {}, interior_padding = {}",
+                arr(low),
+                arr(high),
+                arr(&interior)
+            ),
+            Ty::new(a.elem(), &dims),
+        )
+    }
+
+    /// `dynamic_slice` with scalar i32 start indices.
+    pub fn dynamic_slice(&mut self, a: &Val, starts: &[&Val], sizes: &[i64]) -> Val {
+        assert_eq!(starts.len(), a.ty.rank());
+        let mut ins: Vec<&Val> = vec![a];
+        ins.extend_from_slice(starts);
+        self.generic(
+            "dynamic_slice",
+            &ins,
+            &format!("slice_sizes = {}", arr(sizes)),
+            Ty::new(a.elem(), sizes),
+        )
+    }
+
+    pub fn dynamic_update_slice(&mut self, a: &Val, update: &Val, starts: &[&Val]) -> Val {
+        assert_eq!(starts.len(), a.ty.rank());
+        let mut ins: Vec<&Val> = vec![a, update];
+        ins.extend_from_slice(starts);
+        self.generic("dynamic_update_slice", &ins, "", a.ty.clone())
+    }
+
+    // ---- contractions and reductions --------------------------------------
+
+    /// `dot_general` with the given batch / contracting axes; the output is
+    /// `[batch..., lhs free..., rhs free...]` in `out` element type.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dot_general(
+        &mut self,
+        lhs: &Val,
+        rhs: &Val,
+        lb: &[i64],
+        rb: &[i64],
+        lc: &[i64],
+        rc: &[i64],
+        out: Elem,
+        precision: Precision,
+    ) -> Val {
+        assert_eq!(lhs.elem(), rhs.elem(), "dot_general operand types");
+        let mut dims = Vec::new();
+        for (&l, &r) in lb.iter().zip(rb) {
+            assert_eq!(lhs.dims()[l as usize], rhs.dims()[r as usize], "batch dims");
+            dims.push(lhs.dims()[l as usize]);
+        }
+        for (&l, &r) in lc.iter().zip(rc) {
+            assert_eq!(
+                lhs.dims()[l as usize],
+                rhs.dims()[r as usize],
+                "contracting dims {:?} x {:?}",
+                lhs.dims(),
+                rhs.dims()
+            );
+        }
+        for (i, &d) in lhs.dims().iter().enumerate() {
+            let i = i as i64;
+            if !lb.contains(&i) && !lc.contains(&i) {
+                dims.push(d);
+            }
+        }
+        for (i, &d) in rhs.dims().iter().enumerate() {
+            let i = i as i64;
+            if !rb.contains(&i) && !rc.contains(&i) {
+                dims.push(d);
+            }
+        }
+        let p = precision.mlir();
+        let attrs = format!(
+            "dot_dimension_numbers = #stablehlo.dot<lhs_batching_dimensions = {}, \
+             rhs_batching_dimensions = {}, lhs_contracting_dimensions = {}, \
+             rhs_contracting_dimensions = {}>, precision_config = \
+             [#stablehlo<precision {p}>, #stablehlo<precision {p}>]",
+            list(lb),
+            list(rb),
+            list(lc),
+            list(rc)
+        );
+        self.generic("dot_general", &[lhs, rhs], &attrs, Ty::new(out, &dims))
+    }
+
+    fn reduce(&mut self, a: &Val, axes: &[i64], op: &str, init: f32) -> Val {
+        let init_v = self.splat_elem(init, a.elem(), &[]);
+        let dims: Vec<i64> = a
+            .dims()
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !axes.contains(&(*i as i64)))
+            .map(|(_, &d)| d)
+            .collect();
+        let out = Ty::new(a.elem(), &dims);
+        let s = Ty::new(a.elem(), &[]).mlir();
+        let x = self.fresh();
+        let y = self.fresh();
+        let r = self.fresh();
+        let name = self.fresh();
+        let pad = "  ".repeat(self.indent);
+        let text = format!(
+            "{name} = \"stablehlo.reduce\"({}, {}) ({{\n\
+             {pad}  ^bb0({x}: {s}, {y}: {s}):\n\
+             {pad}    {r} = \"stablehlo.{op}\"({x}, {y}) : ({s}, {s}) -> {s}\n\
+             {pad}    \"stablehlo.return\"({r}) : ({s}) -> ()\n\
+             {pad}}}) {{dimensions = {}}} : ({}, {s}) -> {}",
+            a.name,
+            init_v.name,
+            arr(axes),
+            a.ty.mlir(),
+            out.mlir()
+        );
+        self.emit(text);
+        Val { name, ty: out }
+    }
+
+    pub fn reduce_sum(&mut self, a: &Val, axes: &[i64]) -> Val {
+        self.reduce(a, axes, "add", 0.0)
+    }
+
+    pub fn reduce_max(&mut self, a: &Val, axes: &[i64]) -> Val {
+        self.reduce(a, axes, "maximum", f32::NEG_INFINITY)
+    }
+
+    // ---- control flow ------------------------------------------------------
+
+    /// `stablehlo.while` over `carried` values. `cond` returns an `i1`
+    /// scalar; `body` returns the next carried values (same types). Regions
+    /// see only the carried values (pass everything they read through them).
+    pub fn while_loop(
+        &mut self,
+        carried: &[&Val],
+        cond: impl FnOnce(&mut Body, &[Val]) -> Val,
+        body: impl FnOnce(&mut Body, &[Val]) -> Vec<Val>,
+    ) -> Vec<Val> {
+        let tys: Vec<Ty> = carried.iter().map(|v| v.ty.clone()).collect();
+        let ty_list: Vec<String> = tys.iter().map(|t| t.mlir()).collect();
+        let ty_list = ty_list.join(", ");
+        let region = |me: &mut Body, f: &mut dyn FnMut(&mut Body, &[Val]) -> Vec<Val>| {
+            let mut r = Body::new(me.next, me.indent + 2);
+            let args: Vec<Val> = tys
+                .iter()
+                .map(|t| Val {
+                    name: r.fresh(),
+                    ty: t.clone(),
+                })
+                .collect();
+            let res = f(&mut r, &args);
+            me.next = r.next;
+            let header: Vec<String> = args
+                .iter()
+                .map(|a| format!("{}: {}", a.name, a.ty.mlir()))
+                .collect();
+            let rnames: Vec<&str> = res.iter().map(|v| v.name.as_str()).collect();
+            let rtys: Vec<String> = res.iter().map(|v| v.ty.mlir()).collect();
+            let pad = "  ".repeat(me.indent + 1);
+            let mut text = format!("{pad}^bb0({}):\n", header.join(", "));
+            for l in &r.lines {
+                text.push_str(l);
+                text.push('\n');
+            }
+            let _ = write!(
+                text,
+                "{pad}  \"stablehlo.return\"({}) : ({}) -> ()",
+                rnames.join(", "),
+                rtys.join(", ")
+            );
+            (text, res)
+        };
+        let mut cond = Some(cond);
+        let (ctext, cres) = region(self, &mut |r: &mut Body, a: &[Val]| {
+            let f = cond.take().expect("cond region built once");
+            vec![f(r, a)]
+        });
+        assert_eq!(
+            cres[0].ty,
+            Ty::new(Elem::I1, &[]),
+            "while cond must be i1[]"
+        );
+        let mut body = Some(body);
+        let (btext, bres) = region(self, &mut |r: &mut Body, a: &[Val]| {
+            let f = body.take().expect("body region built once");
+            f(r, a)
+        });
+        let btys: Vec<Ty> = bres.iter().map(|v| v.ty.clone()).collect();
+        assert_eq!(btys, tys, "while body must return the carried types");
+        let base = self.fresh();
+        let pad = "  ".repeat(self.indent);
+        let text = format!(
+            "{base}:{} = \"stablehlo.while\"({}) ({{\n{ctext}\n{pad}}}, {{\n{btext}\n{pad}}}) : ({ty_list}) -> ({ty_list})",
+            carried.len(),
+            Self::names(carried),
+        );
+        self.emit(text);
+        (0..carried.len())
+            .map(|i| Val {
+                name: format!("{base}#{i}"),
+                ty: tys[i].clone(),
+            })
+            .collect()
+    }
+
+    /// `func.call @callee(args) : (...) -> out`.
+    pub fn call(&mut self, callee: &str, ins: &[&Val], out: Ty) -> Val {
+        let text = format!(
+            "func.call @{callee}({}) : {}",
+            Self::names(ins),
+            Self::sig(ins, &out)
+        );
+        self.op(&text, out)
+    }
+}
+
+/// One `func.func` in a module.
+pub struct Func {
+    name: String,
+    public: bool,
+    params: Vec<Val>,
+    pub body: Body,
+}
+
+impl Func {
+    pub fn new(name: &str, public: bool) -> Self {
+        Self {
+            name: name.to_string(),
+            public,
+            params: Vec::new(),
+            body: Body::new(0, 2),
+        }
+    }
+
+    /// Add a parameter (all parameters before any op).
+    pub fn param(&mut self, ty: Ty) -> Val {
+        assert!(self.body.lines.is_empty(), "parameters come before ops");
+        let v = Val {
+            name: format!("%arg{}", self.params.len()),
+            ty,
+        };
+        self.params.push(v.clone());
+        v
+    }
+
+    pub fn num_params(&self) -> usize {
+        self.params.len()
+    }
+
+    /// The function's text, returning `results`.
+    pub fn finish(self, results: &[&Val]) -> String {
+        let params: Vec<String> = self
+            .params
+            .iter()
+            .map(|p| format!("{}: {}", p.name, p.ty.mlir()))
+            .collect();
+        let rtys: Vec<String> = results.iter().map(|v| v.ty.mlir()).collect();
+        let rnames: Vec<&str> = results.iter().map(|v| v.name.as_str()).collect();
+        let vis = if self.public { "public" } else { "private" };
+        let rsig = if rtys.len() == 1 {
+            rtys[0].clone()
+        } else {
+            format!("({})", rtys.join(", "))
+        };
+        let mut s = format!(
+            "  func.func {vis} @{}({}) -> {rsig} {{\n",
+            self.name,
+            params.join(", ")
+        );
+        for l in &self.body.lines {
+            s.push_str(l);
+            s.push('\n');
+        }
+        let _ = writeln!(
+            s,
+            "    \"func.return\"({}) : ({}) -> ()",
+            rnames.join(", "),
+            rtys.join(", ")
+        );
+        s.push_str("  }\n");
+        s
+    }
+}
+
+/// Wrap function texts into a module; `main` must be one of them.
+pub fn module(name: &str, funcs: &[String]) -> String {
+    let mut s = format!("module @{name} {{\n");
+    for f in funcs {
+        s.push_str(f);
+    }
+    s.push_str("}\n");
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn types_print_as_mlir() {
+        assert_eq!(Ty::f32(&[2, 3]).mlir(), "tensor<2x3xf32>");
+        assert_eq!(Ty::new(Elem::I32, &[]).mlir(), "tensor<i32>");
+        assert_eq!(Ty::new(Elem::Bf16, &[4]).mlir(), "tensor<4xbf16>");
+    }
+
+    #[test]
+    fn add_function_text() {
+        let mut f = Func::new("main", true);
+        let a = f.param(Ty::f32(&[2]));
+        let b = f.param(Ty::f32(&[2]));
+        let c = f.body.add(&a, &b);
+        let text = module("m", &[f.finish(&[&c])]);
+        assert!(text.contains(
+            "%v0 = \"stablehlo.add\"(%arg0, %arg1) : (tensor<2xf32>, tensor<2xf32>) -> tensor<2xf32>"
+        ));
+        assert!(text.contains(
+            "func.func public @main(%arg0: tensor<2xf32>, %arg1: tensor<2xf32>) -> tensor<2xf32>"
+        ));
+    }
+
+    #[test]
+    fn dot_general_shape() {
+        let mut f = Func::new("main", true);
+        let a = f.param(Ty::f32(&[4, 5, 6]));
+        let b = f.param(Ty::f32(&[4, 7, 6]));
+        let c = f.body.dot_general(
+            &a,
+            &b,
+            &[0],
+            &[0],
+            &[2],
+            &[2],
+            Elem::F32,
+            Precision::Highest,
+        );
+        assert_eq!(c.dims(), &[4, 5, 7]);
+    }
+
+    #[test]
+    fn reduce_drops_axes() {
+        let mut f = Func::new("main", true);
+        let a = f.param(Ty::f32(&[3, 4, 5]));
+        let r = f.body.reduce_sum(&a, &[1]);
+        assert_eq!(r.dims(), &[3, 5]);
+    }
+
+    #[test]
+    #[should_panic(expected = "operand types differ")]
+    fn mismatched_add_panics() {
+        let mut f = Func::new("main", true);
+        let a = f.param(Ty::f32(&[2]));
+        let b = f.param(Ty::f32(&[3]));
+        f.body.add(&a, &b);
+    }
+
+    #[test]
+    fn empty_arrays_print_without_colon() {
+        assert_eq!(arr(&[]), "array<i64>");
+        assert_eq!(arr(&[1, 0]), "array<i64: 1, 0>");
+    }
+
+    #[test]
+    fn float_literals_are_exact() {
+        assert_eq!(fmt_f32(1.0), "0x3F800000");
+        assert_eq!(fmt_f32(f32::NEG_INFINITY), "0xFF800000");
+    }
+}

@@ -2,6 +2,16 @@
 
 Project code: FVID
 
+### FVID · 2026-12-12 · FVID-2026-12-12-tpu-runtime
+- Trigger: owner request, 2026-12-12 ("Implement support in fastvideo-rs for google TPU")
+- Options: (1) PyTorch/XLA or JAX in a Python sidecar; (2) a TPU backend inside `fastvideo-cudarc`'s op vocabulary, one PJRT execution per op; (3) a separate crate driving libtpu through the PJRT C API with whole-model StableHLO programs emitted from Rust
+- Decision: (agent) option 3: `fastvideo-tpu` (dlopen, no CUDA dependency), the Wan 2.1 / FastWan T2V DiT as one program, DMD on the host, `fastvideo tpu` subcommands; UMT5, the VAE, sharding and other models are follow-ups
+- Reason: no Python at run time (as the CUDA path); XLA needs whole graphs to be fast, per-op launches would be host-bound; the CUDA path and ADR-0001 stay untouched
+- Reversibility: high (a new crate and a CLI subcommand; nothing else depends on them)
+- Executed by: Claude (session_01PjEkAs6WzuAsGEhUJXZiqz), branch `claude/wizardly-cori-4haeka`
+- ADR: docs/adr/0025-tpu-runtime.md
+- Verification: `cargo test -p fastvideo-tpu` (25, incl. the PJRT ABI offsets against gcc and the 1.3B manifest), `cargo clippy -p fastvideo-tpu -p fastvideo-cli --all-targets -D warnings`, `scripts/tpu/check_wan_dit.py` on XLA:CPU vs diffusers 0.43.0 (rel-L2 1.8e-7 f32, 3.0e-3 bf16 weights); libtpu 0.0.54 loads and reports "No jellyfish device found" without a TPU; **TPU run pending** (needs a TPU VM, owner's decision)
+
 ### FVID · 2026-12-02 · FVID-2026-12-02-oracle-refs-bucket
 - Trigger: the first `fv-lab oracle --via r2` publish (PR #267): the upstream pod's `r2up:` step answered "R2 write refused (HTTP 403)" because the pods' Runpod secrets hold the weights store's read-only key, and `oracle/<target>/<up7>` was written into the weights bucket `fv-weights`
 - Options: (1) a write key on `fv-weights` as the pods' secret (the weights bucket's writes then reachable from every pod that carries the key); (2) a separate bucket for oracle references with its own write-capable key scoped to it; (3) the live flow only

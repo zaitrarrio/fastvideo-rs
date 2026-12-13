@@ -449,6 +449,7 @@ process: the first read is cached).
 | `FASTVIDEO_NVRTC_PTX` | env, then profile | flag | `0` | per load | runtime | `kernel_choice` | Have NVRTC emit PTX instead of SASS. |
 | `FASTVIDEO_PISA_FIRST_ORDER` | env, then profile | keyword | `1` | per call | runtime | `attention` | `0` drops PISA's first-order term. |
 | `FASTVIDEO_PISA_KERNEL` | env, then profile | keyword | `fused` | per call | runtime | `kernel_choice` | `legacy` runs the unfused PISA kernel. |
+| `FASTVIDEO_PJRT_PLUGIN` | env | text: a file path (empty = unset) | `TPU_LIBRARY_PATH`, else the Python `libtpu` package's `libtpu.so` | once per process | runtime | `tpu` | PJRT plugin `fastvideo tpu` loads (`--plugin` wins; ADR-0025). |
 | `FASTVIDEO_PLUG_ROOT` | env | text: a directory | `<base_root>/../longlive-plug` | per load | Wan | `lora` | Where LongLive-Plug adapters live. |
 | `FASTVIDEO_PNG` | env | text: `inline`, `off` / `0` / `none`, else deferred (trimmed, any case) | `deferred` | per generate | runtime | `io` | PNG frame writing: deferred to a writer thread, inline, or off. |
 | `FASTVIDEO_PNG_BUFFER_GIB` | env | text: GiB as `f64` (trimmed), negative = 0 | half the available host memory, else 8 GiB | per generate | runtime | `io` | Host RAM the deferred PNG frames may hold. |
