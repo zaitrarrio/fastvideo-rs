@@ -279,6 +279,7 @@ variant_trees() {
     fasth3-4step-vsa-nvfp4-taeh3) echo "auxiliary/tae/taeh3.safetensors fasth3-4step-vsa-nvfp4 h3-base" ;;
     fasth3-4step-vsa-taeh3) echo "FastH3-4-step-Preview-v1-LoRA auxiliary/tae/taeh3.safetensors h3-base" ;;
     ltx25-distill-dense) echo "ltx25" ;;
+    ltx25-distill-inplace) echo "ltx25" ;;
     ltx25-distill-sol) echo "ltx25" ;;
     ltx25-distill-sol-nvfp4-taehv) echo "auxiliary/tae/taeltx2_3_wide.safetensors ltx25" ;;
     ltx25-ref2v) echo "ltx25 ltx25-ic-lora-ingredients" ;;
@@ -295,7 +296,7 @@ variant_trees() {
     *) return 1 ;;
   esac
 }
-FV_VARIANT_IDS="sol-h3 fasth3-4step-vsa fasth3-4step-vsa-480p-taeh3 fasth3-8step-dense fasth3-trim-8step fasth3-trim-nvfp4 fasth3-trim-nvfp4-fast fasth3-v2-nvfp4 fasth3-4step-vsa-nvfp4 h3-larry-turbo h3-lightx2v-turbo h3-lightx2v-turbo-v01 h3-plug-4step h3-plug-cfg vdn-h3 vdn-h3-8step h3-ref2v-max h3-ref2v-turbo fasth3-v2-nvfp4-taeh3 fasth3-4step-vsa-nvfp4-taeh3 fasth3-4step-vsa-taeh3 ltx25-distill-dense ltx25-distill-sol ltx25-distill-sol-nvfp4-taehv ltx25-ref2v ltx25-a2v-guided wan22-ti2v-5b fastwan22-ti2v-5b fastwan22-ti2v-5b-taehv wan14b-plug-4step fastwan21-1.3b fastwan21-1.3b-taehv sfwan21-1.3b longlive-1.3b history-forcing-1.3b"
+FV_VARIANT_IDS="sol-h3 fasth3-4step-vsa fasth3-4step-vsa-480p-taeh3 fasth3-8step-dense fasth3-trim-8step fasth3-trim-nvfp4 fasth3-trim-nvfp4-fast fasth3-v2-nvfp4 fasth3-4step-vsa-nvfp4 h3-larry-turbo h3-lightx2v-turbo h3-lightx2v-turbo-v01 h3-plug-4step h3-plug-cfg vdn-h3 vdn-h3-8step h3-ref2v-max h3-ref2v-turbo fasth3-v2-nvfp4-taeh3 fasth3-4step-vsa-nvfp4-taeh3 fasth3-4step-vsa-taeh3 ltx25-distill-dense ltx25-distill-inplace ltx25-distill-sol ltx25-distill-sol-nvfp4-taehv ltx25-ref2v ltx25-a2v-guided wan22-ti2v-5b fastwan22-ti2v-5b fastwan22-ti2v-5b-taehv wan14b-plug-4step fastwan21-1.3b fastwan21-1.3b-taehv sfwan21-1.3b longlive-1.3b history-forcing-1.3b"
 # END GENERATED
 
 # The weights-sha256.tsv dests a composite cell also checks (sha:<dest>).

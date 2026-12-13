@@ -356,6 +356,7 @@ cells = [
   "gold-longlive-1.3b",
   "gold-ltx25-a2v-guided",
   "gold-ltx25-distill-dense",
+  "gold-ltx25-distill-inplace",
   "gold-ltx25-distill-sol-nvfp4-taehv",
   "gold-ltx25-distill-sol",
   "gold-ltx25-ref2v",

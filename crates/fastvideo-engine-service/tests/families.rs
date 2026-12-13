@@ -389,7 +389,7 @@ fn variant_counts() {
         .collect();
     eprintln!("variants per family: {counts:?}");
     let total: usize = counts.iter().map(|(_, n)| n).sum();
-    assert_eq!(total, 35);
+    assert_eq!(total, 36);
     assert_eq!(total, catalog(&WeightLayout::default()).unwrap().len());
 }
 

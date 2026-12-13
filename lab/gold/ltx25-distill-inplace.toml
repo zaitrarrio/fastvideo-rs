@@ -1,0 +1,106 @@
+# Gold standard of `ltx25-distill-inplace` (ltx2, untiered): docs/adr/0009-gold-standard-files.md.
+# Every number is copied from the [[source]] that cites it; absent numbers are listed under [[gap]].
+# `fv-lab run gold` (plan D1/D3) fills [last_validated] and replaces these with its own run record.
+# Dense twin of ltx25-distill-dense with the in-place latent step (engine knob in_place = true):
+# one fused kernel pass updates the same latent allocation per denoise step, replaying the host
+# reference arithmetic element for element. Untiered and not resident by default; loads by id.
+
+schema = 1
+
+[model]
+variant = "ltx25-distill-inplace"
+family = "ltx2"
+profile = "ltx2/ltx25_distill_dense"
+
+[tier]
+gpu = "RTX PRO 6000 Blackwell"
+sm = 120
+vram_gib = 96
+offer = "runpod: NVIDIA RTX PRO 6000 Blackwell Server Edition, EU-RO-1 (plan §1: the gold-standard GPU)"
+
+[workload]
+width = 832
+height = 512
+frames = 49
+fps = 24
+steps = 11
+prompt_set = "one prompt: \"a red fox running through snow, cinematic\", seed 42 (the verification clip below)"
+seeds = [42]
+note = "steps = 8 stage-1 ancestral + 3 stage-2 Euler, two-stage with dense stage 2. The workload is the 2026-12-13 verification clip, not a gold cell: no gold run of this variant exists yet, so latency and cost are gaps, not copies of the dense twin's numbers."
+
+[latency]
+note = "Step timings matched the dense twin exactly in the verification clip (stage 1: 8 ancestral steps x 0.11 s; stage 2: 3 steps x ~0.30 s). Wall time is not recorded: the dense arm ran cold-cache (167 s) and the in-place arm warm (35 s), so neither is a latency measurement."
+
+[quality]
+note = "Kernel parity is bit-exact against the host reference: all 4 fv-gpucheck in-place rows (Euler + ancestral x bf16/f32) pass at tolerance 0.0, max_abs 0.0, storage-id unchanged. The verification clip vs the dense twin (same seed/prompt) is the same scene, not byte-identical: frame mean abs diff 7-10/255. That is the known rounding split - the old allocating chain FMA-contracts and multiplies by 1/sigma, the in-place kernel replays the host reference rounding exactly - amplified by ancestral renoising; same noise draws feed both paths."
+
+[cost]
+
+[last_validated]
+
+[[source]]
+fields = ["workload"]
+path = "families/ltx2.toml"
+heading = "ltx25-distill-inplace"
+date = "2026-12-13"
+note = "Verification run 2026-12-13 (PR #289): RTX PRO 6000 Blackwell Server Edition, EU-RO-1, SECURE, EU weights volume mounted; NVRTC compiles the 198-kernel module incl. rt/kernels/ltx_step.cu for sm_120; fv-gpucheck elementwise group green with the 4 in-place rows bit-exact; dense vs --in-place clip 832x512x49 two-stage, seed 42, both complete with identical step timings. Total pod spend $1.30; pods deleted after. No gold-cell run, so no latency/cost numbers are claimed."
+
+[[gap]]
+field = "latency.p50_s"
+why = "no gold run of this variant yet; the verification clip's wall time was warm-cache and is not a latency measurement"
+
+[[gap]]
+field = "latency.min_s"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "latency.max_s"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "latency.denoise_s"
+why = "only per-step timings from one verification clip (stage 1 8 x 0.11 s, stage 2 3 x ~0.30 s at 832x512x49); no gold-cell denoise measurement"
+
+[[gap]]
+field = "latency.decode_s"
+why = "not measured for this variant"
+
+[[gap]]
+field = "latency.load_s"
+why = "not measured for this variant"
+
+[[gap]]
+field = "latency.peak_gib"
+why = "not measured for this variant"
+
+[[gap]]
+field = "latency.fps"
+why = "a clip, not a stream"
+
+[[gap]]
+field = "latency.ttff_s"
+why = "a clip, not a stream"
+
+[[gap]]
+field = "quality.psnr_vs_upstream_min_db"
+why = "no upstream-oracle run of this variant; kernel parity vs the host reference is bit-exact (see quality.note)"
+
+[[gap]]
+field = "quality.lpips_vs_upstream_max"
+why = "no upstream-oracle run of this variant"
+
+[[gap]]
+field = "quality.sharpness_ratio"
+why = "no gate run of this variant; the dense twin's Sage gate numbers are not this variant's"
+
+[[gap]]
+field = "quality.jitter_ratio"
+why = "no gate run of this variant"
+
+[[gap]]
+field = "cost.usd_per_hr"
+why = "the verification pod was $2.69/hr catalog (EU-RO-1 SECURE, 2026-12-13) but no gold run has priced this variant; not copied until then"
+
+[[gap]]
+field = "cost.usd_per_clip"
+why = "no latency measurement to derive it from"
