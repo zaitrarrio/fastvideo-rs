@@ -9,7 +9,10 @@
 #   fv-env      the container env as one JSON object (FV_API_KEYS, ...)
 #   fv-cap-s    wall-clock cap: the VM deletes itself after this many seconds
 #   fv-name / fv-zone / fv-project   the node, for that delete
-# and reports progress to guest attributes (namespace fv: `stage`, `log`),
+#   fv-tunnel   1: also serve through a Cloudflare quick tunnel (cloudflared
+#               pinned and sha256-checked), its https name in `fv/url`
+# and reports progress to guest attributes (namespace fv: `stage`, `log`,
+# `url`),
 # which fv-deploy's `logs` reads through the TPU API.
 #
 # Then: the self-delete backstop, ffmpeg (apt), libtpu 0.0.53.3 (the PJRT
@@ -69,6 +72,19 @@ for k, v in json.load(open("/opt/fv/env.json")).items():
     print(f"export {k}={shlex.quote(str(v))}")
 PY
 echo "export FASTVIDEO_PJRT_PLUGIN=$PLUGIN FV_WEIGHTS=$W FV_STATE_DIR=/fvstate" >> env.sh
+if [ "$(md fv-tunnel)" = 1 ]; then
+  # longlive-studio's pin (its Dockerfile); the name is announced once.
+  CF_URL=https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64
+  CF_SHA=55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef
+  curl -sSfL -o /opt/fv/cloudflared "$CF_URL" \
+    && echo "$CF_SHA  /opt/fv/cloudflared" | sha256sum -c && chmod +x /opt/fv/cloudflared || fail "cloudflared"
+  /opt/fv/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8000 > /var/log/fv-tunnel.log 2>&1 &
+  ( for _ in $(seq 120); do
+      u=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /var/log/fv-tunnel.log | head -1)
+      [ -n "$u" ] && { ga url "$u"; exit 0; }
+      sleep 2
+    done; ga stage "tunnel: no name after 240 s" ) &
+fi
 ga stage "serving"
 ( . ./env.sh && exec /opt/fv/fv-serve --config /opt/fv/serve.toml ) > /var/log/fv-serve.log 2>&1
 ga stage "fv-serve exited rc=$?"

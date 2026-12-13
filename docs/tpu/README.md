@@ -218,5 +218,11 @@ fv-deploy's detached backstop deletes it too), installs ffmpeg and libtpu
 0.0.53.3, copies the binary, fetches FastWan from the Hub and taew2_1 from
 GitHub (sha256-checked) and starts fv-serve on port 8000 with the run's key.
 `fv-deploy logs ID --kind tpu` reads its progress from guest attributes.
+`--tpu-tunnel` also serves through a Cloudflare quick tunnel (pinned,
+sha256-checked cloudflared; the `https://*.trycloudflare.com` name in the
+guest attribute `fv/url`), which the readiness probe and the smoke then use
+instead of `http://IP:8000`: a caller behind an egress proxy that refuses
+plain HTTP to an IP (the agent sandbox) needs it
+(`docs/runs/2026-12-13-gcp-tpu-v6e-serve`).
 The price table (`provider::tpu::TPU_PRICES`) holds high estimates, not
 catalog prices.
