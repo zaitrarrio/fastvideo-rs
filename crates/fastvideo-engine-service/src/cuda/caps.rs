@@ -194,6 +194,12 @@ pub struct Ltx2Recipe {
     /// (docs/perf/sage-attention.md, Phase 3: 1080p denoise 1.15x).
     #[serde(default)]
     pub sage_attention: bool,
+    /// In-place latent updates (`PipelineOptions::in_place`): each denoise
+    /// step is one fused pass over the latent buffer instead of the
+    /// allocating update chain, same arithmetic. Set on
+    /// `ltx25-distill-inplace` only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_place: bool,
 }
 
 /// How an LTX-2.5 model serves audio-to-video.
@@ -1448,7 +1454,28 @@ mod tests {
             .filter(|m| matches!(&m.recipe, CudaRecipe::Ltx2(r) if r.sage_attention))
             .map(|m| m.id.as_str())
             .collect();
-        assert_eq!(on, ["ltx25-distill-dense"]);
+        // The dense recipe and its in-place twin; the tier alias stays dense.
+        assert_eq!(on, ["ltx25-distill-dense", "ltx25-distill-inplace"]);
+        assert_eq!(
+            find(&cat, "ltx-pro").unwrap().id.as_str(),
+            "ltx25-distill-dense"
+        );
+    }
+
+    #[test]
+    fn in_place_is_the_inplace_variant_only() {
+        let cat = catalog(&WeightLayout::default()).unwrap();
+        let on: Vec<&str> = cat
+            .iter()
+            .filter(|m| matches!(&m.recipe, CudaRecipe::Ltx2(r) if r.in_place))
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(on, ["ltx25-distill-inplace"]);
+        // Untiered and not resident by default: `ltx-pro` stays the dense
+        // variant, and the twin loads only when asked for by id.
+        let m = find(&cat, "ltx25-distill-inplace").unwrap();
+        assert!(m.caps().tier.is_none());
+        assert!(!m.caps().resident);
         assert_eq!(
             find(&cat, "ltx-pro").unwrap().id.as_str(),
             "ltx25-distill-dense"

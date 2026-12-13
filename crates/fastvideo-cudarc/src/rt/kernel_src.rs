@@ -15,10 +15,11 @@ mod tests {
     /// `crates/fastvideo-cudarc/src/wan/kernels.cu` at main `42da2570` plus
     /// `rt/kernels/conv_igemm.cu` (ADR-0024 WO-3a) and
     /// `wan/kernels/vae_fast.cu` (WO-3b-iv B2) and `rt/kernels/conv_direct.cu`
-    /// (WO-3c). Changing a kernel changes
+    /// (WO-3c) and `rt/kernels/ltx_step.cu` (the in-place LTX latent
+    /// step). Changing a kernel changes
     /// this on purpose; update it in the same commit.
     const KERNELS_CU_SHA256: &str =
-        "fcc43eb0ae6d4a2bd4a856bfe5dc19d19c1c6aeff273abaa2687c1d22577a8f8";
+        "cffd26d934f2ab1e4ddcd9c13c147492b09b2af05cadd0b4a53a53b1a9d316c4";
 
     fn sha256_hex(bytes: &[u8]) -> String {
         Sha256::digest(bytes)

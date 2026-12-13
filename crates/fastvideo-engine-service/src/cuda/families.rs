@@ -375,7 +375,7 @@ mod tests {
     #[test]
     fn the_embedded_files_are_the_catalog() {
         let cat = catalog(&WeightLayout::default()).unwrap();
-        assert_eq!(cat.len(), 35);
+        assert_eq!(cat.len(), 36);
         let ids: Vec<&str> = cat.iter().map(|m| m.id.as_str()).collect();
         assert!(ids.contains(&"fasth3-4step-vsa"));
         assert!(ids.contains(&"longlive-1.3b"));
@@ -383,6 +383,7 @@ mod tests {
         assert!(ids.contains(&"h3-lightx2v-turbo-v01"));
         assert!(ids.contains(&"h3-plug-4step"));
         assert!(ids.contains(&"h3-plug-cfg"));
+        assert!(ids.contains(&"ltx25-distill-inplace"));
         let m = cat
             .iter()
             .find(|m| m.id.as_str() == "fasth3-4step-vsa")

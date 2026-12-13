@@ -127,6 +127,9 @@ pub struct Ltx2Options {
     /// Tiny autoencoder video decoder `taeltx2_3_wide.safetensors` (file or
     /// directory); `None`: the full video VAE.
     pub tae_weights: Option<PathBuf>,
+    /// In-place latent updates (`PipelineOptions::in_place`): one fused
+    /// pass over the latent buffer per denoise step.
+    pub in_place: bool,
 }
 
 impl VideoFamily for Ltx2 {
@@ -278,6 +281,7 @@ fn run(
         let pipeline_options = PipelineOptions {
             dit_offload: dit_offload(o.dit_offload.as_deref())?,
             tae: o.tae_weights.clone(),
+            in_place: o.in_place,
             ..PipelineOptions::default()
         };
         let mut pipeline = Ltx2Pipeline::load(&paths, &cfg, &pipeline_options).map_err(msg)?;
