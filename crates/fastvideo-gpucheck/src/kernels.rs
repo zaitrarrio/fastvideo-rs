@@ -435,6 +435,87 @@ pub fn run(report: &mut Report, lim: Limits, seed: u64, groups: Option<&str>) ->
                 op,
             )?;
         }
+        // LTX latent step in place: the fused kernel against its host twin,
+        // bit for bit (tolerance 0), conditioned rows in both states.
+        {
+            use fastvideo_cudarc::rt::ops::LtxCondSegment;
+            use fastvideo_cudarc::rt::tensor::LtxStepConditioning;
+            let (rows, width) = (37usize, 128usize);
+            let n = rows * width;
+            let (x, v, noise) = (c.rand(n, 1.0), c.rand(n, 1.0), c.rand(n, 1.0));
+            let clean = c.rand(11 * width, 1.0);
+            let segments = vec![
+                LtxCondSegment {
+                    start: 0,
+                    len: 5,
+                    mask: 0.0,
+                    clean_row: 0,
+                },
+                LtxCondSegment {
+                    start: 20,
+                    len: 6,
+                    mask: 0.5,
+                    clean_row: 5,
+                },
+            ];
+            let cond =
+                LtxStepConditioning::new(segments.clone(), t(clean.clone(), &[1, 11, width])?)?;
+            for bf16 in [true, false] {
+                let mut got = t(x.clone(), &[1, rows, width])?;
+                let id = got.storage_id();
+                got.euler_step_inplace(
+                    &t(v.clone(), &[1, rows, width])?,
+                    0.909375,
+                    0.725,
+                    bf16,
+                    Some(&cond),
+                )?;
+                assert_eq!(got.storage_id(), id, "same latent allocation");
+                let mut want = x.clone();
+                host::ltx_latent_step_inplace(
+                    &mut want,
+                    &v,
+                    None,
+                    Some(&clean),
+                    &segments,
+                    width,
+                    ops::LtxStepParams::euler(0.909375, 0.725, bf16),
+                );
+                c.cmp(
+                    &format!("ltx_euler_inplace_bf16{bf16}"),
+                    &host_of(&got)?,
+                    &want,
+                    0.0,
+                )?;
+                let mut got = t(x.clone(), &[1, rows, width])?;
+                got.ancestral_step_inplace(
+                    &t(v.clone(), &[1, rows, width])?,
+                    Some(&t(noise.clone(), &[1, rows, width])?),
+                    0.909375,
+                    0.725,
+                    1.0,
+                    1.0,
+                    bf16,
+                    Some(&cond),
+                )?;
+                let mut want = x.clone();
+                host::ltx_latent_step_inplace(
+                    &mut want,
+                    &v,
+                    Some(&noise),
+                    Some(&clean),
+                    &segments,
+                    width,
+                    ops::LtxStepParams::ancestral(0.909375, 0.725, 1.0, 1.0, bf16).0,
+                );
+                c.cmp(
+                    &format!("ltx_ancestral_inplace_bf16{bf16}"),
+                    &host_of(&got)?,
+                    &want,
+                    0.0,
+                )?;
+            }
+        }
         // Broadcast binary: trailing repeat, channel broadcast, leading batch.
         for (big_shape, inner, period) in [
             (vec![2usize, 6, 7], 1usize, 42usize),

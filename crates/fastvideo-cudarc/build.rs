@@ -60,6 +60,7 @@ const KERNEL_PARTS: &[&str] = &[
     "src/rt/kernels/conv_igemm.cu",
     "src/wan/kernels/vae_fast.cu",
     "src/rt/kernels/conv_direct.cu",
+    "src/rt/kernels/ltx_step.cu",
 ];
 /// The FP8 attention module (`rt::attn_fp8`): its own cubins, sm_89 and newer.
 const SRC_FP8: &str = "src/rt/attn_fp8.cu";

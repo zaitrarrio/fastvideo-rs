@@ -959,6 +959,7 @@ pub fn denoise(
         observer,
         stage2,
         LatentState::F32,
+        false,
     )
 }
 
@@ -977,9 +978,10 @@ pub fn denoise_with(
     observer: Option<StepObserver<'_>>,
     stage2: Ltx2Stage2Attn,
     state: LatentState,
+    in_place: bool,
 ) -> Result<(CudaTensor, CudaTensor)> {
     denoise_with_cond(
-        model, text, ropes, schedule, video, audio, observer, stage2, state, None,
+        model, text, ropes, schedule, video, audio, observer, stage2, state, None, in_place,
     )
 }
 
@@ -998,7 +1000,17 @@ pub fn denoise_with_cond(
     stage2: Ltx2Stage2Attn,
     state: LatentState,
     cond: Option<&StageConditioning>,
+    in_place: bool,
 ) -> Result<(CudaTensor, CudaTensor)> {
+    // The in-place step's conditioning, built once for the stage.
+    let cond_step = match (in_place, cond) {
+        (true, Some(c)) => c.inplace_conditioning()?,
+        _ => None,
+    };
+    let audio_cond_step = match (in_place, cond.and_then(StageConditioning::audio_cond)) {
+        (true, Some(ac)) => ac.inplace_conditioning()?,
+        _ => None,
+    };
     for i in 0..schedule.num_steps() {
         crate::rt::gpu_trace::step_begin();
         let timer = Instant::now();
@@ -1035,14 +1047,27 @@ pub fn denoise_with_cond(
             state,
             cond,
         )?;
-        video = euler_update_cond(&video, &v_video, schedule, i, state, cond)?;
-        let next = match cond.and_then(StageConditioning::audio_cond) {
-            Some(ac) => euler_update_cond(&audio, &v_audio, schedule, i, state, Some(ac))?,
-            None => StageConditioning::audio_after(cond, || {
-                euler_update(&audio, &v_audio, schedule, i, state)
-            })?,
-        };
-        audio = next;
+        if in_place {
+            let (sigma, next) = (schedule.sigmas[i] as f32, schedule.sigmas[i + 1] as f32);
+            let bf16 = state == LatentState::Bf16;
+            video.euler_step_inplace(&v_video, sigma, next, bf16, cond_step.as_ref())?;
+            match (&audio_cond_step, cond.and_then(|c| c.frozen_audio.as_ref())) {
+                (Some(ac), _) => audio.euler_step_inplace(&v_audio, sigma, next, bf16, Some(ac))?,
+                (None, Some(clean)) if cond.and_then(StageConditioning::audio_cond).is_none() => {
+                    audio = clean.clone()
+                }
+                _ => audio.euler_step_inplace(&v_audio, sigma, next, bf16, None)?,
+            }
+        } else {
+            video = euler_update_cond(&video, &v_video, schedule, i, state, cond)?;
+            let next = match cond.and_then(StageConditioning::audio_cond) {
+                Some(ac) => euler_update_cond(&audio, &v_audio, schedule, i, state, Some(ac))?,
+                None => StageConditioning::audio_after(cond, || {
+                    euler_update(&audio, &v_audio, schedule, i, state)
+                })?,
+            };
+            audio = next;
+        }
         dump_step_end(i, &video, &audio)?;
         let secs = step_sync(&timer)?;
         crate::rt::log::info(format_args!(
@@ -1260,6 +1285,7 @@ pub fn denoise_guided_cond(
     mut observer: Option<StepObserver<'_>>,
     state: LatentState,
     cond: Option<&StageConditioning>,
+    in_place: bool,
 ) -> Result<(CudaTensor, CudaTensor)> {
     use crate::rt::dump;
     let passes = guided_passes(video_guider, audio_guider);
@@ -1344,10 +1370,19 @@ pub fn denoise_guided_cond(
             Some(c) => state.store(c.post(&x0_video)?)?,
             None => x0_video.clone(),
         };
-        video = euler_from_x0(&video, &post, sigma, next, state)?;
-        audio = StageConditioning::audio_after(cond, || {
-            euler_from_x0(&audio, &x0_audio, sigma, next, state)
-        })?;
+        if in_place {
+            let bf16 = state == LatentState::Bf16;
+            video.euler_from_x0_inplace(&post, sigma, next, bf16)?;
+            match cond.and_then(|c| c.frozen_audio.as_ref()) {
+                Some(clean) => audio = clean.clone(),
+                None => audio.euler_from_x0_inplace(&x0_audio, sigma, next, bf16)?,
+            }
+        } else {
+            video = euler_from_x0(&video, &post, sigma, next, state)?;
+            audio = StageConditioning::audio_after(cond, || {
+                euler_from_x0(&audio, &x0_audio, sigma, next, state)
+            })?;
+        }
         last = Some((x0_video, x0_audio));
         dump_step_end(i, &video, &audio)?;
         let secs = step_sync(&timer)?;
@@ -1587,7 +1622,7 @@ pub fn denoise_ancestral(
     state: LatentState,
 ) -> Result<(CudaTensor, CudaTensor)> {
     denoise_ancestral_cond(
-        model, text, ropes, schedule, video, audio, opts, observer, stage2, state, None,
+        model, text, ropes, schedule, video, audio, opts, observer, stage2, state, None, false,
     )
 }
 
@@ -1605,7 +1640,16 @@ pub fn denoise_ancestral_cond(
     stage2: Ltx2Stage2Attn,
     state: LatentState,
     cond: Option<&StageConditioning>,
+    in_place: bool,
 ) -> Result<(CudaTensor, CudaTensor)> {
+    let cond_step = match (in_place, cond) {
+        (true, Some(c)) => c.inplace_conditioning()?,
+        _ => None,
+    };
+    let audio_cond_step = match (in_place, cond.and_then(StageConditioning::audio_cond)) {
+        (true, Some(ac)) => ac.inplace_conditioning()?,
+        _ => None,
+    };
     let mut noise = NoiseStream::new(opts.noise_seed, state == LatentState::Bf16);
     for i in 0..schedule.num_steps() {
         crate::rt::gpu_trace::step_begin();
@@ -1642,32 +1686,62 @@ pub fn denoise_ancestral_cond(
         } else {
             Vec::new()
         };
-        video = ancestral_update_cond(
-            &video,
-            &v_video,
-            sigma,
-            sigma_next,
-            opts,
-            draws.first(),
-            state,
-            cond,
-        )?;
-        // Frozen audio (A2V): its noise is still drawn (above), then the zero
-        // mask puts the clean latent back (`post_process_latent`). A retake of
-        // the audio steps it under its own pinned runs.
-        let next = match cond.and_then(StageConditioning::audio_cond) {
-            Some(ac) => ancestral_update_cond(
-                &audio,
-                &v_audio,
+        if in_place {
+            let bf16 = state == LatentState::Bf16;
+            let (sigma_f, next_f) = (sigma as f32, sigma_next as f32);
+            let (eta, s_noise) = (opts.eta as f32, opts.s_noise as f32);
+            video.ancestral_step_inplace(
+                &v_video,
+                draws.first(),
+                sigma_f,
+                next_f,
+                eta,
+                s_noise,
+                bf16,
+                cond_step.as_ref(),
+            )?;
+            // Frozen audio (A2V) as below: drawn, then pinned clean.
+            match (&audio_cond_step, cond.and_then(|c| c.frozen_audio.as_ref())) {
+                (Some(ac), _) => audio.ancestral_step_inplace(
+                    &v_audio,
+                    draws.get(1),
+                    sigma_f,
+                    next_f,
+                    eta,
+                    s_noise,
+                    bf16,
+                    Some(ac),
+                )?,
+                (None, Some(clean)) if cond.and_then(StageConditioning::audio_cond).is_none() => {
+                    audio = clean.clone()
+                }
+                _ => audio.ancestral_step_inplace(
+                    &v_audio,
+                    draws.get(1),
+                    sigma_f,
+                    next_f,
+                    eta,
+                    s_noise,
+                    bf16,
+                    None,
+                )?,
+            }
+        } else {
+            video = ancestral_update_cond(
+                &video,
+                &v_video,
                 sigma,
                 sigma_next,
                 opts,
-                draws.get(1),
+                draws.first(),
                 state,
-                Some(ac),
-            )?,
-            None => StageConditioning::audio_after(cond, || {
-                ancestral_update(
+                cond,
+            )?;
+            // Frozen audio (A2V): its noise is still drawn (above), then the zero
+            // mask puts the clean latent back (`post_process_latent`). A retake of
+            // the audio steps it under its own pinned runs.
+            let next = match cond.and_then(StageConditioning::audio_cond) {
+                Some(ac) => ancestral_update_cond(
                     &audio,
                     &v_audio,
                     sigma,
@@ -1675,10 +1749,22 @@ pub fn denoise_ancestral_cond(
                     opts,
                     draws.get(1),
                     state,
-                )
-            })?,
-        };
-        audio = next;
+                    Some(ac),
+                )?,
+                None => StageConditioning::audio_after(cond, || {
+                    ancestral_update(
+                        &audio,
+                        &v_audio,
+                        sigma,
+                        sigma_next,
+                        opts,
+                        draws.get(1),
+                        state,
+                    )
+                })?,
+            };
+            audio = next;
+        }
         dump_step_end(i, &video, &audio)?;
         let secs = step_sync(&timer)?;
         crate::rt::log::info(format_args!(
@@ -2829,6 +2915,15 @@ pub struct PipelineOptions {
     /// guided audio-to-video) uploads the base again. `FASTVIDEO_LTX2_LORA_BASE`
     /// (`host` | `device`) overrides.
     pub lora_base_host: bool,
+    /// Update the latents in place: each denoise step is one fused pass
+    /// over the latent buffer itself
+    /// ([`CudaTensor::euler_step_inplace`] /
+    /// [`CudaTensor::ancestral_step_inplace`]) instead of the allocating
+    /// `lincomb` chain, with the same arithmetic and bf16 stores. The
+    /// guided loop's Euler tail is in place too; the CFG and res2s loops
+    /// refuse it rather than fall back. Off: the allocating updates,
+    /// byte for byte as before.
+    pub in_place: bool,
 }
 
 /// [`PipelineOptions::ic_lora`], else `FASTVIDEO_LTX2_IC_LORA`.
@@ -3029,6 +3124,8 @@ pub struct Ltx2Pipeline {
     ic_strength: f32,
     /// [`PipelineOptions::lora_base_host`], resolved.
     lora_base_host: bool,
+    /// [`PipelineOptions::in_place`].
+    in_place: bool,
 }
 
 impl Ltx2Pipeline {
@@ -4023,6 +4120,12 @@ impl Ltx2Pipeline {
             ""
         });
         let stage1_total = schedule.num_steps();
+        if self.in_place && guiders.is_none() && !ancestral && (res2s || text_uncond.is_some()) {
+            // No silent fallback to the allocating updates.
+            return Err(err(
+                "ltx2: in-place latent updates run on the distilled (ancestral/Euler) and guided loops, not the CFG or res2s sampler",
+            ));
+        }
         hooks.stage(Stage::Denoise, stage1_total)?;
         let (mut video, mut audio) = {
             let model = self.model.as_ref().expect("ensure_dit");
@@ -4050,6 +4153,7 @@ impl Ltx2Pipeline {
                     Some(&mut record),
                     state,
                     cond1.as_ref(),
+                    self.in_place,
                 )?
             } else if ancestral {
                 denoise_ancestral_cond(
@@ -4068,6 +4172,7 @@ impl Ltx2Pipeline {
                     Ltx2Stage2Attn::Off,
                     state,
                     cond1.as_ref(),
+                    self.in_place,
                 )?
             } else if res2s {
                 denoise_res2s_cond(
@@ -4115,6 +4220,7 @@ impl Ltx2Pipeline {
                         LatentState::F32
                     },
                     cond1.as_ref(),
+                    self.in_place,
                 )?
             }
         };
@@ -4323,6 +4429,7 @@ impl Ltx2Pipeline {
                     req.stage2_attn(),
                     state,
                     cond2.as_ref(),
+                    self.in_place,
                 )?
             };
             if let Some(model) = self.model.as_ref() {
@@ -4591,6 +4698,7 @@ impl Ltx2Pipeline {
                 None,
                 Ltx2Stage2Attn::Sol,
                 state,
+                self.in_place,
             )?
         };
         timings.stage2_s = timer.elapsed().as_secs_f64();
@@ -5376,6 +5484,7 @@ mod tests {
                 Ltx2Stage2Attn::Off,
                 LatentState::F32,
                 c,
+                false,
             )
             .unwrap()
         };

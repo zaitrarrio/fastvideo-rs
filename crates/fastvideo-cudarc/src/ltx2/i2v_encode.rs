@@ -42,7 +42,8 @@ use std::process::Command;
 use fastvideo_models::ltx2::config::Ltx2ModelVersion;
 use image::RgbImage;
 
-use crate::rt::tensor::CudaTensor;
+use crate::rt::ops::LtxCondSegment;
+use crate::rt::tensor::{CudaTensor, LtxStepConditioning};
 use crate::wan::pipeline::{PipelineError, Result};
 
 use super::transformer::VideoTimestepSegment;
@@ -607,6 +608,39 @@ impl StageConditioning {
                 ])?)
             }
         })
+    }
+
+    /// The conditioning as the in-place latent step takes it
+    /// ([`CudaTensor::euler_step_inplace`]): the segment table and the
+    /// segments' clean latents concatenated once, for the whole stage.
+    /// `None` when no token is conditioned (the step is then the plain
+    /// update; a frozen audio stream is the caller's separate pin).
+    pub fn inplace_conditioning(&self) -> Result<Option<LtxStepConditioning>> {
+        if self.segments.is_empty() {
+            return Ok(None);
+        }
+        let mut clean_row = 0usize;
+        let segments = self
+            .segments
+            .iter()
+            .map(|s| {
+                let seg = LtxCondSegment {
+                    start: s.start,
+                    len: s.len,
+                    mask: s.mask,
+                    clean_row,
+                };
+                clean_row += s.len;
+                seg
+            })
+            .collect();
+        let refs: Vec<&CudaTensor> = self.segments.iter().map(|s| &s.clean).collect();
+        let clean = if refs.len() == 1 {
+            refs[0].clone()
+        } else {
+            CudaTensor::cat(&refs, 1)?
+        };
+        Ok(Some(LtxStepConditioning::new(segments, clean)?))
     }
 
     /// `clear_conditioning`: the grid rows only.

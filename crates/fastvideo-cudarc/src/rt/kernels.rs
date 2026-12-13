@@ -267,6 +267,8 @@ kernel_fns!(
     wan_upsample_nhwc,
     wan_dup_up_nhwc,
     wan_out_frames_f32,
+    // ---- LTX latent step in place (rt/kernels/ltx_step.cu) ----
+    ltx_latent_step_inplace,
 );
 
 /// NVRTC-compile the kernel module for `sm_major.sm_minor` without touching a
