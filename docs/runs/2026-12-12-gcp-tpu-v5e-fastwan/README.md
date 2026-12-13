@@ -2,7 +2,7 @@
 
 ADR-0025's trust gate on a chip. Run `20261212-182738` of
 `scripts/tpu/gcp_run.sh` (spot `v5litepod-1`, runtime
-`v2-alpha-tpuv5-lite`, us-west4-a, project `fast-video-517513`; log and
+`v2-alpha-tpuv5-lite`, us-east1-c, project `fast-video-517513`; log and
 outputs at `gs://fastvideo-fast-video-517513/fv-tpu/20261212-182738/`).
 The VM deleted itself when the job ended; no TPU VM was left in the
 project afterwards.

@@ -8,7 +8,8 @@ with the Pallas flash kernel (23.7 s chunked), VAE decode 6.6 s at 59.6 dB
 from diffusers (bf16 kernels). The VAE builds `exp` exactly
 (`FASTVIDEO_TPU_VAE_NUMERICS`, default `exp-poly`): in f32 it is 1.36e-6 of
 diffusers on the TPU (`docs/runs/2026-12-12-gcp-tpu-v5e-vae-numerics`). Run the checks below on any
-other chip first.
+other chip first. Use a current libtpu (`pip install 'jax[tpu]'` in Python
+≥ 3.11): a TPU VM image's own (0.0.17) refuses the programs.
 
 ## On a TPU VM
 
@@ -103,7 +104,7 @@ Other subcommands: `emit-wan-dit` / `emit-umt5` (the program text only),
 ## Running on Cloud TPU
 
 `scripts/tpu/gcp_run.sh PROJECT BUCKET [ZONE] [HOURS]` runs
-`scripts/tpu/tpu_job.py` on a spot v5e-1 TPU VM (default `us-west4-a`, 3 h
+`scripts/tpu/tpu_job.py` on a spot v5e-1 TPU VM (default `us-east1-c`, 3 h
 backstop; `FV_TPU_SPOT=0` for on-demand): `tpu info` / `selftest`, the tiny
 DiT (chunked and flash), UMT5 and VAE checks on the TPU, then FastWan 1.3B
 from the Hub (UMT5-XXL on the TPU against transformers f32 on the VM's CPU,

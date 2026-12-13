@@ -128,3 +128,6 @@ I2V / Wan 2.2 MoE, LTX / H3, serving.
   1.36e-6 of diffusers (131 dB), same decode time
   (`docs/runs/2026-12-12-gcp-tpu-v5e-vae-numerics`). The same form may suit
   the DiT's softmax / GELU and UMT5; not measured there yet.
+- The TPU VM image's own libtpu 0.0.17 (PJRT 0.69) refused the StableHLO
+  text; the job runs the current libtpu from `jax[tpu]` in a Python 3.12
+  venv. Older plugins are not supported.

@@ -12,8 +12,10 @@
 # the job, writes job.log / results to the same prefix and deletes the VM
 # itself; a `sleep HOURS` backstop on the VM deletes it regardless, and this
 # script deletes it again when the log says done (or on Ctrl-C).
+# Spot capacity comes and goes per zone (us-west4-a had none on
+# 2026-12-12, us-east1-c did): try another zone on a capacity error.
 set -euo pipefail
-PROJECT=${1:?project}; BUCKET=${2:?bucket}; ZONE=${3:-us-west4-a}; HOURS=${4:-3}
+PROJECT=${1:?project}; BUCKET=${2:?bucket}; ZONE=${3:-us-east1-c}; HOURS=${4:-3}
 # The VM runs as FV_TPU_SA (default: the active gcloud account when it is a
 # service account): it needs storage access to the bucket and tpu.nodes.delete
 # for its own backstop. The project's default compute account has neither.
