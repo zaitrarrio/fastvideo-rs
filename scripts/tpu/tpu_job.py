@@ -115,7 +115,7 @@ PY""", timeout=1800)
     print("done", flush=True)
     sys.exit(0)
 
-TAEHV_URL = ("https://huggingface.co/madebyollin/taehv/resolve/"
+TAEHV_URL = ("https://raw.githubusercontent.com/madebyollin/taehv/"
              "e589fddc076e77f5ba8cd6baabe4ba3260b261cd/safetensors/taew2_1.safetensors")
 TAEHV_SHA = "04766eac0221b5390b985ae3fdcca652cbb4b1e8b82b28ea7ff89dfad1b1a93f"
 
