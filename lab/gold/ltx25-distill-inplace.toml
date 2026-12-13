@@ -40,8 +40,8 @@ note = "Kernel parity is bit-exact against the host reference: all 4 fv-gpucheck
 
 [[source]]
 fields = ["workload"]
-path = "families/ltx2.toml"
-heading = "ltx25-distill-inplace"
+path = "docs/ports/ltx2.md"
+heading = "In-place latent step (ltx25-distill-inplace, 2026-12-13)"
 date = "2026-12-13"
 note = "Verification run 2026-12-13 (PR #289): RTX PRO 6000 Blackwell Server Edition, EU-RO-1, SECURE, EU weights volume mounted; NVRTC compiles the 198-kernel module incl. rt/kernels/ltx_step.cu for sm_120; fv-gpucheck elementwise group green with the 4 in-place rows bit-exact; dense vs --in-place clip 832x512x49 two-stage, seed 42, both complete with identical step timings. Total pod spend $1.30; pods deleted after. No gold-cell run, so no latency/cost numbers are claimed."
 
