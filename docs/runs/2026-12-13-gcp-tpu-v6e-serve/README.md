@@ -50,4 +50,22 @@ that as a lost create, swept the node by name and stopped; nothing was left
 after a transport error and gives up only after `OP_LOST_POLLS` (5) in a row
 (`tpu_create_outlives_lost_operation_polls_but_not_a_run_of_them`).
 
-The smoke through the tunnel is the next run.
+## Third attempt (17:47 UTC): the smoke passes
+
+`fv-deploy up --kind tpu … --tpu-tunnel --cap-s 3600` at 019fb9f, node
+`fv-deploy-fastwan-tpu-1213174707` (v6e-1, europe-west4-a, on demand), the
+same binary and settings. fv-deploy's own report (`up-1213174707.json`):
+
+| Step | Result |
+| --- | --- |
+| `/ping` first answers (loading), through the tunnel | 123 s after create |
+| ready (`/ping` 200) | 164.7 s after create |
+| `/healthz` | 200, `state: ready`, `loaded: [fastwan21-1.3b-taehv]` |
+| smoke job (832×480×81, fox prompt, seed 1) | `succeeded`, 6.87 s from submit to succeeded as seen through the tunnel (includes the 2 s status polls) |
+| teardown | node and firewall rule deleted (`done`); `tpu-vm list` and `firewall-rules list` empty afterwards |
+
+The 6.87 s is fv-deploy's wall time for the job over the tunnel, not a
+measured denoise time; the node's own stage timings were not read on this
+run. Ready came much sooner than the first run's ~8 min (from create); this
+run's node logs were not kept, so the split is unknown. The three runs
+cost about $2.50 together at the table's $3.50/hr estimate.
