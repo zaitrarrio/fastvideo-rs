@@ -23,6 +23,8 @@
 //! - [`cuda`]: the CUDA model catalog (tiers, recipes, caps; always built)
 //!   and, with the `cuda` feature, `CudaBackend` over the fastvideo-cudarc
 //!   pipelines (WP-11).
+//! - `tpu` (feature `tpu`): `TpuBackend`, FastWan T2V on one Google TPU
+//!   through `fastvideo_tpu::pipeline` (ADR-0025).
 //!
 //! Owned by WP-02 (docs/serve/design.md §8).
 
@@ -39,6 +41,8 @@ pub mod scheduler;
 pub mod service;
 pub mod stitch;
 pub mod stream;
+#[cfg(feature = "tpu")]
+pub mod tpu;
 
 pub use backend::{
     BlockInput, BlockStats, CausalSpec, ClipOutput, ClipSink, CollectSink, DeviceInfo,

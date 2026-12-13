@@ -129,6 +129,9 @@ cuda = ["cuda-engine", "fastvideo-cudarc/link-dynamic", "fastvideo-cudarc/gpu-tr
 # The CUDA engine without a link mode: what the code gates on (`cuda` enables it);
 # not a feature to build with by itself.
 cuda-engine = ["fastvideo-engine-service/cuda"]
+# TpuBackend: FastWan T2V on one Google TPU (libtpu dlopened through PJRT; no
+# CUDA). `engine.backend = "tpu"`, docs/tpu/README.md "fv-serve".
+tpu = ["fastvideo-engine-service/tpu"]
 # str0m peer host for Reactor and the fal director (the director also needs `fal`).
 webrtc = ["fastvideo-webrtc/str0m", "fastvideo-webrtc/opus", "fastvideo-media/opus", "fastvideo-fal?/director"]
 # In-process OpenH264 and Opus encoders.

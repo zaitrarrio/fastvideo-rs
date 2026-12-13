@@ -24,7 +24,7 @@
 //! | `FV_CONSOLE` (`0` \| `1`) | `server.console` (the `/console` pages) |
 //! | `FV_CORS_ORIGINS` (`*` \| comma-separated origins \| `none`) | `server.cors_origins` |
 //! | `FV_URL_SIGNING_KEY`, `FV_WEBHOOK_ED25519_KEY` | signing keys |
-//! | `FV_ENGINE` (`fake` \| `cuda`) | `engine.backend` |
+//! | `FV_ENGINE` (`fake` \| `cuda` \| `tpu`) | `engine.backend` |
 //! | `FV_ECHO_MODEL` (`0` \| `1`) | `engine.echo_model` (the `fv-echo` loopback duplex model: client camera/microphone in, overlaid echo out) |
 //! | `FV_FAKE_H3_1080P` (`0` \| `1`), `FV_FAKE_DEVICE` (`a100`, `h100`, `sm80:80`, …) | `engine.fake.h3_1080p`, `engine.fake.device` |
 //! | `FV_JOB_STORE` (`auto` \| `memory` \| `file` \| `d1`) | `jobs.backend` |
@@ -333,6 +333,40 @@ pub enum EngineBackendKind {
     Fake,
     /// CudaBackend (WP-11; `--features cuda`).
     Cuda,
+    /// TpuBackend: FastWan T2V on one Google TPU (`--features tpu`,
+    /// docs/tpu/README.md "fv-serve"): one `[[models]]` entry, `[engine.tpu]`.
+    Tpu,
+}
+
+/// `[engine.tpu]`: the TPU engine's settings (`engine.backend = "tpu"`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TpuCfg {
+    /// The PJRT plugin (`libtpu.so`; unset: `FASTVIDEO_PJRT_PLUGIN`,
+    /// `TPU_LIBRARY_PATH`, then the `libtpu` pip package's).
+    pub plugin: Option<String>,
+    /// `taew2_1.safetensors` (unset: `$FV_TAE_DIR`, else
+    /// `$FV_WEIGHTS/auxiliary/tae`).
+    pub taehv: Option<String>,
+    /// The one canvas the programs are compiled for.
+    pub width: u32,
+    pub height: u32,
+    pub frames: u32,
+    /// The ffmpeg that writes the MP4 (libx264).
+    pub ffmpeg: String,
+}
+
+impl Default for TpuCfg {
+    fn default() -> Self {
+        Self {
+            plugin: None,
+            taehv: None,
+            width: 832,
+            height: 480,
+            frames: 81,
+            ffmpeg: "ffmpeg".into(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -389,6 +423,7 @@ pub struct EngineCfg {
     /// Tier alias (`h3-max`, `ltx-turbo`, ...) -> model id.
     pub tier_overrides: BTreeMap<String, String>,
     pub fake: FakeCfg,
+    pub tpu: TpuCfg,
     /// Post-processing H.264 encoder for crops: `auto` (NVENC when the
     /// startup probe encodes, else `cpu-test-x264`), `nvenc` (deployed) or
     /// `cpu-test-x264` (CPU CI only).
@@ -416,6 +451,7 @@ impl Default for EngineCfg {
             swap: false,
             tier_overrides: BTreeMap::new(),
             fake: FakeCfg::default(),
+            tpu: TpuCfg::default(),
             post_encoder: "auto".into(),
             echo_model: false,
             mp4_fragmented: false,

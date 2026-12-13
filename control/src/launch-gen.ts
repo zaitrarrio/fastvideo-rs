@@ -7,8 +7,8 @@ import { z } from "zod";
 
 /** Which provider, and which kind of instance on it (C3a: the two Runpod
  * kinds; C3b: `vast` and `gcp`, docs/adr/0018-fv-deploy.md §8). */
-export type ProviderKind = "runpod-pod" | "runpod-serverless" | "vast" | "gcp";
-export const ProviderKindZ: z.ZodType<ProviderKind> = z.enum(["runpod-pod", "runpod-serverless", "vast", "gcp"]);
+export type ProviderKind = "runpod-pod" | "runpod-serverless" | "vast" | "gcp" | "gcp-tpu";
+export const ProviderKindZ: z.ZodType<ProviderKind> = z.enum(["runpod-pod", "runpod-serverless", "vast", "gcp", "gcp-tpu"]);
 
 /** The account, for the balance floor. */
 export interface Account {

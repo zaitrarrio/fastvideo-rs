@@ -8,6 +8,7 @@
 //!   REST v2 / GraphQL APIs, on the blocking [`Http`] seam fv-boot uses.
 //! - [`vast`]: [`vast::Vast`] instances over the Vast REST API (C3b).
 //! - [`gcp`]: [`gcp::GcpVm`] Compute Engine VMs over its REST API (C3b).
+//! - [`tpu`]: [`tpu::GcpTpu`] Cloud TPU VMs running fv-serve's TPU engine.
 //! - [`Reach`]: how the readiness poll and the smoke reach a running instance
 //!   (a pod's HTTPS proxy; a serverless endpoint's queue, one native job per
 //!   call).
@@ -20,6 +21,7 @@
 pub mod gcp;
 pub mod runpod;
 pub mod schema;
+pub mod tpu;
 pub mod types;
 pub mod vast;
 
@@ -27,6 +29,8 @@ pub mod vast;
 pub(crate) mod tests;
 #[cfg(test)]
 mod tests_c3b;
+#[cfg(test)]
+mod tests_tpu;
 
 use std::time::Duration;
 

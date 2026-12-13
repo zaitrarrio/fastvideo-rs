@@ -35,15 +35,19 @@ pub enum ProviderKind {
     /// A Google Compute Engine GPU VM (Compute REST v1 firewall + instance
     /// insert; `scripts/gcp/vm.sh`).
     Gcp,
+    /// A Cloud TPU VM running fv-serve's TPU engine (Cloud TPU v2 node
+    /// create + a Compute firewall rule; `provider::tpu`).
+    GcpTpu,
 }
 
 impl ProviderKind {
     /// Every kind, in a fixed order (`--kind` help, tests).
-    pub const ALL: [ProviderKind; 4] = [
+    pub const ALL: [ProviderKind; 5] = [
         ProviderKind::RunpodPod,
         ProviderKind::RunpodServerless,
         ProviderKind::Vast,
         ProviderKind::Gcp,
+        ProviderKind::GcpTpu,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -52,6 +56,7 @@ impl ProviderKind {
             ProviderKind::RunpodServerless => "runpod-serverless",
             ProviderKind::Vast => "vast",
             ProviderKind::Gcp => "gcp",
+            ProviderKind::GcpTpu => "gcp-tpu",
         }
     }
 
@@ -61,6 +66,7 @@ impl ProviderKind {
             "runpod-serverless" | "serverless" => Some(ProviderKind::RunpodServerless),
             "vast" => Some(ProviderKind::Vast),
             "gcp" => Some(ProviderKind::Gcp),
+            "gcp-tpu" | "tpu" => Some(ProviderKind::GcpTpu),
             _ => None,
         }
     }

@@ -326,8 +326,8 @@ pub fn project_from_env(env: &BootEnv) -> Option<String> {
 
 /// The Compute Engine client.
 pub struct GcpApi<'a> {
-    http: &'a dyn Http,
-    clock: &'a dyn Clock,
+    pub(crate) http: &'a dyn Http,
+    pub(crate) clock: &'a dyn Clock,
     token: &'a dyn TokenSource,
     pub project: String,
     /// The zone of id-based calls (status, delete, logs).
@@ -404,7 +404,7 @@ impl<'a> GcpApi<'a> {
         )
     }
 
-    fn firewalls_url(&self) -> String {
+    pub(crate) fn firewalls_url(&self) -> String {
         format!(
             "{}/projects/{}/global/firewalls",
             self.compute, self.project
@@ -413,7 +413,7 @@ impl<'a> GcpApi<'a> {
 
     /// One call: `(status, JSON)`; transport errors are errors, any status
     /// is returned (the caller decides what a 404 means).
-    fn send(
+    pub(crate) fn send(
         &self,
         method: Method,
         url: &str,
@@ -439,7 +439,7 @@ impl<'a> GcpApi<'a> {
     }
 
     /// A 2xx answer's JSON; anything else an error (`.error.message`).
-    fn ok(
+    pub(crate) fn ok(
         &self,
         method: Method,
         url: &str,
@@ -455,7 +455,7 @@ impl<'a> GcpApi<'a> {
 
     /// `gce_wait`: `POST <selfLink>/wait` until `DONE`; an operation error
     /// is a refusal (the resource was not made).
-    fn wait(&self, op: &Value, what: &str) -> Result<(), ProviderError> {
+    pub(crate) fn wait(&self, op: &Value, what: &str) -> Result<(), ProviderError> {
         let link =
             op.get("selfLink")
                 .and_then(Value::as_str)
@@ -500,7 +500,7 @@ impl<'a> GcpApi<'a> {
 
     /// Deletes our firewall rule of a VM (absent: nothing to do; not ours:
     /// left alone, `firewall_delete`). Whether one was deleted.
-    fn delete_firewall(&self, vm: &str) -> Result<bool, ProviderError> {
+    pub(crate) fn delete_firewall(&self, vm: &str) -> Result<bool, ProviderError> {
         let url = format!("{}/fv-serve-{vm}", self.firewalls_url());
         let (s, v) = self.send(Method::Get, &url, None, "GET firewall")?;
         if s == 404 {
@@ -542,7 +542,7 @@ impl<'a> GcpApi<'a> {
     }
 }
 
-fn api_error(what: &str, status: u16, v: &Value) -> ProviderError {
+pub(crate) fn api_error(what: &str, status: u16, v: &Value) -> ProviderError {
     let msg = v
         .pointer("/error/message")
         .and_then(Value::as_str)
@@ -575,7 +575,7 @@ pub fn instance_state(status: &str) -> InstanceState {
 }
 
 /// `gcp_labels <kind> <run> [extra]`.
-fn labels(kind: &str, run: &str, extra: &[(&str, &str)]) -> Value {
+pub(crate) fn labels(kind: &str, run: &str, extra: &[(&str, &str)]) -> Value {
     let mut m = serde_json::Map::new();
     m.insert("fv-owner".into(), json!(OWNER_LABEL));
     m.insert("fv-kind".into(), json!(kind));
@@ -605,7 +605,7 @@ fn zone_of(l: &Launch) -> &str {
 
 /// The worker config's text (`fv-config`) from the launch's
 /// `FV_WORKER_TOML_B64`, and the container env (`fv-env`) without it.
-fn config_and_env(l: &Launch) -> Result<(String, Value), ProviderError> {
+pub(crate) fn config_and_env(l: &Launch) -> Result<(String, Value), ProviderError> {
     let b64 = l.env.get("FV_WORKER_TOML_B64").ok_or_else(|| {
         ProviderError::Unsupported(
             "GCP: the worker config rides as the fv-config metadata item; the launch has no FV_WORKER_TOML_B64".into(),
@@ -629,7 +629,7 @@ fn config_and_env(l: &Launch) -> Result<(String, Value), ProviderError> {
 
 /// The wall-clock cap of a GCP launch: `maxRunDuration` needs one, so a
 /// launch whose cap is not checked (`null`) cannot be built.
-fn cap_of(l: &Launch) -> Result<u64, ProviderError> {
+pub(crate) fn cap_of(l: &Launch) -> Result<u64, ProviderError> {
     l.guards.cap_s.ok_or_else(|| {
         ProviderError::Unsupported(
             "GCP: the launch's cap_s is not checked (null): maxRunDuration needs a cap".into(),

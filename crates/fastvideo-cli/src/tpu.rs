@@ -224,6 +224,43 @@ enum TpuCommand {
         #[arg(long, default_value = "ffmpeg")]
         ffmpeg: String,
     },
+    /// Prompt to mp4 with every model resident (fastvideo_tpu::pipeline,
+    /// fv-serve's TPU engine): UMT5, FastWan's DMD steps and TAEHV on the
+    /// device. `--runs N` generates N times with seeds `seed, seed + 1, …`
+    /// (the first run's time includes one-time costs).
+    Generate {
+        #[command(flatten)]
+        plugin: PluginArgs,
+        /// Diffusers model root (`transformer/`, `text_encoder/`, `tokenizer/`).
+        #[arg(long)]
+        model: PathBuf,
+        /// `taew2_1.safetensors`, or the directory holding it.
+        #[arg(long)]
+        taehv: PathBuf,
+        #[arg(long)]
+        prompt: String,
+        #[arg(long, default_value_t = 1024)]
+        seed: u64,
+        #[arg(long, default_value_t = 832)]
+        width: usize,
+        #[arg(long, default_value_t = 480)]
+        height: usize,
+        #[arg(long, default_value_t = 81)]
+        frames: usize,
+        /// Dense attention in query chunks of this many rows instead of the
+        /// built-in flash kernel.
+        #[arg(long)]
+        attn_chunk: Option<usize>,
+        #[arg(long, default_value_t = 1)]
+        runs: usize,
+        /// The first run's mp4.
+        #[arg(long)]
+        video: PathBuf,
+        #[arg(long, default_value_t = 16)]
+        fps: u32,
+        #[arg(long, default_value = "ffmpeg")]
+        ffmpeg: String,
+    },
 }
 
 #[derive(clap::Args)]
@@ -1106,6 +1143,62 @@ pub fn run(args: TpuArgs) -> Result<()> {
                 weights.len(),
                 p.output_dims()
             );
+        }
+        TpuCommand::Generate {
+            plugin,
+            model,
+            taehv,
+            prompt,
+            seed,
+            width,
+            height,
+            frames,
+            attn_chunk,
+            runs,
+            video,
+            fps,
+            ffmpeg,
+        } => {
+            use fastvideo_tpu::pipeline::{Attention, FastWanSpec, FastWanTpu};
+            let (_plugin, client) = plugin.client()?;
+            let mut spec = FastWanSpec::fastwan_480p(&model, &taehv);
+            (spec.width, spec.height, spec.frames) = (width, height, frames);
+            if let Some(n) = attn_chunk {
+                spec.dit.attention = Attention::Chunked(n);
+            }
+            let mut m = FastWanTpu::load(&client, spec, &mut |s| println!("loading {s}"))?;
+            println!(
+                "loaded in {:.1} s ({:.1} s compiling) on device {}",
+                m.load_s,
+                m.compile_s,
+                m.device().kind
+            );
+            for r in 0..runs.max(1) {
+                let t0 = std::time::Instant::now();
+                let clip = m
+                    .generate(&prompt, seed + r as u64, &mut |_, _| Ok(()))?
+                    .context("generation stopped")?;
+                let tm = &clip.timings;
+                println!(
+                    "run {r}: seed {} encode {:.3} s, denoise {:.3} s, decode {:.3} s, total {:.3} s",
+                    seed + r as u64,
+                    tm.encode_s,
+                    tm.denoise_s,
+                    tm.decode_s,
+                    t0.elapsed().as_secs_f64()
+                );
+                if r == 0 {
+                    encode_rgb8(
+                        &ffmpeg,
+                        &video,
+                        &clip.rgb,
+                        clip.frames,
+                        clip.height,
+                        clip.width,
+                        fps,
+                    )?;
+                }
+            }
         }
         TpuCommand::Taehv {
             plugin,

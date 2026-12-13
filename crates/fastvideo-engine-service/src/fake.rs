@@ -699,8 +699,9 @@ fn io_err(what: &str, e: impl std::fmt::Display) -> ApiError {
     ApiError::engine_failed(format!("fake mp4: {what}: {e}"))
 }
 
-/// Pipes RGB frames (and a WAV) through ffmpeg into `dir/output.mp4`.
-fn write_mp4(
+/// Pipes RGB frames (and a WAV) through ffmpeg into `dir/output.mp4`
+/// (libx264; also the TPU engine's encode).
+pub(crate) fn write_mp4(
     ffmpeg: &Path,
     dir: &Path,
     job: &ResolvedJob,

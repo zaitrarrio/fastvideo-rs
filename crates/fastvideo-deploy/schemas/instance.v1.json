@@ -132,6 +132,11 @@
           "description": "A Google Compute Engine GPU VM (Compute REST v1 firewall + instance\ninsert; `scripts/gcp/vm.sh`).",
           "type": "string",
           "const": "gcp"
+        },
+        {
+          "description": "A Cloud TPU VM running fv-serve's TPU engine (Cloud TPU v2 node\ncreate + a Compute firewall rule; `provider::tpu`).",
+          "type": "string",
+          "const": "gcp-tpu"
         }
       ]
     }

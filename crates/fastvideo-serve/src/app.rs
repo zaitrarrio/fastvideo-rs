@@ -253,6 +253,16 @@ pub fn build_engine_resolved(
                 "engine.backend = cuda: this fv-serve was built without the `cuda` feature"
             ));
         }
+        EngineBackendKind::Tpu => {
+            #[cfg(feature = "tpu")]
+            {
+                vec![tpu_backend(c, models)?]
+            }
+            #[cfg(not(feature = "tpu"))]
+            return Err(anyhow!(
+                "engine.backend = tpu: this fv-serve was built without the `tpu` feature"
+            ));
+        }
     };
     if c.engine.echo_model {
         // The loopback duplex model on its own executor (design §5.11).
@@ -272,6 +282,50 @@ pub fn build_engine_resolved(
         ..EngineConfig::default()
     };
     EngineService::start(cfg, backends).map_err(|e| anyhow!("starting the engine: {e}"))
+}
+
+/// The TPU engine (`engine.backend = "tpu"`): the one `[[models]]` entry on
+/// the first TPU, its TAEHV from `[engine.tpu] taehv`, else `$FV_TAE_DIR`,
+/// else `$FV_WEIGHTS/auxiliary/tae`.
+#[cfg(feature = "tpu")]
+fn tpu_backend(
+    c: &Config,
+    models: &[fastvideo_engine_service::cuda::CudaModel],
+) -> anyhow::Result<Box<dyn EngineBackend>> {
+    use fastvideo_engine_service::tpu::{TpuBackend, TpuConfig};
+    let [model] = models else {
+        return Err(anyhow!(
+            "engine.backend = tpu serves exactly one [[models]] entry ({} given)",
+            models.len()
+        ));
+    };
+    let t = &c.engine.tpu;
+    let taehv = match &t.taehv {
+        Some(p) => std::path::PathBuf::from(p),
+        None => {
+            let dir = std::env::var("FV_TAE_DIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|_| {
+                    std::path::PathBuf::from(
+                        std::env::var("FV_WEIGHTS").unwrap_or_else(|_| "/workspace/weights".into()),
+                    )
+                    .join("auxiliary")
+                    .join("tae")
+                });
+            dir.join("taew2_1.safetensors")
+        }
+    };
+    let b = TpuBackend::new(TpuConfig {
+        model: model.clone(),
+        taehv,
+        plugin: t.plugin.as_ref().map(std::path::PathBuf::from),
+        width: t.width,
+        height: t.height,
+        frames: t.frames,
+        ffmpeg: std::path::PathBuf::from(&t.ffmpeg),
+    })
+    .map_err(|e| anyhow!("the TPU engine: {}", e.message))?;
+    Ok(Box::new(b))
 }
 
 /// The models of `[[models]]`: each entry names a variant of the family
