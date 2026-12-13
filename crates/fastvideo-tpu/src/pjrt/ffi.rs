@@ -70,6 +70,7 @@ pub type VoidFn = Option<unsafe extern "C" fn(args: *mut c_void)>;
 
 // PJRT_Buffer_Type (enum order of the header).
 pub const PJRT_Buffer_Type_S32: c_int = 4;
+pub const PJRT_Buffer_Type_U8: c_int = 6;
 pub const PJRT_Buffer_Type_F32: c_int = 11;
 pub const PJRT_Buffer_Type_BF16: c_int = 13;
 

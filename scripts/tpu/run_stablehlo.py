@@ -31,6 +31,8 @@ def read_array(prefix, dtype):
 
         raw = np.fromfile(prefix + ".bf16", dtype="<u2").reshape(shape)
         return raw.view(ml_dtypes.bfloat16)
+    if dtype == "i32":
+        return np.fromfile(prefix + ".i32", dtype="<i4").reshape(shape)
     raise ValueError(f"dtype {dtype}")
 
 

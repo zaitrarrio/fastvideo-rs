@@ -673,17 +673,35 @@ impl Buffer {
 
     /// Copy an f32 buffer to the host (row-major).
     pub fn to_host_f32(&self) -> Result<Vec<f32>> {
+        let n = self.host_len(PJRT_Buffer_Type_F32, "to_host_f32")?;
+        let mut out = vec![0f32; n];
+        self.to_host_raw(out.as_mut_ptr() as *mut c_void, n * 4)?;
+        Ok(out)
+    }
+
+    /// Copy a u8 buffer to the host (row-major).
+    pub fn to_host_u8(&self) -> Result<Vec<u8>> {
+        let n = self.host_len(PJRT_Buffer_Type_U8, "to_host_u8")?;
+        let mut out = vec![0u8; n];
+        self.to_host_raw(out.as_mut_ptr() as *mut c_void, n)?;
+        Ok(out)
+    }
+
+    fn host_len(&self, want: i32, what: &str) -> Result<usize> {
         let t = self.element_type()?;
-        if t != PJRT_Buffer_Type_F32 {
+        if t != want {
             return Err(PjrtError::Usage(format!(
-                "to_host_f32 on a buffer of PJRT type {t}"
+                "{what} on a buffer of PJRT type {t}"
             )));
         }
+        Ok(self.dims()?.iter().product::<i64>() as usize)
+    }
+
+    /// `PJRT_Buffer_ToHostBuffer` into `dst` (`size` bytes), dense row-major
+    /// on the host whatever the device layout.
+    fn to_host_raw(&self, dst: *mut c_void, size: usize) -> Result<()> {
         let dims = self.dims()?;
-        let n: i64 = dims.iter().product();
-        let mut out = vec![0f32; n as usize];
         let p = self.client.plugin();
-        // Dense row-major on the host whatever the device layout.
         let minor_to_major: Vec<i64> = (0..dims.len() as i64).rev().collect();
         let mut tiled: PJRT_Buffer_MemoryLayout_Tiled = args();
         tiled.minor_to_major = minor_to_major.as_ptr();
@@ -694,14 +712,14 @@ impl Buffer {
         let mut a: PJRT_Buffer_ToHostBuffer_Args = args();
         a.src = self.raw;
         a.host_layout = &mut layout;
-        a.dst = out.as_mut_ptr() as *mut c_void;
-        a.dst_size = out.len() * 4;
+        a.dst = dst;
+        a.dst_size = size;
         p.call(
             "PJRT_Buffer_ToHostBuffer",
             p.api().PJRT_Buffer_ToHostBuffer,
             &mut a,
         )?;
         p.await_event(a.event)?;
-        Ok(out)
+        Ok(())
     }
 }

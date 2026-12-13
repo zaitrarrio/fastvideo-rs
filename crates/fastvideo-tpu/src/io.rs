@@ -37,6 +37,15 @@ pub fn write_bf16(prefix: &Path, shape: &[usize], data: &[u16]) -> std::io::Resu
     std::fs::write(with(prefix, ".bf16"), bytes)
 }
 
+pub fn write_i32(prefix: &Path, shape: &[usize], data: &[i32]) -> std::io::Result<()> {
+    write_shape(prefix, shape)?;
+    let mut bytes = Vec::with_capacity(data.len() * 4);
+    for v in data {
+        bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    std::fs::write(with(prefix, ".i32"), bytes)
+}
+
 pub fn read_f32(prefix: &Path) -> std::io::Result<(Vec<usize>, Vec<f32>)> {
     let bad = |m: String| std::io::Error::new(std::io::ErrorKind::InvalidData, m);
     let shape: Vec<usize> = std::fs::read_to_string(with(prefix, ".shape"))?

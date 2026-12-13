@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# Run scripts/tpu/tpu_job.py on a Cloud TPU v5e VM (spot unless FV_TPU_SPOT=0) and delete it after.
-# FV_JOB=numerics runs the short f32 numerics job only.
+# Run scripts/tpu/tpu_job.py on a Cloud TPU VM (spot unless FV_TPU_SPOT=0) and delete it after.
+# Default a v5e-1 (FV_TPU_TYPE=v5litepod-1, FV_TPU_RUNTIME=v2-alpha-tpuv5-lite); a
+# v6e-1 is FV_TPU_TYPE=v6e-1 FV_TPU_RUNTIME=v2-alpha-tpuv6e (us-east1-d, us-east5-b,
+# us-central1-b list it). FV_JOB=numerics runs the short f32 numerics job only,
+# FV_JOB=fast the VSA / device-loop / TAEHV job.
 #
 #   scripts/tpu/gcp_run.sh PROJECT BUCKET [ZONE] [HOURS]
 #
