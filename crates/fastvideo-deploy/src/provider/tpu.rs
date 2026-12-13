@@ -51,6 +51,8 @@ pub fn runtime_of(accelerator: &str) -> Option<&'static str> {
 pub const STARTUP_SCRIPT: &str = include_str!("../../../../scripts/tpu/serve-startup.sh");
 /// How many operation polls a create or delete may take (×10 s).
 pub const OP_POLLS: u32 = 120;
+/// Consecutive operation polls lost in transport before the wait gives up.
+pub const OP_LOST_POLLS: u32 = 5;
 
 /// Prices ($/hr for the whole node: accelerator, on-demand, Spot, region).
 /// UNVERIFIED: these are deliberately high estimates, not read from a price
@@ -295,6 +297,7 @@ impl<'a> GcpTpu<'a> {
             })?
             .to_owned();
         let mut cur = op.clone();
+        let mut lost = 0;
         for _ in 0..OP_POLLS {
             if cur.get("done").and_then(Value::as_bool) == Some(true) {
                 if let Some(e) = cur.get("error") {
@@ -310,9 +313,25 @@ impl<'a> GcpTpu<'a> {
                 return Ok(());
             }
             self.api.clock.sleep(Duration::from_secs(10));
-            cur = self
+            // A lost poll is not a lost create: the next poll asks again
+            // (one dropped GET ended the second v6e run). Only a run of them
+            // gives up.
+            match self
                 .api
-                .ok(Method::Get, &format!("{}/{name}", self.tpu_api), None, what)?;
+                .ok(Method::Get, &format!("{}/{name}", self.tpu_api), None, what)
+            {
+                Ok(v) => {
+                    cur = v;
+                    lost = 0;
+                }
+                Err(e @ ProviderError::Transport { .. }) => {
+                    lost += 1;
+                    if lost >= OP_LOST_POLLS {
+                        return Err(e);
+                    }
+                }
+                Err(e) => return Err(e),
+            }
         }
         Err(ProviderError::Transport {
             what: what.to_owned(),

@@ -40,4 +40,14 @@ The run was interrupted at 17:23. fv-deploy deleted the node and its firewall ru
 
 The API keys still guard every route except `/ping`. The firewall rule stays as it was.
 
+## Second attempt (17:31 UTC)
+
+`fv-deploy up … --tpu-tunnel --cap-s 3600` created the firewall rule and
+the node `fv-deploy-fastwan-tpu-1213173130`, then lost one poll of the
+create operation (`error sending request` on the GET). fv-deploy treated
+that as a lost create, swept the node by name and stopped; nothing was left
+(`tpu-vm list`, `firewall-rules list`). `GcpTpu::wait_op` now polls again
+after a transport error and gives up only after `OP_LOST_POLLS` (5) in a row
+(`tpu_create_outlives_lost_operation_polls_but_not_a_run_of_them`).
+
 The smoke through the tunnel is the next run.

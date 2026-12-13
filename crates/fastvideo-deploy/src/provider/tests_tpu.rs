@@ -54,6 +54,8 @@ struct FakeTpu {
     tunnel_url: RefCell<Option<String>>,
     /// Guest-attribute reads before the tunnel's name appears.
     tunnel_after: Cell<u32>,
+    /// Operation polls lost in transport before one answers.
+    lose_polls: Cell<u32>,
     log: RefCell<Vec<Request>>,
 }
 
@@ -206,6 +208,14 @@ impl FakeTpu {
 impl Http for FakeTpu {
     fn send(&self, req: &Request) -> Result<Response, SysError> {
         self.log.borrow_mut().push(req.clone());
+        if req.url.starts_with(TPU) && req.url.contains("/operations/") && self.lose_polls.get() > 0
+        {
+            self.lose_polls.set(self.lose_polls.get() - 1);
+            return Err(SysError::Http {
+                url: req.url.clone(),
+                why: "fake: connection reset".into(),
+            });
+        }
         for (base, which) in [(TPU, 0), (COMPUTE, 1)] {
             if let Some(p) = req.url.strip_prefix(base) {
                 if bearer(req).as_deref() != Some(TOKEN) {
@@ -481,6 +491,24 @@ fn tpu_tunnel_waits_for_the_announced_name_and_smokes_through_it() {
         .iter()
         .any(|q| q.url == "https://fv-abc-1.trycloudflare.com/fv/v1/jobs"));
     assert!(r.deleted && f.nodes.borrow().is_empty());
+}
+
+#[test]
+fn tpu_create_outlives_lost_operation_polls_but_not_a_run_of_them() {
+    let f = FakeTpu::default();
+    f.lose_polls.set(tpu::OP_LOST_POLLS - 1);
+    let clock = FakeClock::at(0.0);
+    let tok = StaticToken(TOKEN.into());
+    let p = provider(&f, &clock, &tok, Some(20.0));
+    p.create(&tpu_launch())
+        .unwrap_or_else(|e| panic!("lost polls ended the create: {e}"));
+    assert_eq!(f.nodes.borrow().len(), 1);
+
+    let f = FakeTpu::default();
+    f.lose_polls.set(tpu::OP_LOST_POLLS);
+    let p = provider(&f, &clock, &tok, Some(20.0));
+    let e = p.create(&tpu_launch()).err().map(|e| e.to_string());
+    assert!(e.is_some_and(|e| e.contains("connection reset")));
 }
 
 #[test]
