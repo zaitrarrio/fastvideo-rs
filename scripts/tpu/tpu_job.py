@@ -141,7 +141,7 @@ if os.environ.get("FV_JOB") == "fast":
     sh(f"{PY} {SCRIPTS}/make_vsa_attention.py --tiles 8 --topk 2 --head-dim 128 --scale-dim 12 "
        f"--group 4 --out {W}/vsa-tiny.mlir", timeout=600)
     sh(f"{PY} {SCRIPTS}/check_wan_dit.py --bin {B} --work {W}/wan --backend tpu --plugin {plugin} "
-       f"--attn-kernel {W}/flash-tiny.mlir --vsa --vsa-kernel {W}/vsa-tiny.mlir", timeout=2400)
+       f"--attn-kernel {W}/flash-tiny.mlir --vsa --vsa-kernel {W}/vsa-tiny.mlir --dmd", timeout=2400)
     sh(f"{PY} {SCRIPTS}/check_taehv.py --bin {B} --work {W}/taehv --backend tpu --plugin {plugin}",
        timeout=1800)
     sh(f"curl -sSfL -o {W}/taew2_1.safetensors {TAEHV_URL} && "

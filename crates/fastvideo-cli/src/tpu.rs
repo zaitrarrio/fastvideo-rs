@@ -139,6 +139,26 @@ enum TpuCommand {
         #[command(flatten)]
         video: VideoArgs,
     },
+    /// Write the device-side DMD sampler (`wan-denoise --device-loop`'s
+    /// program) and every argument as a run directory; `timesteps.txt` lists
+    /// the steps' timesteps (scripts/tpu/check_wan_dit.py --dmd).
+    ExportWanDmd {
+        #[command(flatten)]
+        model: ModelArgs,
+        /// Initial latents `[C, F, H, W]` (dump format prefix).
+        #[arg(long)]
+        latent: PathBuf,
+        /// UMT5 embeddings `[n, text_dim]` (dump format prefix).
+        #[arg(long)]
+        text: PathBuf,
+        #[arg(long, default_value_t = 1024)]
+        seed: u64,
+        /// DMD timesteps (default FastWan 1.3B's).
+        #[arg(long, value_delimiter = ',')]
+        dmd_steps: Option<Vec<i32>>,
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Write the Wan VAE decoder's two chunk programs and their weights as a
     /// run directory (scripts/tpu/check_wan_vae.py).
     ExportWanVae {
@@ -1005,6 +1025,33 @@ pub fn run(args: TpuArgs) -> Result<()> {
                 let [_, t, h, w] = frames.1;
                 encode_mp4(&video.ffmpeg, path, &frames.0, t, h, w, video.fps)?;
             }
+        }
+        TpuCommand::ExportWanDmd {
+            model,
+            latent,
+            text,
+            seed,
+            dmd_steps,
+            out,
+        } => {
+            let (z, [_, f, h, w]) = read_latents(&latent)?;
+            let p = model.program(f, h, w)?;
+            let (ts, tv) =
+                fastvideo_tpu::io::read_f32(&text).with_context(|| text.display().to_string())?;
+            let text = wan::pad_text(&ts, &tv, &p)?;
+            let sched = match dmd_steps {
+                Some(s) => DmdSchedule::new(&s, 1000),
+                None => DmdSchedule::fast_wan_1_3b(),
+            };
+            let weights = wan::load_weights(&model.dir(), &p)?;
+            wan::export_dmd(&out, &p, &sched, seed, &z, text, weights)?;
+            let ts: Vec<String> = sched
+                .train_timesteps
+                .iter()
+                .map(|t| t.to_string())
+                .collect();
+            std::fs::write(out.join("timesteps.txt"), ts.join(" "))?;
+            println!("wrote {} ({} steps)", out.display(), sched.num_steps());
         }
         TpuCommand::ExportWanVae {
             vae,

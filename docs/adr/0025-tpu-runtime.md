@@ -85,7 +85,9 @@ In: device info, op self-test, the UMT5-XXL text encoder, the Wan 2.1 /
 FastWan T2V DiT forward (1.3B, and the 14B preset's program), the DMD
 loop, prompt → latents (`.f32` dump), the Wan 2.1 VAE decoder (prompt →
 mp4, `--video`) and an optional Pallas flash attention kernel
-(`--attn-kernel`). Out, as follow-ups: a device-side DMD step, multi-chip
+(`--attn-kernel`); since 2026-12-13 also VSA (`--vsa-sparsity`, XLA or a
+Pallas fine stage), the DMD loop as one device program (`--device-loop`)
+and the TAEHV decoder (`tpu taehv`, `--decoder taehv`). Out, as follow-ups: multi-chip
 sharding (the 14B's bf16 weights, 28 GB, exceed one v5e chip's 16 GB HBM),
 I2V / Wan 2.2 MoE, LTX / H3, serving.
 
@@ -131,3 +133,10 @@ I2V / Wan 2.2 MoE, LTX / H3, serving.
 - The TPU VM image's own libtpu 0.0.17 (PJRT 0.69) refused the StableHLO
   text; the job runs the current libtpu from `jax[tpu]` in a Python 3.12
   venv. Older plugins are not supported.
+- On a TPU v6e-1 (`docs/runs/2026-12-13-gcp-tpu-v6e-fastwan-fast`): VSA,
+  the device DMD loop and TAEHV pass their tiny references on the chip
+  (VSA f32 1.9e-7, TAEHV f32 4.4e-7) and the device loop matches diffusers
+  driven through the DMD loop on XLA:CPU (1.1e-7). Speed: flash 1.60 s per
+  forward, the Pallas VSA kernel 1.88 s (slower than flash: opt-in), the
+  device loop no faster than the host loop, TAEHV 0.31 s against the Wan
+  VAE's 4.0 s.

@@ -31,6 +31,10 @@ partial), sparsity 0.8, top 2. Cases: f32 and bf16 with the XLA fine stage,
 and with `--vsa-kernel` the Pallas one (make_vsa_attention.py --tiles 8
 --topk 2 --head-dim 128 --scale-dim 12; TPU only).
 
+With `--dmd`, the device-side DMD sampler (`export-wan-dmd`, f32 weights) is
+held to diffusers' model driven through FastWan's DMD loop with the run
+directory's own latents, noise and sigmas (dense, and VSA with `--vsa`).
+
 Usage:
   check_wan_dit.py --bin target/release/fastvideo [--backend cpu|tpu]
                    [--plugin /path/libtpu.so] [--work DIR] [--reuse] [--no-jax]
@@ -146,25 +150,14 @@ def vsa_reference(q, k, v, gate, grid, sparsity):
     return out.float()
 
 
-def build_vsa_reference(work, sparsity=0.8):
-    import torch
-    from diffusers import WanTransformer3DModel
+VSA_GRID = (5, 8, 8)
 
-    torch.manual_seed(2)
-    model = WanTransformer3DModel(
-        patch_size=(1, 2, 2), num_attention_heads=2, attention_head_dim=12,
-        in_channels=4, out_channels=4, text_dim=16, freq_dim=16, ffn_dim=32,
-        num_layers=2, cross_attn_norm=True, qk_norm="rms_norm_across_heads",
-        eps=1e-6, rope_max_seq_len=64,
-    ).eval()
-    dim = 24
-    with torch.no_grad():
-        for name, p in model.named_parameters():
-            if "norm" in name and name.endswith("weight"):
-                p.copy_(1.0 + 0.2 * torch.randn_like(p))
-            elif name.endswith("bias"):
-                p.copy_(0.1 * torch.randn_like(p))
-    grid = (5, 8, 8)
+
+def install_vsa(model, sparsity=0.8, grid=VSA_GRID):
+    """Give every block `to_gate_compress` and VSA self-attention."""
+    import torch
+
+    dim = model.blocks[0].attn1.to_q.weight.shape[0]
     for blk in model.blocks:
         blk.to_gate_compress = torch.nn.Linear(dim, dim)
         attn = blk.attn1
@@ -205,6 +198,27 @@ def build_vsa_reference(work, sparsity=0.8):
                 return self.sparse(attn, hidden_states, rotary_emb=rotary_emb)
 
         attn.set_processor(Proc(dense, proc))
+
+
+def build_vsa_reference(work, sparsity=0.8):
+    import torch
+    from diffusers import WanTransformer3DModel
+
+    torch.manual_seed(2)
+    model = WanTransformer3DModel(
+        patch_size=(1, 2, 2), num_attention_heads=2, attention_head_dim=12,
+        in_channels=4, out_channels=4, text_dim=16, freq_dim=16, ffn_dim=32,
+        num_layers=2, cross_attn_norm=True, qk_norm="rms_norm_across_heads",
+        eps=1e-6, rope_max_seq_len=64,
+    ).eval()
+    dim = 24
+    with torch.no_grad():
+        for name, p in model.named_parameters():
+            if "norm" in name and name.endswith("weight"):
+                p.copy_(1.0 + 0.2 * torch.randn_like(p))
+            elif name.endswith("bias"):
+                p.copy_(0.1 * torch.randn_like(p))
+    install_vsa(model, sparsity)
     with torch.no_grad():
         for blk in model.blocks:
             blk.to_gate_compress.weight.copy_(0.3 * torch.randn(dim, dim))
@@ -236,6 +250,45 @@ def build_vsa_reference(work, sparsity=0.8):
     return t, ref[0].numpy()
 
 
+def load_model(tdir, vsa):
+    """A saved tiny model back from `tdir` (with VSA when asked)."""
+    import torch
+    from diffusers import WanTransformer3DModel
+    from safetensors.torch import load_file
+
+    model = WanTransformer3DModel.from_pretrained(tdir).eval()
+    if vsa:
+        install_vsa(model)
+        sd = load_file(os.path.join(tdir, "diffusion_pytorch_model.safetensors"))
+        with torch.no_grad():
+            for i, blk in enumerate(model.blocks):
+                blk.to_gate_compress.weight.copy_(sd[f"blocks.{i}.to_gate_compress.weight"])
+                blk.to_gate_compress.bias.copy_(sd[f"blocks.{i}.to_gate_compress.bias"])
+    return model
+
+
+def dmd_reference(run_dir, model, text):
+    """FastWan's DMD loop around the torch model, from the run directory's
+    own latents, noise and sigmas: x0 = x - sigma v, x = (1 - s') x0 + s' noise."""
+    import json
+
+    import torch
+
+    meta = json.load(open(os.path.join(run_dir, "args.json")))
+    arg = lambda i: torch.from_numpy(np.array(run_stablehlo.read_array(
+        os.path.join(run_dir, meta["args"][i]["file"]), "f32")))
+    x, noise, sig, sn = arg(0), arg(1), arg(3), arg(4)
+    ts = [float(t) for t in open(os.path.join(run_dir, "timesteps.txt")).read().split()]
+    tx = torch.zeros(1, TEXT_LEN, text.shape[-1])
+    tx[0, :text.shape[0]] = torch.from_numpy(text)
+    with torch.no_grad():
+        for i, t in enumerate(ts):
+            v = model(x[None], torch.tensor([t]), tx, return_dict=False)[0][0]
+            x0 = x - sig[i] * v
+            x = (1 - sn[i]) * x0 + sn[i] * noise[i]
+    return x.numpy()
+
+
 def load_reference(work):
     with open(os.path.join(work, "t.txt")) as f:
         t = float(f.read())
@@ -259,6 +312,8 @@ def main():
                          "(make_flash_attention.py --heads 2 --seq 512 --head-dim 128 "
                          "--scale-dim 12; TPU only)")
     ap.add_argument("--vsa", action="store_true", help="also the VSA cases")
+    ap.add_argument("--dmd", action="store_true",
+                    help="also the device-side DMD sampler against a torch DMD loop (f32)")
     ap.add_argument("--vsa-kernel", default=None, help="the Pallas VSA kernel (TPU only)")
     a = ap.parse_args()
     if a.reuse and not a.work:
@@ -317,6 +372,22 @@ def main():
                                 "--out", out], check=True)
                 failed += report(name, "Rust PJRT client",
                                  run_stablehlo.read_array(out, "f32"), sref, tol)
+    if a.dmd and not a.no_jax:
+        dmd_suites = [("dmd f32", work, [], False)]
+        if a.vsa or a.vsa_kernel:
+            dmd_suites.append(("dmd vsa f32", os.path.join(work, "vsa"),
+                               ["--vsa-sparsity", "0.8", "--vsa-chunk", "3"], True))
+        for name, sdir, extra, vsa in dmd_suites:
+            run_dir = os.path.join(work, "run-" + name.replace(" ", "-"))
+            subprocess.run([a.bin, "tpu", "export-wan-dmd", "--transformer", sdir,
+                            "--latent", os.path.join(sdir, "latent"),
+                            "--text", os.path.join(sdir, "text"), "--text-len", str(TEXT_LEN),
+                            "--weights-dtype", "f32", *extra, "--seed", "7", "--out", run_dir],
+                           check=True, stdout=subprocess.DEVNULL)
+            text = run_stablehlo.read_array(os.path.join(sdir, "text"), "f32")
+            want = dmd_reference(run_dir, load_model(os.path.join(sdir, "transformer"), vsa), text)
+            _, (got,) = run_stablehlo.run(run_dir, a.backend)
+            failed += report(name, f"{a.backend} via jax", got, want, 1e-5)
     if not a.no_jax:
         for name, run_dir, sref, tol in runs:
             if "pallas" in name and a.backend != "tpu":

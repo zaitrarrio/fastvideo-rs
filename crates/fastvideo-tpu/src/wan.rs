@@ -171,6 +171,76 @@ pub fn data_args(
     Ok(v)
 }
 
+/// The DMD program's first five arguments ([`wan_dit::build_dmd`]): the
+/// initial latents, every step's noise (`[steps, C, F, H, W]`, zeros for the
+/// last step, which returns `x0`), timestep frequencies, `sigma_t` and
+/// `sigma_next`; the same draws as [`dmd_denoise`].
+pub fn dmd_tables(
+    program: &DitProgram,
+    sched: &DmdSchedule,
+    seed: u64,
+    latents: &[f32],
+) -> Result<Vec<HostArray>> {
+    let ld = program.latent_dims();
+    let n = ld.iter().product::<usize>();
+    if latents.len() != n {
+        return Err(WanTpuError::Input(format!(
+            "latents of {} values, the program takes {ld:?}",
+            latents.len()
+        )));
+    }
+    let steps = sched.num_steps();
+    let fd = program.arch.freq_dim;
+    let mut noise = Vec::with_capacity(steps * n);
+    let mut tfreqs = Vec::with_capacity(steps * fd);
+    let mut sig = Vec::with_capacity(steps);
+    let mut sig_next = Vec::with_capacity(steps);
+    for (i, &t) in sched.train_timesteps.iter().enumerate() {
+        let c = sched.step_coeffs(i);
+        tfreqs.extend(wan_dit::timestep_freqs(t as f32, fd));
+        sig.push(c.sigma_t as f32);
+        sig_next.push(c.sigma_next.unwrap_or(0.0) as f32);
+        if sched.is_last(i) {
+            noise.extend(std::iter::repeat_n(0.0, n));
+        } else {
+            noise.extend(dmd_noise(seed, i, n));
+        }
+    }
+    let mut nd = vec![steps];
+    nd.extend_from_slice(&ld);
+    Ok(vec![
+        HostArray::f32("latent", &ld, latents.to_vec()),
+        HostArray::f32("noise", &nd, noise),
+        HostArray::f32("t_freqs", &[steps, fd], tfreqs),
+        HostArray::f32("sigma", &[steps], sig),
+        HostArray::f32("sigma_next", &[steps], sig_next),
+    ])
+}
+
+/// The DMD program and every argument as a run directory (see [`export`]).
+pub fn export_dmd(
+    out: &Path,
+    program: &DitProgram,
+    sched: &DmdSchedule,
+    seed: u64,
+    latents: &[f32],
+    text_padded: Vec<f32>,
+    weights: Vec<HostArray>,
+) -> Result<()> {
+    let mlir = wan_dit::build_dmd(program, sched.num_steps()).map_err(WanTpuError::Input)?;
+    let mut args = dmd_tables(program, sched, seed, latents)?;
+    // text, rope tables and VSA indices: a forward's data arguments after
+    // its latent and t_freq
+    args.extend(
+        data_args(program, latents, 0.0, text_padded)?
+            .into_iter()
+            .skip(2),
+    );
+    args.extend(weights);
+    let dims: Vec<usize> = program.latent_dims().to_vec();
+    export_program(out, &mlir, &[("latents", &dims)], &args)
+}
+
 /// Write a self-contained run directory: `program.mlir`, every argument as
 /// `args/NNN.{f32|bf16}` + `.shape`, `args.json` (order, names, dtypes) and
 /// `compile_options.hex`. `scripts/tpu/run_stablehlo.py` executes it on any
@@ -341,42 +411,15 @@ impl WanDitTpu {
             .text
             .as_ref()
             .ok_or_else(|| WanTpuError::Input("set_text before denoise_on_device".into()))?;
-        let ld = self.program.latent_dims();
-        let n = ld.iter().product::<usize>();
-        if latents.len() != n {
-            return Err(WanTpuError::Input(format!(
-                "latents of {} values, the program takes {ld:?}",
-                latents.len()
-            )));
-        }
-        let fd = self.program.arch.freq_dim;
-        let mut noise = Vec::with_capacity(steps * n);
-        let mut tfreqs = Vec::with_capacity(steps * fd);
-        let mut sig = Vec::with_capacity(*steps);
-        let mut sig_next = Vec::with_capacity(*steps);
-        for (i, &t) in sched.train_timesteps.iter().enumerate() {
-            let c = sched.step_coeffs(i);
-            tfreqs.extend(wan_dit::timestep_freqs(t as f32, fd));
-            sig.push(c.sigma_t as f32);
-            sig_next.push(c.sigma_next.unwrap_or(0.0) as f32);
-            if sched.is_last(i) {
-                noise.extend(std::iter::repeat_n(0.0, n));
-            } else {
-                noise.extend(dmd_noise(seed, i, n));
-            }
-        }
-        let dev = &self.device;
-        let ldi: Vec<i64> = ld.iter().map(|&d| d as i64).collect();
-        let mut nd = vec![*steps as i64];
-        nd.extend_from_slice(&ldi);
-        let x = self.client.upload_f32(latents, &ldi, dev)?;
-        let e = self.client.upload_f32(&noise, &nd, dev)?;
-        let tf = self
-            .client
-            .upload_f32(&tfreqs, &[*steps as i64, fd as i64], dev)?;
-        let s = self.client.upload_f32(&sig, &[*steps as i64], dev)?;
-        let sn = self.client.upload_f32(&sig_next, &[*steps as i64], dev)?;
-        let mut ins: Vec<&Buffer> = vec![&x, &e, &tf, &s, &sn, text, &self.rope.0, &self.rope.1];
+        let tables = dmd_tables(&self.program, sched, seed, latents)?;
+        let bufs = tables
+            .iter()
+            .map(|a| a.upload(&self.client, &self.device))
+            .collect::<Result<Vec<_>>>()?;
+        let [x, e, tf, s, sn] = &bufs[..] else {
+            unreachable!("five DMD tables")
+        };
+        let mut ins: Vec<&Buffer> = vec![x, e, tf, s, sn, text, &self.rope.0, &self.rope.1];
         ins.extend(self.vsa_idx.iter());
         ins.extend(self.weights.iter());
         let out = exe.execute(&ins)?;

@@ -7,8 +7,11 @@ Cloud TPU v5e-1 (`docs/runs/2026-12-12-gcp-tpu-v5e-fastwan-e2e`): FastWan
 with the Pallas flash kernel (23.7 s chunked), VAE decode 6.6 s at 59.6 dB
 from diffusers (bf16 kernels). The VAE builds `exp` exactly
 (`FASTVIDEO_TPU_VAE_NUMERICS`, default `exp-poly`): in f32 it is 1.36e-6 of
-diffusers on the TPU (`docs/runs/2026-12-12-gcp-tpu-v5e-vae-numerics`). Run the checks below on any
-other chip first. Use a current libtpu (`pip install 'jax[tpu]'` in Python
+diffusers on the TPU (`docs/runs/2026-12-12-gcp-tpu-v5e-vae-numerics`). On a
+v6e-1 (`docs/runs/2026-12-13-gcp-tpu-v6e-fastwan-fast`): forward 1.60 s with
+flash, denoise 4.86 s, Wan VAE decode 4.0 s, TAEHV decode 0.31 s; VSA and the
+device DMD loop work and match their references but do not beat flash and the
+host loop there. Run the checks below on any other chip first. Use a current libtpu (`pip install 'jax[tpu]'` in Python
 ≥ 3.11): a TPU VM image's own (0.0.17) refuses the programs.
 
 ## On a TPU VM
@@ -96,10 +99,51 @@ Lower it with the jax that matches the libtpu running it (the Mosaic body is
 versioned). TPU only: XLA:CPU cannot run it. `check_wan_dit.py
 --attn-kernel` adds it as a case.
 
+## Video sparse attention (VSA)
+
+`--vsa-sparsity 0.8` (on `wan-dit`, `export-wan-dit`, `wan-denoise`) runs
+self-attention as upstream's VSA: (4, 4, 4) tiles of 64 slots, a coarse
+attention over tile means (f32, `Highest`), the top `ceil(0.2·tiles)` key
+tiles per query tile (stable sort, ties to the lower index), fine attention
+inside them, plus the coarse output gated by the checkpoint's
+`to_gate_compress`. The fine stage is XLA gathers by default (`--vsa-chunk`
+query tiles per loop iteration) or a Pallas kernel with `--vsa-kernel`:
+
+```bash
+python3 scripts/tpu/make_vsa_attention.py --tiles 624 --topk 125 --head-dim 128 --scale-dim 128 --out vsa.mlir
+```
+
+(the 832×480×81 shape; the error names the shape a program needs; `--check`
+runs the kernel in interpret mode against numpy). `check_wan_dit.py --vsa
+[--vsa-kernel FILE]` holds it to a torch transcription of fastvideo-cudarc's
+`vsa_attention_host`. On a v6e-1 the Pallas path is 1.88 s per forward
+against flash's 1.60 s: opt-in.
+
+## The DMD loop on the device
+
+`wan-denoise --device-loop` compiles the whole sampler as one program
+(`wan_dit::build_dmd`: a `while` over the steps calling the forward, `x0 = x
+− σ·v`, re-noise with the uploaded draws) that shares the forward's resident
+weights. Same draws as the host loop; `export-wan-dmd` writes it as a run
+directory and `check_wan_dit.py --dmd` holds it to diffusers driven through
+FastWan's DMD loop (1.1e-7 in f32). No measurable gain on a v6e-1.
+
+## TAEHV
+
+`fastvideo tpu taehv --taehv taew2_1.safetensors --latents PREFIX --video
+out.mp4` (or `wan-denoise --decoder taehv --taehv FILE --video …`) decodes
+with madebyollin's tiny decoder (`scripts/gpu/fetch_taehv.sh` fetches and
+verifies the file): a device loop over chunks of latent frames
+(`--taehv-chunk`, default the largest divisor ≤ 3) carrying each MemBlock's
+last input frame, RGB8 written on the device. `check_taehv.py [--weights
+FILE]` holds it to a torch transcription of taehv.py's parallel schedule. 0.31
+s against the Wan VAE's 4.0 s on a v6e-1, 31.4 dB from it.
+
 Other subcommands: `emit-wan-dit` / `emit-umt5` (the program text only),
 `export-umt5`,
-`export-wan-dit` (program + every argument as a run directory for
-`scripts/tpu/run_stablehlo.py`), `wan-dit` (one forward), `export-selftest`.
+`export-wan-dit` / `export-wan-dmd` / `export-taehv` (program + every
+argument as a run directory for `scripts/tpu/run_stablehlo.py`), `wan-dit`
+(one forward), `export-selftest`.
 
 ## Running on Cloud TPU
 
@@ -118,6 +162,13 @@ account cannot read the bucket or delete the VM. The startup script reports
 its steps as guest attributes (`gcloud compute tpus tpu-vm
 get-guest-attributes NAME --zone Z --query-path fv/`) for when nothing
 reaches the bucket.
+
+`FV_JOB=fast FV_TPU_TYPE=v6e-1 FV_TPU_RUNTIME=v2-alpha-tpuv6e
+scripts/tpu/gcp_run.sh PROJECT BUCKET us-east1-d` runs the fast-path job (about
+20 min): tiny VSA / flash / TAEHV parity, then FastWan with each attention
+path, the host and device loops, and TAEHV against the Wan VAE. Spot v6e
+capacity comes and goes (us-east5-b had none on 2026-12-13; a us-east1-d VM
+was preempted once).
 
 `FV_JOB=numerics scripts/tpu/gcp_run.sh …` runs a short job instead (about
 15 min): `scripts/tpu/probe_f32_ops.py` (each f32 op on the TPU against
