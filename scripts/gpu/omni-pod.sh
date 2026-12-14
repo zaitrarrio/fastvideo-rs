@@ -44,15 +44,18 @@ fetch_omni() {
   rev=$(awk -F'\t' -v d="$TREE" '$1 == d {print $3}' scripts/gpu/weights-revisions.tsv)
   [[ ${#rev} == 40 ]] || { echo "no pinned revision for $TREE" >&2; return 1; }
   mkdir -p "$part"
+  # Files not yet at their recorded size (a rerun resumes the short ones with -C -).
+  awk -F'\t' -v d="$TREE" '$1 == d {print $2 "\t" $3}' scripts/gpu/weights-sha256.tsv \
+    | while IFS=$'\t' read -r f n; do [[ "$(stat -c %s "$part/$f" 2>/dev/null)" == "$n" ]] || echo "$f"; done >"$part/.todo"
   awk -F'\t' -v d="$TREE" '$1 == d {print $2}' scripts/gpu/weights-sha256.tsv >"$part/.files"
   log "hub $REPO@${rev:0:7}: $(wc -l <"$part/.files") files"
   local t0=$SECONDS
   # One curl per file, 8 at a time; -C - resumes a partial file.
-  (cd "$part" && xargs -P 8 -I{} sh -c 'mkdir -p "$(dirname "{}")" && curl -sSfL --retry 8 --retry-all-errors -C - -o "{}" "https://huggingface.co/'"$REPO"'/resolve/'"$rev"'/{}"' <.files)
+  (cd "$part" && xargs -P 8 -I{} sh -c 'mkdir -p "$(dirname "{}")" && curl -sSfL --retry 8 --retry-all-errors -C - -o "{}" "https://huggingface.co/'"$REPO"'/resolve/'"$rev"'/{}"' <.todo)
   awk -F'\t' -v d="$TREE" '$1 == d {sub("sha256:", "", $4); print $4 "  " $2}' scripts/gpu/weights-sha256.tsv >"$part/sha256.txt"
   (cd "$part" && xargs -P 8 -n 1 -I{} sh -c 'grep -F "  {}" sha256.txt | sha256sum -c --quiet -' <.files)
   log "hub fetch + sha256 ok in $((SECONDS - t0)) s ($(du -sb "$part" | cut -f1) bytes)"
-  rm -f "$part/.files"
+  rm -f "$part/.files" "$part/.todo"
   echo "$rev" >"$part/.fv-revision"
   touch "$part/.complete"
   mv "$part" "$W/$TREE"
@@ -93,17 +96,17 @@ gen() { # NAME REF...
   for r in "$@"; do refs+=(--ref "$r"); done
   local bin="$CARGO_TARGET_DIR/release/fv-gpucheck"
   log "gen $name ($*)"
-  /usr/bin/time -v "$bin" --keep-going --mode fast --out "$OUT/$name/gc" h3 gen \
+  "$bin" --keep-going --mode fast --out "$OUT/$name/gc" h3 gen \
     --weights "$W/h3-base" --ref-root "$W/$TREE" --h3-recipe fasth3-omni-8step "${refs[@]}" \
     --prompt "$PROMPT" --seed 1024 --width 1344 --height 768 --num-frames 124 \
-    --clip-dir "$OUT/$name/clip" --text-cache "$OUT/text-cache" 2>&1 | tee "$OUT/$name.log" | grep -vE "^\s+(Page|Minor|Major|Vol|Invol|Swaps|File|Socket|Signals|Average|Exit)" | tail -60
+    --clip-dir "$OUT/$name/clip" --text-cache "$OUT/text-cache" 2>&1 | tee "$OUT/$name.log" | tail -60
 }
 
 PROMPT='<Picture 1> The green frog sits cross-legged on a yoga mat in the sunlit wooden studio, slowly breathing in and out with its eyes half closed while incense smoke curls up beside it. It opens its eyes, looks at the camera and says: <d>Breathe in, and let it go.</d> Soft ambient room tone, a gentle wind outside.'
 
 run() {
   local img=artifacts/serve/e2e/gpu-check-2026-10-13/director-turbo-image/opening-image.jpg
-  gen img "$img"
+  [[ -f "$OUT/img/clip/output.mp4" ]] || gen img "$img"
   local vid="$OUT/img/clip/output.mp4"
   [[ -f "$vid" ]] || { echo "no first clip" >&2; return 1; }
   PROMPT='<Picture 1> <Video 1> Continue the scene of <Video 1>: the green frog from <Picture 1> stands up from its yoga mat, stretches its arms over its head and says: <d>That was a good session.</d> The other frogs keep meditating. Soft ambient room tone.' \
@@ -135,6 +138,8 @@ case "$PHASE" in
   test) test_gpu ;;
   run) run ;;
   pack) pack ;;
+  kick) pkill -f "curl -sSfL --retry 8 --retry-all-errors -C - -o transformer_ref/${2:?}" && echo killed ;;
+  status) for f in /root/fvb/target/fv-omni/omni-out/*.log; do echo "== $f"; tail -4 "$f" | cut -c1-300; done; ps -eo pid,etimes,pcpu,args --sort=-pcpu | grep -E "curl|sha256|r2-|python" | grep -v grep | cut -c1-160 | sed -E "s#https?://[^ ]*#<url>#g" | head -20; ls -la "$W/.$TREE.partial/transformer_ref" 2>/dev/null | head -20; du -sh "$W"/* "$W"/.[!.]* 2>/dev/null; df -h "$W" | tail -1; nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv ;;
   all) setup; fetch & f=$!; build; test_gpu; wait "$f"; run; pack ;;
   *) echo "unknown phase $PHASE" >&2; exit 2 ;;
 esac

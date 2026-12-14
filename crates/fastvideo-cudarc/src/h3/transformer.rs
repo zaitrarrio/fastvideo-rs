@@ -3738,7 +3738,16 @@ impl H3Transformer {
                 "h3 dit: VSA needs to_gate_compress; load the transformer with the gate",
             ));
         }
-        if matches!(mode, AttnMode::Vsa(_) | AttnMode::SolVsa { .. }) && want_a > 0 {
+        // A segment plan (`H3Vsa::with_segments`: Omni's tile 128 with the
+        // reference regions) follows the packed order, interleaved condition
+        // audio included (`ref2va_vsa_segments`); the contiguous 64-tile plan
+        // does not.
+        let segment_plan = match mode {
+            AttnMode::Vsa(v) | AttnMode::SolVsa { vsa: v, .. } => v.plan().is_general(),
+            _ => false,
+        };
+        if matches!(mode, AttnMode::Vsa(_) | AttnMode::SolVsa { .. }) && want_a > 0 && !segment_plan
+        {
             return Err(msg("h3 dit: interleaved Ref2VA condition audio needs dense attention (VSA prefix assumes contiguous layout)"));
         }
         let seq = l.sequence_length();
