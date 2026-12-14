@@ -39,6 +39,35 @@ pub fn p_single() -> bool {
     crate::rt::envflag::string_flag(P_ENV, "two-level") == "single"
 }
 
+thread_local! {
+    static WAN_DENSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Restores the previous [`wan_dense_scope`] when dropped.
+#[must_use = "the recipe applies only while the guard lives"]
+pub struct WanDenseScope(bool);
+
+impl Drop for WanDenseScope {
+    fn drop(&mut self) {
+        WAN_DENSE.with(|c| c.set(self.0));
+    }
+}
+
+/// A Wan load in this scope asks for dense FP4 self-attention (a served
+/// variant's `attention = "fp4"`, FastWan-QAD-1.3B's SageAttention3 FP4
+/// recipe): the Wan DiT reads it once at load
+/// (`WanTransformer3D::load_with_residency`) and runs its dense
+/// self-attention on this kernel with every tile selected where the kernel
+/// exists (sm_120), bf16 elsewhere (said once).
+pub fn wan_dense_scope(on: bool) -> WanDenseScope {
+    WanDenseScope(WAN_DENSE.with(|c| c.replace(on)))
+}
+
+/// Whether the load in progress on this thread asked for it.
+pub fn wan_dense_requested() -> bool {
+    WAN_DENSE.with(|c| c.get())
+}
+
 /// Host E4M3 (OCP FN) value of a byte; scales are never negative.
 pub fn e4m3_value(b: u8) -> f32 {
     let (e, m) = (u32::from(b >> 3) & 15, u32::from(b & 7));
