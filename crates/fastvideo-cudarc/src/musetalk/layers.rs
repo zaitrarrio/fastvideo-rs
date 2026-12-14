@@ -395,7 +395,9 @@ pub(crate) fn attention(
 }
 
 /// diffusers VAE mid-block `AttentionBlock`: GN(32, eps 1e-6) -> single-head
-/// self-attention over spatial positions (to_q/k/v, to_out.0), residual.
+/// self-attention over spatial positions, residual. Checkpoint keys are
+/// the old diffusers naming query/key/value/proj_attn (verified against
+/// sd-vae-ft-mse on the first fetch, 2026-12-13), not to_q/to_out.0.
 /// Mirrors `flux2::vae::SpatialAttention` (private there, copied here).
 pub(crate) struct SpatialAttention {
     norm: GroupNorm,
@@ -415,10 +417,16 @@ impl SpatialAttention {
                 32.min(channels),
                 1e-6,
             )?,
-            to_q: linear(map, &join_key(prefix, "to_q"), channels, channels, true)?,
-            to_k: linear(map, &join_key(prefix, "to_k"), channels, channels, true)?,
-            to_v: linear(map, &join_key(prefix, "to_v"), channels, channels, true)?,
-            to_out: linear(map, &join_key(prefix, "to_out.0"), channels, channels, true)?,
+            to_q: linear(map, &join_key(prefix, "query"), channels, channels, true)?,
+            to_k: linear(map, &join_key(prefix, "key"), channels, channels, true)?,
+            to_v: linear(map, &join_key(prefix, "value"), channels, channels, true)?,
+            to_out: linear(
+                map,
+                &join_key(prefix, "proj_attn"),
+                channels,
+                channels,
+                true,
+            )?,
         })
     }
 

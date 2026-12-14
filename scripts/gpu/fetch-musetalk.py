@@ -9,7 +9,8 @@ upload happens here; publishing the tree needs owner approval, pending
 safetensors/{unet,vae,whisper,bisenet}.safetensors: upstream keys
 verbatim, float tensors cast to fp16 (the precision upstream inference
 ran at in the oracle; `--use_float16`), checked by a round-trip
-equality check. Whisper is stripped to encoder-only keys (`encoder.*`);
+equality check. Whisper is stripped to encoder-only keys
+(`model.encoder.*` -> `encoder.*`);
 the decoder is never used. Writes MANIFEST.json, then .complete last.
 
 Excluded in v1, deliberately: DWPose (`dw-ll_ucoco_384.pth`,
@@ -75,14 +76,16 @@ FILES = [
      46827520, "5c106cde386e87d4033832f2996f5493238eda96ccf559d1d62760c4de0613f8"),
 ]
 
-# safetensors name -> (upstream dest, key filter or None for all keys).
-# Keys are preserved verbatim; the only transform is fp16 for floats
-# (and, for whisper, dropping the unused decoder side).
+# safetensors name -> (upstream dest, key filter or None, strip prefix).
+# Keys are preserved verbatim; the only transforms are fp16 for floats
+# and, for whisper, dropping the unused decoder side: HF's
+# pytorch_model.bin keys are model.encoder.* / model.decoder.*, and the
+# port reads encoder.* (verified on the first fetch, 2026-12-13).
 CONVERT = {
-    "unet": ("musetalkV15/unet.pth", None),
-    "vae": ("sd-vae/diffusion_pytorch_model.bin", None),
-    "whisper": ("whisper/pytorch_model.bin", "encoder."),
-    "bisenet": ("face-parse-bisent/79999_iter.pth", None),
+    "unet": ("musetalkV15/unet.pth", None, ""),
+    "vae": ("sd-vae/diffusion_pytorch_model.bin", None, ""),
+    "whisper": ("whisper/pytorch_model.bin", "model.encoder.", "model."),
+    "bisenet": ("face-parse-bisent/79999_iter.pth", None, ""),
 }
 
 
@@ -163,7 +166,7 @@ def main():
     st = ROOT / "safetensors"
     st.mkdir(exist_ok=True)
     summary = {}
-    for name, (rel, prefix) in CONVERT.items():
+    for name, (rel, prefix, strip) in CONVERT.items():
         if only and name not in only:
             continue
         src_path = upstream / rel
@@ -179,6 +182,8 @@ def main():
             if prefix and not key.startswith(prefix):
                 skipped.append(key)
                 continue
+            if strip and key.startswith(strip):
+                key = key[len(strip):]
             t = v.detach().contiguous().clone()
             if t.is_floating_point():
                 t = t.half()
@@ -215,6 +220,13 @@ def main():
          "excluded_v1": ["dwpose/dw-ll_ucoco_384.pth (no detector in v1)",
                          "s3fd gate weights (no detector in v1)"]},
         indent=1))
+    # Lab fixtures (speech/clip/boxes) are placed by hand, provenance
+    # open; the verify-weights cell gates on the directory existing.
+    (ROOT / "fixtures").mkdir(exist_ok=True)
+    (ROOT / "fixtures" / "README.md").write_text(
+        "Lab fixtures (speech.wav, clip.mp4, clip-bbox.json, "
+        "wan13-bbox.json) are placed by hand; provenance/licence open "
+        "(docs/ports/musetalk.md).\n")
     (ROOT / ".complete").write_text(
         time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + "\n")
     log("DONE total bytes", sum(s for _, s in tree))
@@ -228,3 +240,4 @@ if __name__ == "__main__":
     except BaseException:
         log("FAILED", traceback.format_exc())
         (SRV / "DONE").write_text("1\n")
+        raise SystemExit(1)
