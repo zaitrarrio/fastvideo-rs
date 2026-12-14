@@ -193,7 +193,8 @@ pub fn pdd_fuse_heads(
     start: usize,
     coeffs: &[f32],
 ) -> Result<Vec<f32>, String> {
-    if pdd_steps == 0 || heads.len() % pdd_steps != 0 || start + coeffs.len() > pdd_steps {
+    if pdd_steps == 0 || !heads.len().is_multiple_of(pdd_steps) || start + coeffs.len() > pdd_steps
+    {
         return Err(format!(
             "h3 pdd: cannot fuse {} heads from {start} out of a {pdd_steps}-head tensor of {}",
             coeffs.len(),
