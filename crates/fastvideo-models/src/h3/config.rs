@@ -687,7 +687,10 @@ impl H3PddContract {
             ));
         }
         if !(self.grid_max_t > 0.0 && self.grid_max_t <= 1.0) {
-            return Err(format!("h3 pdd: grid_max_t {} outside (0, 1]", self.grid_max_t));
+            return Err(format!(
+                "h3 pdd: grid_max_t {} outside (0, 1]",
+                self.grid_max_t
+            ));
         }
         Ok(())
     }

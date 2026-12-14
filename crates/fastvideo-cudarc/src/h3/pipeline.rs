@@ -634,12 +634,18 @@ fn pdd_contract_from_json(
         .and_then(|x| x.as_array())
         .ok_or("missing pdd_step_indices")?
         .iter()
-        .map(|x| x.as_u64().map(|n| n as usize).ok_or("non-integer pdd step index"))
+        .map(|x| {
+            x.as_u64()
+                .map(|n| n as usize)
+                .ok_or("non-integer pdd step index")
+        })
         .collect::<std::result::Result<_, _>>()?;
     let forwards = step_indices.len().saturating_sub(1);
     if let Some(n) = u("transformer_forwards") {
         if n != forwards {
-            return Err(format!("transformer_forwards {n} for {forwards} PDD blocks"));
+            return Err(format!(
+                "transformer_forwards {n} for {forwards} PDD blocks"
+            ));
         }
     }
     let pdd = fastvideo_models::h3::config::H3PddContract {
@@ -655,15 +661,21 @@ fn pdd_contract_from_json(
     }
     if let Some(policy) = v.get("vsa_ref_policy").and_then(|x| x.as_str()) {
         if policy != "p2_multi_region" {
-            return Err(format!("vsa_ref_policy {policy} (p2_multi_region is served)"));
+            return Err(format!(
+                "vsa_ref_policy {policy} (p2_multi_region is served)"
+            ));
         }
     }
     Ok(H3InferenceContract {
         dmd_denoising_steps: Vec::new(),
         num_inference_steps: forwards + 1,
         transformer_forwards: forwards,
-        video_scheduler_shift: f("video_scheduler_shift").or(f("flow_shift")).unwrap_or(12.0),
-        audio_scheduler_shift: f("audio_scheduler_shift").or(f("audio_flow_shift")).unwrap_or(3.0),
+        video_scheduler_shift: f("video_scheduler_shift")
+            .or(f("flow_shift"))
+            .unwrap_or(12.0),
+        audio_scheduler_shift: f("audio_scheduler_shift")
+            .or(f("audio_flow_shift"))
+            .unwrap_or(3.0),
         guidance_scale: f("guidance_scale").unwrap_or(1.0),
         vsa_sparsity: vsa,
         vsa_tile_size: tile,
@@ -1977,9 +1989,8 @@ impl H3Pipeline {
                 &encoded.prepared,
             )
             .map_err(msg)?;
-            ref_segments = Some(
-                ref2va_vsa_segments(&layout, &encoded.prepared, cfg.patch_size).map_err(msg)?,
-            );
+            ref_segments =
+                Some(ref2va_vsa_segments(&layout, &encoded.prepared, cfg.patch_size).map_err(msg)?);
             (layout, Some(encoded.video_rows), encoded.audio_rows)
         } else if anchors.is_empty() {
             (
@@ -2058,10 +2069,9 @@ impl H3Pipeline {
                 )?
             };
             Ok(Some(
-                base
-                .with_schedule(vsa_cfg.sparsity, self.techniques.vsa_schedule.clone())
-                .with_fp8(self.techniques.fp8_attention.vsa)
-                .with_fp4(self.vsa_fp4),
+                base.with_schedule(vsa_cfg.sparsity, self.techniques.vsa_schedule.clone())
+                    .with_fp8(self.techniques.fp8_attention.vsa)
+                    .with_fp4(self.vsa_fp4),
             ))
         };
         let vsa = make_vsa(&layout)?;
@@ -3615,7 +3625,11 @@ mod tests {
         );
         let cfg = transformer_config(&pdd.join("transformer")).unwrap();
         assert_eq!(cfg.pdd_steps, Some(32));
-        let pdd1 = snapshot("pdd1", "transformer", r#"{"num_layers": 50, "pdd_steps": 1}"#);
+        let pdd1 = snapshot(
+            "pdd1",
+            "transformer",
+            r#"{"num_layers": 50, "pdd_steps": 1}"#,
+        );
         assert!(transformer_config(&pdd1.join("transformer")).is_err());
         let _ = std::fs::remove_dir_all(pdd1);
         let vae = snapshot(

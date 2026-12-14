@@ -2972,8 +2972,14 @@ impl PddHeads {
         let (w, b) = if audio { &self.audio } else { &self.video };
         let out = b.len() / self.steps;
         let mut l = Linear::from_tensors(
-            CudaTensor::from_vec(w[j * out * hidden..(j + 1) * out * hidden].to_vec(), vec![out, hidden])?,
-            Some(CudaTensor::from_vec(b[j * out..(j + 1) * out].to_vec(), vec![out])?),
+            CudaTensor::from_vec(
+                w[j * out * hidden..(j + 1) * out * hidden].to_vec(),
+                vec![out, hidden],
+            )?,
+            Some(CudaTensor::from_vec(
+                b[j * out..(j + 1) * out].to_vec(),
+                vec![out],
+            )?),
         )?;
         l.set_f32_island();
         Ok(l)
@@ -3227,9 +3233,14 @@ impl H3Transformer {
             ),
             Some(steps) => {
                 if lora.as_ref().is_some_and(|f| {
-                    ["proj_out.weight", "proj_out.bias", "audio_proj_out.weight", "audio_proj_out.bias"]
-                        .iter()
-                        .any(|k| f.touches(k))
+                    [
+                        "proj_out.weight",
+                        "proj_out.bias",
+                        "audio_proj_out.weight",
+                        "audio_proj_out.bias",
+                    ]
+                    .iter()
+                    .any(|k| f.touches(k))
                 }) {
                     return Err(msg("h3 dit: an adapter on a PDD transformer's heads"));
                 }
@@ -3392,7 +3403,9 @@ impl H3Transformer {
         use fastvideo_models::h3::schedule::pdd_fuse_heads;
         let hidden = self.cfg.hidden_size;
         let Some(heads) = self.pdd.as_mut() else {
-            return Err(msg("h3 dit: PDD heads installed on a transformer without pdd_steps"));
+            return Err(msg(
+                "h3 dit: PDD heads installed on a transformer without pdd_steps",
+            ));
         };
         if video.weights.len() != heads.steps || audio.weights.len() != heads.steps {
             return Err(msg(format!(
@@ -3401,7 +3414,10 @@ impl H3Transformer {
                 heads.steps
             )));
         }
-        let fuse = |(w, b): &(Vec<f32>, Vec<f32>), plan: &fastvideo_models::h3::schedule::H3PddPlan, i: usize| -> Result<Linear> {
+        let fuse = |(w, b): &(Vec<f32>, Vec<f32>),
+                    plan: &fastvideo_models::h3::schedule::H3PddPlan,
+                    i: usize|
+         -> Result<Linear> {
             let (start, _) = plan.block(i);
             let coeffs = plan.fused_weights(i);
             let fw = pdd_fuse_heads(w, heads.steps, start, &coeffs).map_err(msg)?;
@@ -4246,13 +4262,38 @@ pub(crate) mod tests {
         let layout = H3PackedLayout::new(2, (2, 2, 4), 1, cfg.patch_size).unwrap();
         let dl = DeviceLayout::new(&cfg, layout.clone()).unwrap();
         let (nv, na, nt) = (layout.video.len, layout.audio.len, layout.text.len);
-        let video = CudaTensor::from_vec(seeded(nv * cfg.video_patch_dim(), 0.41), vec![nv, cfg.video_patch_dim()]).unwrap();
-        let audio = CudaTensor::from_vec(seeded(na * cfg.audio_in_channels, 0.23), vec![na, cfg.audio_in_channels]).unwrap();
-        let text = CudaTensor::from_vec(seeded(nt * cfg.hidden_size, 0.57), vec![1, nt, cfg.hidden_size]).unwrap();
+        let video = CudaTensor::from_vec(
+            seeded(nv * cfg.video_patch_dim(), 0.41),
+            vec![nv, cfg.video_patch_dim()],
+        )
+        .unwrap();
+        let audio = CudaTensor::from_vec(
+            seeded(na * cfg.audio_in_channels, 0.23),
+            vec![na, cfg.audio_in_channels],
+        )
+        .unwrap();
+        let text = CudaTensor::from_vec(
+            seeded(nt * cfg.hidden_size, 0.57),
+            vec![1, nt, cfg.hidden_size],
+        )
+        .unwrap();
         let run = |m: &H3Transformer, step: usize| {
-            m.forward(step, &video, &audio, &text, &dl, AttnMode::Dense, None, None, None)
+            m.forward(
+                step,
+                &video,
+                &audio,
+                &text,
+                &dl,
+                AttnMode::Dense,
+                None,
+                None,
+                None,
+            )
         };
-        assert!(run(&pdd, 0).is_err(), "a PDD forward needs its installed heads");
+        assert!(
+            run(&pdd, 0).is_err(),
+            "a PDD forward needs its installed heads"
+        );
         pdd.install_pdd(&pv, &pa).unwrap();
         for step in [0usize, 5] {
             let (gv, ga) = run(&pdd, step).unwrap();
@@ -4265,9 +4306,17 @@ pub(crate) mod tests {
                     .enumerate()
                     .map(|(j, c)| c * (1.0 + (start + j) as f32 / 16.0))
                     .sum();
-                for (g, w) in got.host_cow().unwrap().iter().zip(want.host_cow().unwrap().iter()) {
+                for (g, w) in got
+                    .host_cow()
+                    .unwrap()
+                    .iter()
+                    .zip(want.host_cow().unwrap().iter())
+                {
                     let w = w * factor;
-                    assert!((g - w).abs() <= 1e-4 * (1.0 + w.abs()), "step {step}: {g} vs {w}");
+                    assert!(
+                        (g - w).abs() <= 1e-4 * (1.0 + w.abs()),
+                        "step {step}: {g} vs {w}"
+                    );
                 }
             }
         }

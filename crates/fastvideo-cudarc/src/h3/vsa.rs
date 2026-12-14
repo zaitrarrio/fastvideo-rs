@@ -670,14 +670,13 @@ impl H3Vsa {
     ) -> Result<Self> {
         if let Some(r) = ref_keep_rate {
             if !(r > 0.0 && r <= 1.0) {
-                return Err(msg(format!("vsa-h3: reference keep rate {r} outside (0, 1]")));
+                return Err(msg(format!(
+                    "vsa-h3: reference keep rate {r} outside (0, 1]"
+                )));
             }
         }
-        let plan = H3TilePlan::from_segments(
-            segments,
-            cfg.tile_size,
-            ref_keep_rate.map(|r| 1.0 - r),
-        )?;
+        let plan =
+            H3TilePlan::from_segments(segments, cfg.tile_size, ref_keep_rate.map(|r| 1.0 - r))?;
         Self::build(plan, heads, head_dim, cfg)
     }
 
@@ -738,7 +737,13 @@ impl H3Vsa {
                 for &(a, b) in &plan.spans {
                     let mut t = CudaTensor::from_vec(
                         (0..n)
-                            .map(|j| if (a..b).contains(&j) { 0.0 } else { -REGION_BIAS })
+                            .map(|j| {
+                                if (a..b).contains(&j) {
+                                    0.0
+                                } else {
+                                    -REGION_BIAS
+                                }
+                            })
                             .collect(),
                         vec![n],
                     )?;
@@ -753,11 +758,7 @@ impl H3Vsa {
                     .flat_map(|h| plan.dense_rows.iter().map(move |&r| (h * seq) as u32 + r))
                     .collect();
                 Some(GeneralDev {
-                    phys: crate::rt::ops::vsa_plan_upload(
-                        &plan.slot_src,
-                        &phys_sizes,
-                        TILE_ELEMS,
-                    )?,
+                    phys: crate::rt::ops::vsa_plan_upload(&plan.slot_src, &phys_sizes, TILE_ELEMS)?,
                     ratio,
                     region_bias,
                     coarse_phys_idx: crate::rt::ops::upload_row_indices(&coarse_phys)?,
@@ -1131,8 +1132,7 @@ impl H3Vsa {
             }
             let mut dense = dense.to_f32_act()?;
             dense.ensure_device()?;
-            let merged =
-                ops::ltx_index_copy_rows_device(&out, slice(&dense)?, &g.dense_idx, dim)?;
+            let merged = ops::ltx_index_copy_rows_device(&out, slice(&dense)?, &g.dense_idx, dim)?;
             CudaTensor::from_device_slice(merged, vec![1, bh, seq, dim])
         })
     }
@@ -2073,7 +2073,11 @@ mod tests {
         assert_eq!(p.spans, vec![(4, 6), (6, 10)]);
         assert_eq!(&p.block_sizes[4..6], &[64, 16]);
         assert_eq!(p.slot_src[4 * 128], 96);
-        assert_eq!(p.slot_src[4 * 128 + 8], 106, "next row of the reference grid");
+        assert_eq!(
+            p.slot_src[4 * 128 + 8],
+            106,
+            "next row of the reference grid"
+        );
         // Target 5x4x12: 2 x 1 x 2 tiles -> 128, 64, 32, 16.
         assert_eq!(&p.block_sizes[6..], &[128, 64, 32, 16]);
         assert_eq!(p.slot_src[6 * 128], 186);
@@ -2099,20 +2103,38 @@ mod tests {
         let fx: serde_json::Value =
             serde_json::from_str(include_str!("../../tests/fixtures/h3_vsa_regions.json")).unwrap();
         let us = |k: &str| -> Vec<usize> {
-            fx[k].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as usize).collect()
+            fx[k]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_u64().unwrap() as usize)
+                .collect()
         };
         let p = H3TilePlan::from_segments(&omni_segments(), 128, Some(1.0 - 0.1)).unwrap();
         let sizes: Vec<usize> = p.block_sizes.iter().map(|&x| x as usize).collect();
         assert_eq!(sizes, us("block_sizes"));
-        assert_eq!(p.prefix_tiles, fx["num_prefix_tiles"].as_u64().unwrap() as usize);
+        assert_eq!(
+            p.prefix_tiles,
+            fx["num_prefix_tiles"].as_u64().unwrap() as usize
+        );
         let spans: Vec<(usize, usize)> = fx["spans"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|s| (s[0].as_u64().unwrap() as usize, s[1].as_u64().unwrap() as usize))
+            .map(|s| {
+                (
+                    s[0].as_u64().unwrap() as usize,
+                    s[1].as_u64().unwrap() as usize,
+                )
+            })
             .collect();
         assert_eq!(p.spans, spans);
-        let rows: Vec<usize> = p.slot_src.iter().filter(|&&x| x >= 0).map(|&x| x as usize).collect();
+        let rows: Vec<usize> = p
+            .slot_src
+            .iter()
+            .filter(|&&x| x >= 0)
+            .map(|&x| x as usize)
+            .collect();
         assert_eq!(rows, us("tile_partition_indices"));
         assert_eq!(p.region_ks(0.5), us("topk")[..2].to_vec());
         assert_eq!(crate::rt::vsa::topk_for(1.0 - 0.1, 37), us("topk")[2]);

@@ -503,7 +503,11 @@ mod tests {
         let contract = H3InferenceContract::fasth3_omni();
         let (v, a) = H3JointSchedule::pdd_plans(&contract).unwrap().unwrap();
         let u32s = |x: &serde_json::Value| -> Vec<u32> {
-            x.as_array().unwrap().iter().map(|b| b.as_u64().unwrap() as u32).collect()
+            x.as_array()
+                .unwrap()
+                .iter()
+                .map(|b| b.as_u64().unwrap() as u32)
+                .collect()
         };
         for (name, plan) in [("video", &v), ("audio", &a)] {
             let m = &fx[name];
@@ -530,13 +534,22 @@ mod tests {
         assert_eq!(v.initial_noise_scale(), joint.video.sigmas[0]);
         // One fused head (rows 3, cols 2) of a 32-head tensor.
         let h = &fx["head"];
-        let input: Vec<f32> = u32s(&h["input_f32"]).into_iter().map(f32::from_bits).collect();
+        let input: Vec<f32> = u32s(&h["input_f32"])
+            .into_iter()
+            .map(f32::from_bits)
+            .collect();
         let step = h["step"].as_u64().unwrap() as usize;
         let (start, _) = v.block(step);
         let fused = pdd_fuse_heads(&input, 32, start, &v.fused_weights(step)).unwrap();
-        let want: Vec<f32> = u32s(&h["fused_f32"]).into_iter().map(f32::from_bits).collect();
+        let want: Vec<f32> = u32s(&h["fused_f32"])
+            .into_iter()
+            .map(f32::from_bits)
+            .collect();
         for (g, w) in fused.iter().zip(&want) {
-            assert!((g - w).abs() <= 1e-6 * w.abs().max(1e-3), "fused head {g} vs {w}");
+            assert!(
+                (g - w).abs() <= 1e-6 * w.abs().max(1e-3),
+                "fused head {g} vs {w}"
+            );
         }
         // Malformed partitions are refused.
         let mut bad = contract.clone();

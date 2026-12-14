@@ -1858,7 +1858,16 @@ pub fn vsa_h3_expand_range_device(
     out_cols: usize,
     ratio: usize,
 ) -> Result<()> {
-    vsa_h3_expand(None, out, rows_logical, len, start, col_off, out_cols, ratio)
+    vsa_h3_expand(
+        None,
+        out,
+        rows_logical,
+        len,
+        start,
+        col_off,
+        out_cols,
+        ratio,
+    )
 }
 
 /// [`vsa_combine_device`]; `round16` combines with H3 upstream's bf16
