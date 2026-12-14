@@ -1032,7 +1032,7 @@ export const MANIFEST_VARIANTS: Record<string, ManifestVariant> = {
       "t2v"
     ],
     "resident_default": true,
-    "recipe_name": "fastwan21-1.3b-dmd3-vsa",
+    "recipe_name": "fastwan21-1.3b-dmd3-dense",
     "trees": [
       "fastwan21-1.3b"
     ],
@@ -1055,7 +1055,7 @@ export const MANIFEST_VARIANTS: Record<string, ManifestVariant> = {
       "t2v"
     ],
     "resident_default": true,
-    "recipe_name": "fastwan21-1.3b-dmd3-vsa-taehv",
+    "recipe_name": "fastwan21-1.3b-dmd3-dense-taehv",
     "trees": [
       "auxiliary/tae/taew2_1.safetensors",
       "fastwan21-1.3b"

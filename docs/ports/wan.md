@@ -39,9 +39,43 @@ median over prompts), run by the `pod.sh` cells `fv-fastwan13-dmd`,
 | Text K/V, text embedding, time modulation | computed once (per denoise, per timestep vector) | `FASTVIDEO_WAN_COND_CACHE=0` |
 | UMT5 prompt disk cache | `wan gen`: `<clip dir>/../text-cache`; CLI: `~/.cache/fastvideo/wan-text` | `--no-text-cache`, `FASTVIDEO_WAN_TEXT_CACHE=off` |
 | Negative prompt | encoded only when a sampler reads it (not for DMD, rCM or guidance 1) | |
+| FastWan attention | dense at every length (`fastwan21-1.3b`, `fastwan21-1.3b-taehv`: `vsa = false` in `families/wan.toml`) | VSA opt-in only, lossy: `FASTVIDEO_VSA=1` / `fv-gpucheck --vsa` (`FASTVIDEO_VSA_SPARSITY`, default 0.8); see "Attention default" below |
 | Sol-Attn | off | `FASTVIDEO_WAN_SOL_ATTN=1` (14B: 10 dense transformer calls and layer 0; 1.3B: layer 0 only) |
 | SF-Wan sampling | block by block through the KV cache (FastVideo's causal DMD), flash attention | `FASTVIDEO_WAN_CAUSAL_AR=0` (whole clip, masked), `FASTVIDEO_WAN_CAUSAL_FLASH=0` (composed reference) |
 | TeaCache / Sol caches | off | `FASTVIDEO_TEACACHE=1`, `FASTVIDEO_WAN_SOL_CACHE=teacache\|easycache\|taylorseer` |
+
+### Attention default: dense; VSA is lossy opt-in (2026-12-13)
+
+FastWan serves **dense attention by default at every length**. The
+`fastwan21-1.3b` and `fastwan21-1.3b-taehv` variants previously defaulted
+to VSA at sparsity 0.8 (`vsa = true`, recipes `fastwan21-1.3b-dmd3-vsa*`);
+they now serve dense (`fastwan21-1.3b-dmd3-dense*`, `FASTVIDEO_VSA=0` in
+the process plan). VSA remains available as an explicit opt-in only
+(`FASTVIDEO_VSA=1`, `fv-gpucheck --vsa`, a VSA checkpoint id with the flag
+set) and is labelled lossy wherever it is offered. No sparsity default
+replaces dense: lowering sparsity is not the fix (below).
+
+Why, measured 2026-12-13 in the fastwan-rs track (RTX 4090, native
+weights, 832x480x81, seed 7; fastwan-rs PR #25 mirrors this change there):
+
+- VSA@0.8 **duplicates subjects**: two trains morphing into each other,
+  2-3 red balls on a morphing table. Dense attention renders one coherent
+  subject in both prompts.
+- It is faithful-but-lossy upstream VSA, not a kernel bug: the CUDA VSA
+  kernel matches the CPU reference at the real grid (rel-L2 0.00227), and
+  an exact-semantics torch VSA oracle duplicates subjects the same way.
+  Gate weights are negligible.
+- Sparsity 0.6 still duplicates; 0.4 fixes the train but not the ball, at
+  dense-level cost. So no sparsity setting is a safe default.
+- Cost of the dense default, fastwan-rs measurements at 81 frames on a
+  4090 (not fastvideo-rs timings): dense about 1.97 s/step against VSA
+  1.12 s/step. The gold latencies for `fastwan21-1.3b*`
+  (`lab/gold/fastwan21-1.3b*.toml`, `docs/perf/tiers.md`) were measured
+  under the old VSA default and are stale for the served default until a
+  dense gold run replaces them.
+
+The historical cells below ran VSA 0.8 as labelled; their numbers stand
+as measurements of that route, not of the current default.
 
 Other fixes in the same pass:
 
@@ -61,8 +95,10 @@ Other fixes in the same pass:
 
 ### FastWan 1.3B: before and after
 
-DMD 3 steps (1000/757/522), 480x832, 81 frames, VSA 0.8, one RTX PRO 6000
-(sm_120). Each cell is warm, medians over the 5 prompts of `prompts-eval.json`.
+DMD 3 steps (1000/757/522), 480x832, 81 frames, VSA 0.8 (the default at
+the time; dense since 2026-12-13, see "Attention default" above), one
+RTX PRO 6000 (sm_120). Each cell is warm, medians over the 5 prompts of
+`prompts-eval.json`.
 Times are in seconds. LPIPS(alex) is the median over prompts of each clip's
 mean against the reference cell's clip.
 

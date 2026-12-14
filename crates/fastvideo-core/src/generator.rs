@@ -215,7 +215,8 @@ impl VideoGenerator {
             if !vsa_on {
                 return Err(FastVideoError::Message(
                     "VSA checkpoint detected: set FASTVIDEO_VSA=1 to enable block-sparse \
-                     attention (in-tree), or use a dense Wan model id."
+                     attention (in-tree; lossy opt-in: VSA@0.8 duplicates subjects at \
+                     81 frames), or use a dense Wan model id (the default)."
                         .into(),
                 ));
             }
@@ -223,7 +224,7 @@ impl VideoGenerator {
             // self-attention (rt::vsa, gated on the checkpoint's
             // to_gate_compress). FASTVIDEO_SDPA=sparse, the host-only window
             // prototype that routed every attention, is retired (ADR-0015).
-            eprintln!("info: VSA id → video sparse attention in self-attention (FASTVIDEO_VSA=1)");
+            eprintln!("info: VSA id → video sparse attention in self-attention (FASTVIDEO_VSA=1, lossy opt-in)");
         }
         fastvideo_cudarc::resolve_device(&self.device)
             .map_err(|e| FastVideoError::Message(e.to_string()))?;
