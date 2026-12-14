@@ -2932,6 +2932,53 @@ impl DeviceLayout {
     }
 }
 
+/// The `pdd_steps`-wide output projections of a PDD transformer
+/// (`PDDReplicatedLinear`, grid-major rows) on the host, and the fused
+/// `(proj_out, audio_proj_out)` of each schedule step once installed
+/// ([`H3Transformer::install_pdd`]).
+struct PddHeads {
+    steps: usize,
+    video: (Vec<f32>, Vec<f32>),
+    audio: (Vec<f32>, Vec<f32>),
+    fused: Vec<(Linear, Linear)>,
+}
+
+impl PddHeads {
+    /// Read `proj_out` / `audio_proj_out` `[steps * out, hidden]` (+ bias) as
+    /// f32 (the bf16 checkpoint values, exactly).
+    fn load(map: &WeightMap, cfg: &H3TransformerConfig, steps: usize) -> Result<Self> {
+        let read = |prefix: &str, out: usize| -> Result<(Vec<f32>, Vec<f32>)> {
+            let (ws, w) = map.get_f32(&format!("{prefix}.weight"))?;
+            let (bs, b) = map.get_f32(&format!("{prefix}.bias"))?;
+            if ws != [steps * out, cfg.hidden_size] || bs != [steps * out] {
+                return Err(msg(format!(
+                    "h3 dit: {prefix} {ws:?} / bias {bs:?}, expected {steps} PDD heads of [{out}, {}]",
+                    cfg.hidden_size
+                )));
+            }
+            Ok((w, b))
+        };
+        Ok(Self {
+            steps,
+            video: read("proj_out", cfg.video_patch_dim())?,
+            audio: read("audio_proj_out", cfg.audio_in_channels)?,
+            fused: Vec::new(),
+        })
+    }
+
+    /// Head `j` alone, as a placeholder `Linear` (never read by a forward).
+    fn head(&self, audio: bool, j: usize, hidden: usize) -> Result<Linear> {
+        let (w, b) = if audio { &self.audio } else { &self.video };
+        let out = b.len() / self.steps;
+        let mut l = Linear::from_tensors(
+            CudaTensor::from_vec(w[j * out * hidden..(j + 1) * out * hidden].to_vec(), vec![out, hidden])?,
+            Some(CudaTensor::from_vec(b[j * out..(j + 1) * out].to_vec(), vec![out])?),
+        )?;
+        l.set_f32_island();
+        Ok(l)
+    }
+}
+
 pub struct H3Transformer {
     cfg: H3TransformerConfig,
     proj_in: Linear,
@@ -2940,6 +2987,10 @@ pub struct H3Transformer {
     norm_out: CudaTensor,
     proj_out: Linear,
     audio_proj_out: Linear,
+    /// FastH3 Omni: the widened PDD heads and their per-step fusions; the
+    /// forward then reads `fused[step]` instead of `proj_out` /
+    /// `audio_proj_out` (which hold head 0 only as placeholders).
+    pdd: Option<PddHeads>,
     table: AdaLnTable,
     /// `norm_out` modulation `[steps * 2 * 2, hidden]` resident on the device:
     /// row `(2 * step + audio) * 2` is the shift, the next row `1 + scale`.
@@ -3153,6 +3204,45 @@ impl H3Transformer {
             l.set_f32_island();
             l
         };
+        let (proj_out, audio_proj_out, pdd) = match cfg.pdd_steps {
+            None => (
+                island(load_linear(
+                    map,
+                    "proj_out",
+                    cfg.hidden_size,
+                    cfg.video_patch_dim(),
+                    true,
+                    lora,
+                )?),
+                island(load_linear(
+                    map,
+                    "audio_proj_out",
+                    cfg.hidden_size,
+                    cfg.audio_in_channels,
+                    true,
+                    lora,
+                )?),
+                None,
+            ),
+            Some(steps) => {
+                if lora.as_ref().is_some_and(|f| {
+                    ["proj_out.weight", "proj_out.bias", "audio_proj_out.weight", "audio_proj_out.bias"]
+                        .iter()
+                        .any(|k| f.touches(k))
+                }) {
+                    return Err(msg("h3 dit: an adapter on a PDD transformer's heads"));
+                }
+                let heads = PddHeads::load(map, &cfg, steps)?;
+                crate::rt::log::info(format_args!(
+                    "h3 dit: {steps} PDD heads per modality (fused per step at install)"
+                ));
+                (
+                    heads.head(false, 0, cfg.hidden_size)?,
+                    heads.head(true, 0, cfg.hidden_size)?,
+                    Some(heads),
+                )
+            }
+        };
         Ok(Self {
             proj_in: island(load_linear(
                 map,
@@ -3172,22 +3262,9 @@ impl H3Transformer {
             )?),
             blocks,
             norm_out: pinned_weight(map, "norm_out.norm.weight", &[cfg.hidden_size], lora)?,
-            proj_out: island(load_linear(
-                map,
-                "proj_out",
-                cfg.hidden_size,
-                cfg.video_patch_dim(),
-                true,
-                lora,
-            )?),
-            audio_proj_out: island(load_linear(
-                map,
-                "audio_proj_out",
-                cfg.hidden_size,
-                cfg.audio_in_channels,
-                true,
-                lora,
-            )?),
+            proj_out,
+            audio_proj_out,
+            pdd,
             out_mods: pinned(
                 table.out_mods.clone(),
                 vec![table.out_mods.len() / cfg.hidden_size, cfg.hidden_size],
@@ -3206,6 +3283,9 @@ impl H3Transformer {
     /// norm and the AdaLN table (the projections it was built from are not
     /// resident and are not stored).
     pub fn export(&self, w: &mut super::dit_tree::TreeWriter) -> Result<()> {
+        if self.pdd.is_some() {
+            return Err(msg("h3 dit: a PDD transformer is not exported to a tree"));
+        }
         w.linear("proj_in", &self.proj_in)?;
         w.linear("audio_proj_in", &self.audio_proj_in)?;
         w.linear("proj_out", &self.proj_out)?;
@@ -3235,6 +3315,11 @@ impl H3Transformer {
                 cfg.rotary_dim(),
                 cfg.attention_head_dim
             )));
+        }
+        if cfg.pdd_steps.is_some() {
+            return Err(msg(
+                "h3 dit: a pre-quantized tree of a PDD transformer is not supported",
+            ));
         }
         let quant = QuantMode::from_env().map_err(msg)?;
         let table = AdaLnTable::from_tree(&cfg, r, schedule)?;
@@ -3279,6 +3364,7 @@ impl H3Transformer {
                 cfg.hidden_size,
                 cfg.audio_in_channels,
             )?),
+            pdd: None,
             out_mods: pinned(
                 table.out_mods.clone(),
                 vec![table.out_mods.len() / cfg.hidden_size, cfg.hidden_size],
@@ -3290,6 +3376,54 @@ impl H3Transformer {
             quant,
             cfg,
         })
+    }
+
+    /// FastH3 Omni: fuse each schedule step's block of PDD heads
+    /// (`PDDReplicatedLinear._fused_params`: the block's normalised
+    /// integration weights in f32, `einsum` over the heads in f32) into one
+    /// f32-island `proj_out` / `audio_proj_out` per step. Required before a
+    /// forward of a PDD transformer; refused on any other.
+    pub fn install_pdd(
+        &mut self,
+        video: &fastvideo_models::h3::schedule::H3PddPlan,
+        audio: &fastvideo_models::h3::schedule::H3PddPlan,
+    ) -> Result<()> {
+        use fastvideo_models::h3::schedule::pdd_fuse_heads;
+        let hidden = self.cfg.hidden_size;
+        let Some(heads) = self.pdd.as_mut() else {
+            return Err(msg("h3 dit: PDD heads installed on a transformer without pdd_steps"));
+        };
+        if video.weights.len() != heads.steps || audio.weights.len() != heads.steps {
+            return Err(msg(format!(
+                "h3 dit: a {}-interval PDD plan for {} heads",
+                video.weights.len(),
+                heads.steps
+            )));
+        }
+        let fuse = |(w, b): &(Vec<f32>, Vec<f32>), plan: &fastvideo_models::h3::schedule::H3PddPlan, i: usize| -> Result<Linear> {
+            let (start, _) = plan.block(i);
+            let coeffs = plan.fused_weights(i);
+            let fw = pdd_fuse_heads(w, heads.steps, start, &coeffs).map_err(msg)?;
+            let fb = pdd_fuse_heads(b, heads.steps, start, &coeffs).map_err(msg)?;
+            let out = fb.len();
+            let mut l = Linear::from_tensors(
+                CudaTensor::from_vec(fw, vec![out, hidden])?,
+                Some(CudaTensor::from_vec(fb, vec![out])?),
+            )?;
+            l.set_f32_island();
+            Ok(l)
+        };
+        let mut fused = Vec::with_capacity(video.num_steps());
+        for i in 0..video.num_steps() {
+            fused.push((fuse(&heads.video, video, i)?, fuse(&heads.audio, audio, i)?));
+        }
+        heads.fused = fused;
+        Ok(())
+    }
+
+    /// Whether this is a PDD transformer (FastH3 Omni).
+    pub fn is_pdd(&self) -> bool {
+        self.pdd.is_some()
     }
 
     /// Install RTX TeaCache with the run script's parameters. The default
@@ -3797,9 +3931,21 @@ impl H3Transformer {
             proj.forward(&n.mul(&scale)?.add(&shift)?)?
                 .reshape(vec![range.len, proj.out_dim()])
         };
+        let (proj_out, audio_proj_out) = match &self.pdd {
+            None => (&self.proj_out, &self.audio_proj_out),
+            Some(heads) => {
+                let (v, a) = heads.fused.get(step).ok_or_else(|| {
+                    msg(format!(
+                        "h3 dit: no fused PDD heads for step {step} ({} installed)",
+                        heads.fused.len()
+                    ))
+                })?;
+                (v, a)
+            }
+        };
         Ok((
-            head(l.video, false, &self.proj_out)?,
-            head(l.audio, true, &self.audio_proj_out)?,
+            head(l.video, false, proj_out)?,
+            head(l.audio, true, audio_proj_out)?,
         ))
     }
 }

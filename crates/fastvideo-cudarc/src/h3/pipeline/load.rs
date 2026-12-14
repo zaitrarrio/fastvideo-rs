@@ -1317,6 +1317,16 @@ impl H3LoadPlan {
             let branch = WeightMap::open_files(std::slice::from_ref(&ck.branch))?;
             model.attach_vdn(&branch)?;
         }
+        // FastH3 Omni: each step's block of PDD heads, fused for its plan.
+        match H3JointSchedule::pdd_plans(&self.contract).map_err(msg)? {
+            Some((video, audio)) => model.install_pdd(&video, &audio)?,
+            None if model.is_pdd() => {
+                return Err(msg(
+                    "h3: a PDD transformer (pdd_steps) needs its PDD recipe (fasth3-omni-8step)",
+                ))
+            }
+            None => {}
+        }
         // Every target of the merged adapter was applied by the linear loads.
         if let Some(fuse) = lora.as_ref() {
             fuse.finish()?;
