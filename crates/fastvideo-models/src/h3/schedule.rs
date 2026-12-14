@@ -104,7 +104,8 @@ pub fn pdd_shift_delta(a: f64, b: f64, shift: f64, max_t: f64) -> f64 {
     }
     let da = max_t + (shift - 1.0) * a;
     let db = max_t + (shift - 1.0) * b;
-    shift * max_t * max_t * (b - a) / (da * db)
+    // `shift * max_t**2 * (b - a)`: the Python scalar `shift * M²` first.
+    shift * max_t.powi(2) * (b - a) / (da * db)
 }
 
 /// One modality's PDD sampling plan (`build_pdd_sampling_plan`, FastVideo

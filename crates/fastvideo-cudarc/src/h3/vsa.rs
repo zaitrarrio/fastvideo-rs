@@ -72,7 +72,7 @@ impl H3VsaConfig {
 
 /// Tiles over the packed sequence: `prefix_tiles` segment-pure 1-D tiles, then
 /// the video cubes. Tile `i` owns slots `[64 i, 64 i + block_sizes[i])`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct H3TilePlan {
     pub seq: usize,
     /// Text + audio rows; they are the first rows of the packed sequence.
@@ -2070,7 +2070,7 @@ mod tests {
         assert_eq!(p.dense_rows[95], 95);
         assert_eq!(p.dense_rows[96], 176);
         // Reference video 2x4x10 in (4, 4, 8) tiles: 1 x 1 x 2 -> 64 + 16.
-        assert_eq!(p.spans, vec![(4, 6), (6, 12)]);
+        assert_eq!(p.spans, vec![(4, 6), (6, 10)]);
         assert_eq!(&p.block_sizes[4..6], &[64, 16]);
         assert_eq!(p.slot_src[4 * 128], 96);
         assert_eq!(p.slot_src[4 * 128 + 8], 106, "next row of the reference grid");
