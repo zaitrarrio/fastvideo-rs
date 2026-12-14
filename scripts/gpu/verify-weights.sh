@@ -13,7 +13,8 @@
 #                                      wan22-ti2v-5b fastwan22-ti2v-5b wan21-t2v-14b
 #                                      sfwan21-1.3b sana-video-2b-480p
 #                                      mmaudio-44k-v2 fastwan21-1.3b-mmaudio
-#                                      sfwan21-1.3b-mmaudio
+#                                      sfwan21-1.3b-mmaudio musetalk-v15
+#                                      fastwan21-1.3b-musetalk
 #                                      hy15-480-t2v hy15-480-i2v hy15-720-t2v
 #                                      hy15-720-i2v aux text-fp8 dit-prequant upscalers
 #                                      ltx25-ic-lora-ingredients ltx25-ref2v
@@ -147,6 +148,18 @@ needs() {
     # mmaudio-44k-v2, which the sidecar loads.
     fastwan21-1.3b-mmaudio | sfwan21-1.3b-mmaudio)
       echo "$(needs "${1%-mmaudio}") $(needs mmaudio-44k-v2)" ;;
+    # MuseTalk v1.5 lip-sync (scripts/gpu/fetch-musetalk.py): the
+    # converted safetensors the port reads, plus the upstream tree.
+    # DWPose/S3FD are excluded in v1 (caller-supplied face boxes);
+    # fixtures/ holds the lab cell's speech/clip/box files.
+    musetalk-v15)
+      local m=musetalk-v15/safetensors
+      echo ":$m/unet.safetensors :$m/vae.safetensors :$m/whisper.safetensors :$m/bisenet.safetensors musetalk-v15:upstream musetalk-v15:fixtures" ;;
+    # A Wan generation with the MuseTalk dub sidecar
+    # (`wan gen --lipsync <wav>`, the fv-lab tier `musetalk`): the Wan
+    # tree and musetalk-v15, which the sidecar loads.
+    fastwan21-1.3b-musetalk)
+      echo "$(needs fastwan21-1.3b) $(needs musetalk-v15)" ;;
     # SANA-Video 2B 480p Diffusers tree (weights-manifest.tsv sana-video-2b-480p;
     # docs/ports/sana-video.md). vae/ is the Wan 2.1 VAE, byte-identical.
     sana-video-2b-480p)
@@ -247,7 +260,7 @@ needs() {
 }
 
 CELLS=(fasth3-8step fasth3-trim-8step fasth3-trim-8step-nvfp4 fasth3-v2-nvfp4 fasth3-4step-vsa-nvfp4 vdn-h3 vdn-h3-8step h3-base fasth3-4step-vsa fasth3-4step-dense sol-h3 sol-h3-spark h3-ref2va h3-ref2va-turbo ltx25-two-stage ltx23 fastwan21-1.3b
-  wan22-ti2v-5b fastwan22-ti2v-5b wan21-t2v-14b sfwan21-1.3b mmaudio-44k-v2 fastwan21-1.3b-mmaudio sfwan21-1.3b-mmaudio hy15-480-t2v hy15-480-i2v hy15-720-t2v hy15-720-i2v aux text-fp8 dit-prequant upscalers
+  wan22-ti2v-5b fastwan22-ti2v-5b wan21-t2v-14b sfwan21-1.3b mmaudio-44k-v2 fastwan21-1.3b-mmaudio sfwan21-1.3b-mmaudio musetalk-v15 fastwan21-1.3b-musetalk hy15-480-t2v hy15-480-i2v hy15-720-t2v hy15-720-i2v aux text-fp8 dit-prequant upscalers
   ltx25-ic-lora-ingredients ltx25-ref2v ltx25-dev ltx25-extras ltx25-ic-lora-upscaler ltx25-ic-lora-hdr ltx25-lora-slowmo ltx25-int8 ltx25-int4 ltx25-a2v-guided ltx2 longlive-1.3b longlive2-5b longlive2-5b-nvfp4 longlive-plug longlive-rs
   history-forcing-1.3b sana-video-2b-480p wan21-t2v-1.3b wan22-t2v-a14b ltx23-hq lingbot-moe cosmos3-super upsampler-local
   h3-turbo-loras ncii-guard avatar-rs)
