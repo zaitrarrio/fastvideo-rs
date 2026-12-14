@@ -282,7 +282,7 @@ timesteps = [1000, 750, 500, 250]
 id = "fastwan21-1.3b"
 served_names = ["FastVideo/FastWan2.1-T2V-1.3B-Diffusers"]
 resident_default = true
-recipe_name = "fastwan21-1.3b-dmd3-vsa"
+recipe_name = "fastwan21-1.3b-dmd3-dense"
 trees = ["fastwan21-1.3b"]
 
 [variants.gpu]
@@ -337,7 +337,11 @@ negative = "Bright tones, overexposed, static, blurred details, subtitles, style
 preset = "fast_wan_t2v_480p"
 short_edges = [480]
 tae_dir = "${tae}"
-vsa = true
+# Dense attention by default at every length. VSA@0.8 is faithful-but-lossy
+# upstream and duplicates subjects at 81f; it stays explicit opt-in only
+# (FASTVIDEO_VSA=1 / fv-gpucheck --vsa), labelled lossy. See
+# docs/ports/wan.md, "Attention default: dense; VSA is lossy opt-in".
+vsa = false
 weights = "${weights}/fastwan21-1.3b"
 
 [variants.engine.sampler]
@@ -347,7 +351,7 @@ steps = 3
 [[variants]]
 id = "fastwan21-1.3b-taehv"
 resident_default = true
-recipe_name = "fastwan21-1.3b-dmd3-vsa-taehv"
+recipe_name = "fastwan21-1.3b-dmd3-dense-taehv"
 trees = ["auxiliary/tae/taew2_1.safetensors", "fastwan21-1.3b"]
 
 [variants.gpu]
@@ -402,7 +406,11 @@ negative = "Bright tones, overexposed, static, blurred details, subtitles, style
 preset = "fast_wan_t2v_480p"
 short_edges = [480]
 tae_dir = "${tae}"
-vsa = true
+# Dense attention by default at every length. VSA@0.8 is faithful-but-lossy
+# upstream and duplicates subjects at 81f; it stays explicit opt-in only
+# (FASTVIDEO_VSA=1 / fv-gpucheck --vsa), labelled lossy. See
+# docs/ports/wan.md, "Attention default: dense; VSA is lossy opt-in".
+vsa = false
 weights = "${weights}/fastwan21-1.3b"
 
 [variants.engine.sampler]

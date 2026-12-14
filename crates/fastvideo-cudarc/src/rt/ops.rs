@@ -205,6 +205,209 @@ pub fn lincomb_device(terms: &[(f32, &CudaSlice<f32>)]) -> Result<CudaSlice<f32>
     Ok(acc)
 }
 
+/// One conditioned run of token rows for the in-place LTX latent step: rows
+/// `start..start + len` run at timestep `mask·σ` and blend toward the clean
+/// rows `clean_row..clean_row + len` of the concatenated clean latent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LtxCondSegment {
+    pub start: usize,
+    pub len: usize,
+    pub mask: f32,
+    pub clean_row: usize,
+}
+
+/// Which LTX sampler update [`ltx_latent_step_inplace_device`] (and its host
+/// twin [`host::ltx_latent_step_inplace`]) runs; the kernel's `mode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LtxStepMode {
+    /// Euler from the velocity (`euler_update_cond`).
+    Euler = 0,
+    /// Euler through a given `x0` (`euler_from_x0`, the guided tail).
+    EulerFromX0 = 1,
+    /// Ancestral terminal step: store the blended `x0`.
+    AncestralTerminal = 2,
+    /// Ancestral with `eta ≤ 0`: store the stepped mix, no second blend.
+    AncestralNoNoise = 3,
+    /// Ancestral with `eta > 0`: noise mix, blended again, stored.
+    AncestralNoise = 4,
+}
+
+/// The scalars of one in-place LTX latent step. The arithmetic is
+/// `fastvideo_models::ltx2::schedule::ltx_euler_step_ref` /
+/// `ltx_ancestral_step_ref` / `ltx_euler_from_x0_ref` element for element.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LtxStepParams {
+    pub mode: LtxStepMode,
+    pub sigma: f32,
+    pub sigma_next: f32,
+    /// The latent state is bf16 between updates (LTX-2.5): every store in
+    /// the reference chain rounds to bf16. Without it the stores are the
+    /// identity (the f32 lines).
+    pub bf16_state: bool,
+    /// `ancestral_coeffs_f32` as `(sample, denoised, factor, noise)`;
+    /// zeros outside the ancestral modes.
+    pub coeffs: [f32; 4],
+}
+
+impl LtxStepParams {
+    pub fn euler(sigma: f32, sigma_next: f32, bf16_state: bool) -> Self {
+        Self {
+            mode: LtxStepMode::Euler,
+            sigma,
+            sigma_next,
+            bf16_state,
+            coeffs: [0.0; 4],
+        }
+    }
+
+    pub fn euler_from_x0(sigma: f32, sigma_next: f32, bf16_state: bool) -> Self {
+        Self {
+            mode: LtxStepMode::EulerFromX0,
+            ..Self::euler(sigma, sigma_next, bf16_state)
+        }
+    }
+
+    /// The ancestral step at `sigma → sigma_next`; the second return is
+    /// whether a noise draw is read (`eta > 0` on a non-terminal step).
+    pub fn ancestral(
+        sigma: f32,
+        sigma_next: f32,
+        eta: f32,
+        s_noise: f32,
+        bf16_state: bool,
+    ) -> (Self, bool) {
+        let coeffs =
+            fastvideo_models::ltx2::schedule::ancestral_coeffs_f32(sigma, sigma_next, eta, s_noise);
+        let (mode, coeffs, needs_noise) = match coeffs {
+            None => (LtxStepMode::AncestralTerminal, [0.0; 4], false),
+            Some(c) if eta <= 0.0 => (
+                LtxStepMode::AncestralNoNoise,
+                [c.sample, c.denoised, c.factor, c.noise],
+                false,
+            ),
+            Some(c) => (
+                LtxStepMode::AncestralNoise,
+                [c.sample, c.denoised, c.factor, c.noise],
+                true,
+            ),
+        };
+        (
+            Self {
+                mode,
+                sigma,
+                sigma_next,
+                bf16_state,
+                coeffs,
+            },
+            needs_noise,
+        )
+    }
+}
+
+/// A device operand of the in-place LTX step, in its stored dtype.
+#[cfg(feature = "cuda")]
+pub enum LtxOperand<'a> {
+    F32(&'a CudaSlice<f32>),
+    Bf16(&'a CudaSlice<half::bf16>),
+}
+
+/// The latent buffer being updated, in its stored dtype.
+#[cfg(feature = "cuda")]
+pub enum LtxOperandMut<'a> {
+    F32(&'a mut CudaSlice<f32>),
+    Bf16(&'a mut CudaSlice<half::bf16>),
+}
+
+#[cfg(feature = "cuda")]
+impl LtxOperand<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::F32(s) => s.len(),
+            Self::Bf16(s) => s.len(),
+        }
+    }
+    fn ptr(&self) -> u64 {
+        match self {
+            Self::F32(s) => super::quant::ptr(s),
+            Self::Bf16(s) => super::quant::ptr(s),
+        }
+    }
+    fn is16(&self) -> i32 {
+        i32::from(matches!(self, Self::Bf16(_)))
+    }
+}
+
+#[cfg(feature = "cuda")]
+impl LtxOperandMut<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::F32(s) => s.len(),
+            Self::Bf16(s) => s.len(),
+        }
+    }
+    fn ptr(&mut self) -> u64 {
+        match self {
+            Self::F32(s) => super::quant::ptr_mut(s),
+            Self::Bf16(s) => super::quant::ptr_mut(s),
+        }
+    }
+    fn is16(&self) -> i32 {
+        i32::from(matches!(self, Self::Bf16(_)))
+    }
+}
+
+/// One LTX sampler update fused into a single pass over the latent buffer
+/// `x` itself (`ltx_latent_step_inplace`): no latent allocation, the
+/// velocity / noise / clean operands read in their stored dtype.
+/// `segments` is the device segment table (`[start, len, mask, clean_row]`
+/// f32 quadruples, sorted and disjoint) over token rows of `width`
+/// elements, `clean` the concatenated clean latents in segment order;
+/// both are read only when `n_segments > 0`. `noise` is read only in
+/// [`LtxStepMode::AncestralNoise`]. Absent operands bind `v` as a
+/// placeholder pointer the kernel never dereferences. Host twin:
+/// [`host::ltx_latent_step_inplace`].
+#[cfg(feature = "cuda")]
+#[allow(clippy::too_many_arguments)]
+pub fn ltx_latent_step_inplace_device(
+    x: LtxOperandMut<'_>,
+    v: LtxOperand<'_>,
+    noise: Option<LtxOperand<'_>>,
+    clean: Option<LtxOperand<'_>>,
+    segments: Option<&CudaSlice<f32>>,
+    n_segments: usize,
+    width: usize,
+    params: LtxStepParams,
+) -> Result<()> {
+    let n = x.len();
+    check(
+        "ltx_latent_step_inplace",
+        v.len() == n
+            && width > 0
+            && n % width == 0
+            && noise.as_ref().is_none_or(|t| t.len() == n)
+            && (n_segments == 0
+                || (clean.is_some() && segments.is_some_and(|s| s.len() >= 4 * n_segments))),
+    )?;
+    let dev = ctx()?;
+    let mut x = x;
+    let (x_p, x16) = (x.ptr(), x.is16());
+    let (v_p, v16) = (v.ptr(), v.is16());
+    let (noise_p, noise16) = noise.as_ref().map_or((v_p, v16), |t| (t.ptr(), t.is16()));
+    let (clean_p, clean16) = clean.as_ref().map_or((v_p, v16), |t| (t.ptr(), t.is16()));
+    // The segment table binds `v`'s pointer when there are no segments;
+    // the kernel's segment loop then runs zero times.
+    let seg_p = segments.map_or(v_p, |s| super::quant::ptr(s));
+    let (n_i, width_i, nseg_i) = (n as i64, width as i64, n_segments as i64);
+    let (mode, bf16_state) = (params.mode as i32, i32::from(params.bf16_state));
+    let (sigma, sigma_next) = (params.sigma, params.sigma_next);
+    let [c_sample, c_denoised, c_factor, c_noise] = params.coeffs;
+    launch!(dev.stream, &dev.kernels.ltx_latent_step_inplace, cfg_n(n);
+        &x_p, &v_p, &noise_p, &clean_p, &seg_p, &n_i, &width_i, &nseg_i,
+        &mode, &bf16_state, &x16, &v16, &noise16, &clean16,
+        &sigma, &sigma_next, &c_sample, &c_denoised, &c_factor, &c_noise)
+    .map_err(err)
+}
+
 #[cfg(feature = "cuda")]
 pub fn bcast_binary_device(
     big: &CudaSlice<f32>,
@@ -1653,6 +1856,94 @@ pub mod host {
     /// Host oracle for bf16 storage: each f32 is rounded with `half::bf16` and widened back.
     pub fn quantize_bf16(x: &[f32]) -> Vec<f32> {
         map1(x, |v| half::bf16::from_f32(v).to_f32())
+    }
+
+    /// Twin of `ltx_latent_step_inplace`: one LTX sampler update in place
+    /// over `x` (token rows of `width`), the arithmetic of
+    /// `fastvideo_models::ltx2::schedule::ltx_euler_step_ref` /
+    /// `ltx_ancestral_step_ref` / `ltx_euler_from_x0_ref` element for
+    /// element. `clean` holds the segments' clean latents concatenated in
+    /// segment order; it is read only on conditioned rows, `noise` only in
+    /// [`super::LtxStepMode::AncestralNoise`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn ltx_latent_step_inplace(
+        x: &mut [f32],
+        v: &[f32],
+        noise: Option<&[f32]>,
+        clean: Option<&[f32]>,
+        segments: &[super::LtxCondSegment],
+        width: usize,
+        params: super::LtxStepParams,
+    ) {
+        use super::LtxStepMode;
+        use fastvideo_models::ltx2::schedule::bf16_round;
+        let store = |y: f32| if params.bf16_state { bf16_round(y) } else { y };
+        let post = |y: f32, mask: f32, clean: f32| {
+            if mask == 0.0 {
+                clean
+            } else {
+                mask * y + (1.0 - mask) * clean
+            }
+        };
+        let (sigma, sigma_next) = (params.sigma, params.sigma_next);
+        let [c_sample, c_denoised, c_factor, c_noise] = params.coeffs;
+        x.par_chunks_mut(width.max(1))
+            .enumerate()
+            .for_each(|(row, xs)| {
+                let seg = segments
+                    .iter()
+                    .find(|s| row >= s.start && row < s.start + s.len);
+                for (col, slot) in xs.iter_mut().enumerate() {
+                    let i = row * width + col;
+                    let cond = seg.map(|s| {
+                        (
+                            s.mask,
+                            clean.expect("conditioned step needs clean latents")
+                                [(s.clean_row + (row - s.start)) * width + col],
+                        )
+                    });
+                    let x = store(*slot);
+                    *slot = match params.mode {
+                        LtxStepMode::EulerFromX0 => {
+                            let vp = store((x - v[i]) / sigma);
+                            store(x + vp * (sigma_next - sigma))
+                        }
+                        LtxStepMode::Euler if !params.bf16_state && cond.is_none() => {
+                            x + v[i] * (sigma_next - sigma)
+                        }
+                        mode => {
+                            let vv = store(v[i]);
+                            let coeff = cond.map_or(sigma, |(mask, _)| mask * sigma);
+                            let mut x0 = store(x - coeff * vv);
+                            if let Some((mask, clean)) = cond {
+                                x0 = post(x0, mask, clean);
+                            }
+                            match mode {
+                                LtxStepMode::Euler => {
+                                    let x0 = store(x0);
+                                    let vp = store((x - x0) / sigma);
+                                    store(x + vp * (sigma_next - sigma))
+                                }
+                                LtxStepMode::AncestralTerminal => store(x0),
+                                LtxStepMode::AncestralNoNoise => {
+                                    store(c_sample * x + c_denoised * x0)
+                                }
+                                LtxStepMode::AncestralNoise => {
+                                    let eps = store(noise.expect("ancestral noise draw")[i]);
+                                    let mixed =
+                                        c_factor * (c_sample * x + c_denoised * x0) + eps * c_noise;
+                                    let mixed = match cond {
+                                        Some((mask, clean)) => post(mixed, mask, clean),
+                                        None => mixed,
+                                    };
+                                    store(mixed)
+                                }
+                                LtxStepMode::EulerFromX0 => unreachable!("handled above"),
+                            }
+                        }
+                    };
+                }
+            });
     }
 
     /// Twin of `quant_linear_epilogue`: `y` (bf16 values) `+ bias[i % width]`

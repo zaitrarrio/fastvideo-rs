@@ -29,7 +29,7 @@ use crate::native::Native;
 
 /// The gold files this binary was built with (`lab/gold/*.toml`, one per
 /// variant; `embedded_list_is_the_directory` holds it to the directory).
-pub const EMBEDDED_GOLD: [(&str, &str); 35] = [
+pub const EMBEDDED_GOLD: [(&str, &str); 36] = [
     (
         "lab/gold/fasth3-4step-vsa-480p-taeh3.toml",
         include_str!("../../../lab/gold/fasth3-4step-vsa-480p-taeh3.toml"),
@@ -133,6 +133,10 @@ pub const EMBEDDED_GOLD: [(&str, &str); 35] = [
     (
         "lab/gold/ltx25-distill-dense.toml",
         include_str!("../../../lab/gold/ltx25-distill-dense.toml"),
+    ),
+    (
+        "lab/gold/ltx25-distill-inplace.toml",
+        include_str!("../../../lab/gold/ltx25-distill-inplace.toml"),
     ),
     (
         "lab/gold/ltx25-distill-sol-nvfp4-taehv.toml",

@@ -78,7 +78,7 @@ exit=2
 --- stdout
 model=FastVideo/Wan2.1-VSA-T2V-14B-720P-Diffusers preset=wan_t2v_14b sampling=unipc backend=cudarc tiny=false device=cpu 1280x720 frames=81 steps=50 shift=5
 --- stderr (last line)
-VSA checkpoint detected: set FASTVIDEO_VSA=1 to enable block-sparse attention (in-tree), or use a dense Wan model id.
+VSA checkpoint detected: set FASTVIDEO_VSA=1 to enable block-sparse attention (in-tree; lossy opt-in: VSA@0.8 duplicates subjects at 81 frames), or use a dense Wan model id (the default).
 
 ### schedule --model FastVideo/Wan2.1-VSA-T2V-14B-720P-Diffusers
 exit=0

@@ -210,6 +210,7 @@ impl Ltx2Model {
             // The dev DiT switches between its base (stage 1) and the fused
             // distilled LoRA (stage 2) per request: one device copy.
             lora_base_host: recipe.a2v == LtxA2v::Guided,
+            in_place: recipe.in_place,
         };
         obs("ltx2_pipeline");
         let pipe = Ltx2Pipeline::load(&paths, &cfg, &options)

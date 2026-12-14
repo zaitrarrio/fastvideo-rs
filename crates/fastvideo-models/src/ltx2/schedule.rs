@@ -426,6 +426,141 @@ pub fn ltx_core_ancestral_step(
     }
 }
 
+/// The conditioning of one latent token for the in-place step references
+/// below: its denoise `mask` (`1 − strength`; the token's timestep is
+/// `mask·σ`) and the clean latent it is blended toward
+/// (`post_process_latent`). `None` is an unconditioned token.
+pub type LtxStepCond = Option<(f32, f32)>;
+
+/// `X0Model` + `post_process_latent` for one token, as the pipeline's
+/// `StageConditioning::x0` / `::post` compute them, with the state's stores:
+/// `x0 = x − (mask·σ)·v` on a conditioned token (`x − σ·v` elsewhere),
+/// stored, then `mask·x0 + (1 − mask)·clean` (the clean latent itself at
+/// mask 0). `store_post` is the Euler loop's extra store after the blend;
+/// the ancestral loop blends without storing (its terminal / final store
+/// rounds the blend instead). With `bf16_state` every store is a bf16
+/// rounding; without, the stores are the identity (the f32 lines).
+fn ltx_x0_post(
+    x: f32,
+    v: f32,
+    cond: LtxStepCond,
+    sigma: f32,
+    bf16_state: bool,
+    store_post: bool,
+) -> f32 {
+    let store = |y: f32| if bf16_state { bf16_round(y) } else { y };
+    let coeff = match cond {
+        Some((mask, _)) => mask * sigma,
+        None => sigma,
+    };
+    let x0 = store(x - coeff * v);
+    let post = match cond {
+        Some((mask, clean)) => {
+            if mask == 0.0 {
+                clean
+            } else {
+                mask * x0 + (1.0 - mask) * clean
+            }
+        }
+        None => x0,
+    };
+    if store_post {
+        store(post)
+    } else {
+        post
+    }
+}
+
+/// Host reference of the in-place Euler update (`euler_update_cond` fused
+/// into one pass over the latent buffer), element-wise: the velocity is
+/// stored, `x0` is taken at the token's timestep and blended with the clean
+/// latent and stored ([`ltx_x0_post`]), turned back into
+/// `v' = store((x − x0)/σ)` and applied as `store(x + v'·(σ' − σ))`.
+/// Unconditioned in a bf16 state this is [`ltx_core_euler_step`]; in an f32
+/// state with no conditioning it is the plain `x + (σ' − σ)·v`.
+pub fn ltx_euler_step_ref(
+    sample: f32,
+    velocity: f32,
+    cond: LtxStepCond,
+    sigma: f32,
+    sigma_next: f32,
+    bf16_state: bool,
+) -> f32 {
+    let store = |y: f32| if bf16_state { bf16_round(y) } else { y };
+    let x = store(sample);
+    let v = store(velocity);
+    if !bf16_state && cond.is_none() {
+        // The f32 lines skip the x0 round trip when nothing blends
+        // (`euler_update`): in f32 it is not the identity bit for bit.
+        return x + v * (sigma_next - sigma);
+    }
+    let x0 = ltx_x0_post(x, v, cond, sigma, bf16_state, true);
+    let v = store((x - x0) / sigma);
+    store(x + v * (sigma_next - sigma))
+}
+
+/// Host reference of the in-place Euler step through a given `x0`
+/// (`euler_from_x0`, the guided loop's update after its combine and blend):
+/// `v' = store((x − x0)/σ)`, then `store(x + v'·(σ' − σ))`.
+pub fn ltx_euler_from_x0_ref(
+    sample: f32,
+    x0: f32,
+    sigma: f32,
+    sigma_next: f32,
+    bf16_state: bool,
+) -> f32 {
+    let store = |y: f32| if bf16_state { bf16_round(y) } else { y };
+    let x = store(sample);
+    let v = store((x - x0) / sigma);
+    store(x + v * (sigma_next - sigma))
+}
+
+/// Host reference of the in-place ancestral update
+/// (`ancestral_update_cond` fused into one pass), element-wise: `x0` at the
+/// token's timestep, blended with the clean latent *without* a store
+/// ([`ltx_x0_post`]); the terminal step stores that blend; otherwise
+/// `stepped = sample·x + denoised·x0` ([`ancestral_coeffs_f32`]), stored
+/// as-is when `eta ≤ 0` (no second blend), else
+/// `factor·stepped + noise·ε` blended with the clean latent again and
+/// stored. Unconditioned in a bf16 state this is
+/// [`ltx_core_ancestral_step`].
+#[allow(clippy::too_many_arguments)]
+pub fn ltx_ancestral_step_ref(
+    sample: f32,
+    velocity: f32,
+    noise: f32,
+    cond: LtxStepCond,
+    sigma: f32,
+    sigma_next: f32,
+    eta: f32,
+    s_noise: f32,
+    bf16_state: bool,
+) -> f32 {
+    let store = |y: f32| if bf16_state { bf16_round(y) } else { y };
+    let x = store(sample);
+    let v = store(velocity);
+    let x0 = ltx_x0_post(x, v, cond, sigma, bf16_state, false);
+    let Some(c) = ancestral_coeffs_f32(sigma, sigma_next, eta, s_noise) else {
+        return store(x0);
+    };
+    let stepped = c.sample * x + c.denoised * x0;
+    if eta <= 0.0 {
+        return store(stepped);
+    }
+    let out = c.factor * stepped + store(noise) * c.noise;
+    let post = match cond {
+        Some((mask, clean)) => {
+            if mask == 0.0 {
+                clean
+            } else {
+                mask * out + (1.0 - mask) * clean
+            }
+        }
+        None => out,
+    };
+    store(post)
+}
+
 /// Lexicographic combinations of `items` taken `k` at a time (no itertools).
 fn combinations(items: &[usize], k: usize) -> Vec<Vec<usize>> {
     if k == 0 {
@@ -725,6 +860,93 @@ mod tests {
         assert_eq!(
             ltx_core_ancestral_step(x, v, 0.5, 0.421875, 0.0, 1.0, 1.0),
             bf16_round(bf16_round(x) - bf16_round(v) * 0.421875)
+        );
+    }
+
+    /// The in-place references are the existing host references on
+    /// unconditioned tokens, element for element (bit for bit), over a grid
+    /// that includes values needing every bf16 rounding in the chain.
+    #[test]
+    fn inplace_refs_match_unconditioned_references() {
+        let xs = [-3.7_f32, -0.3141, 0.0, 0.123_456, 1.2345, 17.31];
+        let vs = [-2.3456_f32, -0.001, 0.5, 0.9876, 4.2];
+        let sigmas = [(1.0_f32, 0.909375_f32), (0.909375, 0.725), (0.421875, 0.0)];
+        for &x in &xs {
+            for &v in &vs {
+                for &(s, n) in &sigmas {
+                    assert_eq!(
+                        ltx_euler_step_ref(x, v, None, s, n, true).to_bits(),
+                        ltx_core_euler_step(x, v, s, n).to_bits(),
+                        "euler x={x} v={v} {s}->{n}"
+                    );
+                    assert_eq!(
+                        ltx_ancestral_step_ref(x, v, 0.3141, None, s, n, 1.0, 1.0, true).to_bits(),
+                        ltx_core_ancestral_step(x, v, 0.3141, s, n, 1.0, 1.0).to_bits(),
+                        "ancestral x={x} v={v} {s}->{n}"
+                    );
+                    // f32 state, unconditioned Euler: the plain update.
+                    assert_eq!(
+                        ltx_euler_step_ref(x, v, None, s, n, false).to_bits(),
+                        (x + v * (n - s)).to_bits(),
+                        "euler f32 x={x} v={v} {s}->{n}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Conditioned tokens: per-token timestep, the clean blend and where
+    /// the stores fall (Euler stores the blend, ancestral does not until
+    /// its final store; `eta ≤ 0` skips the second blend entirely).
+    #[test]
+    fn inplace_refs_conditioned_semantics() {
+        let (x, v, clean) = (0.3141_f32, -1.2345_f32, 2.5_f32);
+        let (s, n) = (0.909375_f32, 0.725_f32);
+        // Euler, mask 0.5, bf16: x0 at mask·σ, blend stored, back through v'.
+        let x0 = bf16_round(bf16_round(x) - (0.5 * s) * bf16_round(v));
+        let post = bf16_round(0.5 * x0 + (1.0 - 0.5) * clean);
+        let vp = bf16_round((bf16_round(x) - post) / s);
+        assert_eq!(
+            ltx_euler_step_ref(x, v, Some((0.5, clean)), s, n, true),
+            bf16_round(bf16_round(x) + vp * (n - s))
+        );
+        // Euler, mask 0: x0 is the clean latent, so the step is through it.
+        let vp = bf16_round((bf16_round(x) - clean) / s);
+        assert_eq!(
+            ltx_euler_step_ref(x, v, Some((0.0, clean)), s, n, true),
+            bf16_round(bf16_round(x) + vp * (n - s))
+        );
+        // Euler, mask 0, f32: no stores anywhere.
+        let vp = (x - clean) / s;
+        assert_eq!(
+            ltx_euler_step_ref(x, v, Some((0.0, clean)), s, n, false),
+            x + vp * (n - s)
+        );
+        // Ancestral terminal, mask 0.5: the blend is stored only at the end
+        // (the x0 store still happens before the blend).
+        let post = 0.5 * x0 + (1.0 - 0.5) * clean;
+        assert_eq!(
+            ltx_ancestral_step_ref(x, v, 0.5, Some((0.5, clean)), 0.421875, 0.0, 1.0, 1.0, true),
+            bf16_round(
+                0.5 * bf16_round(bf16_round(x) - (0.5 * 0.421875) * bf16_round(v))
+                    + (1.0 - 0.5) * clean
+            )
+        );
+        // Ancestral eta = 0: stepped from the unstored blend, no post blend.
+        let c = ancestral_coeffs_f32(s, n, 0.0, 1.0).unwrap();
+        assert_eq!(
+            ltx_ancestral_step_ref(x, v, 0.5, Some((0.5, clean)), s, n, 0.0, 1.0, true),
+            bf16_round(c.sample * bf16_round(x) + c.denoised * post)
+        );
+        // Ancestral eta > 0, mask 0: the second blend pins the token clean.
+        assert_eq!(
+            ltx_ancestral_step_ref(x, v, 0.5, Some((0.0, clean)), s, n, 1.0, 1.0, true),
+            bf16_round(clean)
+        );
+        // From-x0 is the Euler tail.
+        assert_eq!(
+            ltx_euler_from_x0_ref(x, post, s, n, true),
+            bf16_round(bf16_round(x) + bf16_round((bf16_round(x) - post) / s) * (n - s))
         );
     }
 }

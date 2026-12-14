@@ -194,6 +194,12 @@ pub struct Ltx2Recipe {
     /// (docs/perf/sage-attention.md, Phase 3: 1080p denoise 1.15x).
     #[serde(default)]
     pub sage_attention: bool,
+    /// In-place latent updates (`PipelineOptions::in_place`): each denoise
+    /// step is one fused pass over the latent buffer instead of the
+    /// allocating update chain, same arithmetic. Set on
+    /// `ltx25-distill-inplace` only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_place: bool,
 }
 
 /// How an LTX-2.5 model serves audio-to-video.
@@ -267,7 +273,10 @@ pub struct WanRecipe {
     pub weights: PathBuf,
     pub sampler: WanSampler,
     pub flow_shift: f64,
-    /// Video sparse attention (`FASTVIDEO_VSA=1`, process-wide).
+    /// Video sparse attention (`FASTVIDEO_VSA=1`, process-wide). Lossy
+    /// opt-in only, never a variant default: VSA@0.8 duplicates subjects
+    /// at 81 frames (docs/ports/wan.md, "Attention default"). FastWan
+    /// serves dense at every length.
     pub vsa: bool,
     pub decoder: WanDecoder,
     /// Default `(width, height, frames, fps)`.
@@ -756,7 +765,7 @@ impl CudaModel {
                     WanSampler::Dmd { steps } => format!(
                         "{} DMD {steps}-step{}, {} decode",
                         r.preset,
-                        if r.vsa { ", VSA" } else { "" },
+                        if r.vsa { ", VSA (lossy, opt-in)" } else { ", dense attention" },
                         r.decoder.env_value()
                     ),
                     WanSampler::Unipc { steps, guidance } => format!(
@@ -1448,7 +1457,28 @@ mod tests {
             .filter(|m| matches!(&m.recipe, CudaRecipe::Ltx2(r) if r.sage_attention))
             .map(|m| m.id.as_str())
             .collect();
-        assert_eq!(on, ["ltx25-distill-dense"]);
+        // The dense recipe and its in-place twin; the tier alias stays dense.
+        assert_eq!(on, ["ltx25-distill-dense", "ltx25-distill-inplace"]);
+        assert_eq!(
+            find(&cat, "ltx-pro").unwrap().id.as_str(),
+            "ltx25-distill-dense"
+        );
+    }
+
+    #[test]
+    fn in_place_is_the_inplace_variant_only() {
+        let cat = catalog(&WeightLayout::default()).unwrap();
+        let on: Vec<&str> = cat
+            .iter()
+            .filter(|m| matches!(&m.recipe, CudaRecipe::Ltx2(r) if r.in_place))
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(on, ["ltx25-distill-inplace"]);
+        // Untiered and not resident by default: `ltx-pro` stays the dense
+        // variant, and the twin loads only when asked for by id.
+        let m = find(&cat, "ltx25-distill-inplace").unwrap();
+        assert!(m.caps().tier.is_none());
+        assert!(!m.caps().resident);
         assert_eq!(
             find(&cat, "ltx-pro").unwrap().id.as_str(),
             "ltx25-distill-dense"
@@ -1494,6 +1524,17 @@ mod tests {
         assert_eq!(r("fastwan21-1.3b").steps, Some(3));
         assert_eq!(r("fastwan21-1.3b").vae, "full");
         assert_eq!(r("fastwan21-1.3b-taehv").vae, "taehv");
+        // FastWan serves dense attention by default at every length; VSA
+        // is lossy opt-in only (it duplicates subjects at 81 frames:
+        // docs/ports/wan.md, "Attention default"). Pin both variants so
+        // the family file cannot silently re-default to VSA.
+        assert_eq!(r("fastwan21-1.3b").attention, "dense");
+        assert_eq!(r("fastwan21-1.3b").name, "fastwan21-1.3b-dmd3-dense");
+        assert_eq!(r("fastwan21-1.3b-taehv").attention, "dense");
+        assert_eq!(
+            r("fastwan21-1.3b-taehv").name,
+            "fastwan21-1.3b-dmd3-dense-taehv"
+        );
         assert_eq!(r("wan22-ti2v-5b").steps, Some(50));
         // Every named profile is a builtin and runs the model's recipe.
         for m in &cat {
@@ -2262,11 +2303,14 @@ mod tests {
         assert_eq!(p.profile.as_deref(), Some("h3/fasth3_4step_vsa"));
         // NVFP4 is load-time: the LTX draft needs its own process.
         assert!(ProcessPlan::for_models(&pick(&["ltx-turbo", "ltx-draft"])).is_err());
-        // FastWan's VSA flag is process-wide; the TI2V-5B recipe runs without it.
+        // FastWan serves dense by default (VSA is lossy opt-in only), so
+        // its process-wide flag is off and it shares a process with the
+        // dense TI2V-5B tiers.
         let p =
             ProcessPlan::for_models(&pick(&["fastwan21-1.3b", "fastwan21-1.3b-taehv"])).unwrap();
-        assert_eq!(p.env.get("FASTVIDEO_VSA").map(String::as_str), Some("1"));
-        assert!(ProcessPlan::for_models(&pick(&["fastwan21-1.3b", "wan-max"])).is_err());
+        assert_eq!(p.env.get("FASTVIDEO_VSA").map(String::as_str), Some("0"));
+        let p = ProcessPlan::for_models(&pick(&["fastwan21-1.3b", "wan-max"])).unwrap();
+        assert_eq!(p.env.get("FASTVIDEO_VSA").map(String::as_str), Some("0"));
         // The 5B tiers (FastWan2.2 FullAttn has no VSA) share one process.
         let p = ProcessPlan::for_models(&pick(&["wan-max", "wan-turbo", "wan-draft"])).unwrap();
         assert_eq!(p.env.get("FASTVIDEO_VSA").map(String::as_str), Some("0"));

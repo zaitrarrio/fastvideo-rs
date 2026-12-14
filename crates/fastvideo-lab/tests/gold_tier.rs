@@ -264,7 +264,7 @@ fn every_gold_arm_reads_trees_on_the_volume_or_in_r2() {
         );
     }
     assert_eq!(pending.len(), PENDING_R2.len(), "{pending:?}");
-    assert_eq!(plan.arms.len(), 35, "every gold variant runs (one of them, history-forcing-1.3b, skipped at its gate until its tree is published)");
+    assert_eq!(plan.arms.len(), 36, "every gold variant runs (one of them, history-forcing-1.3b, skipped at its gate until its tree is published)");
     // The R2-only arms the volume tier skipped now fetch (ADR-0023 §3). Since
     // the 2026-11-24 fill (docs/ops/runpod-volumes.md §0b) the H3 arms
     // (fasth3-8step-dense, vdn-h3, h3-larry-turbo, fasth3-trim-nvfp4) read

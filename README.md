@@ -26,7 +26,7 @@ weights volume). Mac/CI stay on CPU (cudarc without `--features cuda` /
 | Fun InP | supported (1.3B arch + `--image` I2V pack path) |
 | Candle / Luminal | **frozen** |
 | Sequence parallel | `--num-gpus N` (query-seq shard, real per-rank devices via `FASTVIDEO_SP_WORLD`, host-mediated all-gather) |
-| VSA | `FASTVIDEO_VSA=1` → in-tree block-sparse SDPA (hard-fail without flag) |
+| VSA | `FASTVIDEO_VSA=1` → in-tree block-sparse SDPA (hard-fail without flag); lossy opt-in only, never a default — FastWan serves dense at every length (`docs/ports/wan.md`, "Attention default") |
 | Dense SDPA | one entry (`rt::sdpa::sdpa`), kernel chosen by `rt::sdpa_rule` (fused tensor-core / attn_dc; cuDNN only in the `cudnn-ref` fv-gpucheck); `FASTVIDEO_SDPA=cublas` / `flash` overrides (ADR-0015) |
 | GPU tests + benches | Runpod (`task rtx6000`, `scripts/gpu/runpod-http.sh`) |
 

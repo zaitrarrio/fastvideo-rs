@@ -159,6 +159,11 @@ struct GenerateArgs {
     /// Requires the 2.3 base line (`Lightricks/LTX-2.3`). Also `FASTVIDEO_LTX2_HQ=1`.
     #[arg(long, default_value_t = false)]
     ltx23_hq: bool,
+    /// LTX: update the latents in place (one fused pass over the latent
+    /// buffer per denoise step, same arithmetic; the
+    /// `ltx25-distill-inplace` variant's engine knob).
+    #[arg(long, default_value_t = false)]
+    in_place: bool,
     /// FastH3 / Sol-H3 recipe (`8step`, `4step-vsa`, `4step-dense`, `sol-h3`, `sol-h3-ref2va`, `sol-h3-spark`, `sol-h3-rtx`).
     #[arg(long)]
     h3_recipe: Option<String>,
@@ -233,6 +238,7 @@ struct GenerateToml {
     dense_stage2: Option<bool>,
     pisa_stage2: Option<bool>,
     ltx23_hq: Option<bool>,
+    in_place: Option<bool>,
     diff_vae: Option<bool>,
     tae_weights: Option<String>,
     upscale: Option<usize>,
@@ -425,6 +431,7 @@ fn main() -> Result<()> {
                         dense_stage2: args.dense_stage2 || file.dense_stage2.unwrap_or(false),
                         pisa_stage2: args.pisa_stage2 || file.pisa_stage2.unwrap_or(false),
                         ltx23_hq: args.ltx23_hq || file.ltx23_hq.unwrap_or(false),
+                        in_place: args.in_place || file.in_place.unwrap_or(false),
                         dit_offload: args.dit_offload.clone(),
                         tae_weights: args
                             .tae_weights

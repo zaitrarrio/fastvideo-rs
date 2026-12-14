@@ -1266,3 +1266,29 @@ runs one untimed generation first (cache bypassed) and reports the second.
 `--image` prefers the Diffusers encoder path when `vae/` has `encoder.*` keys
 (full stack when down_blocks load; otherwise stem); otherwise the spatial stub
 conditions latent frame 0.
+
+## In-place latent step (ltx25-distill-inplace, 2026-12-13)
+
+The `ltx25-distill-inplace` variant (dense twin of `ltx25-distill-dense`,
+engine knob `in_place = true`, untiered) updates the latent buffer in place
+with one fused kernel pass per denoise step (`rt/kernels/ltx_step.cu`:
+Euler, Euler-from-x0 guided tail, ancestral terminal / eta<=0 / eta>0,
+conditioned segments, frozen audio), replaying the host reference arithmetic
+element for element with bf16 stores at exactly the reference points. The
+allocating chain is untouched when `in_place` is false; CFG/res2s with
+`in_place` errors clearly.
+
+Verification (2026-12-13, RTX PRO 6000 Blackwell Server Edition, EU-RO-1,
+SECURE, EU weights volume): NVRTC compiles the 198-kernel module including
+`ltx_step.cu` for sm_120; all 4 fv-gpucheck in-place parity rows (Euler +
+ancestral x bf16/f32) pass bit-exact (max_abs 0.0, tolerance 0.0,
+storage-id unchanged), whole elementwise group green. Dense vs `--in-place`
+clip (832x512x49, two-stage, seed 42, "a red fox running through snow,
+cinematic"): both complete with identical step timings (stage 1: 8 ancestral
+steps x 0.11 s; stage 2: 3 steps x ~0.30 s). Outputs are the same scene, not
+byte-identical (frame mean abs diff 7-10/255): the old allocating chain
+FMA-contracts and multiplies by 1/sigma, the in-place kernel replays the
+host reference rounding exactly, and ancestral renoising amplifies the
+divergence. Same noise draws feed both paths. Wall time is not a latency
+measurement (dense arm cold-cache 167 s, in-place arm warm 35 s), so the
+gold file records latency/cost as gaps. Pod spend $1.30; pods deleted after.

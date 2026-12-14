@@ -2,6 +2,9 @@
 # Every number is copied from the [[source]] that cites it; absent numbers are listed under [[gap]].
 # `fv-lab run gold` (plan D1/D3) fills [last_validated] and replaces these with its own run record.
 # FastWan 2.1 1.3B with the TAEHV decoder (the CLI's default decoder for the distilled presets).
+# The numbers below predate the 2026-12-13 dense-attention default (VSA was the served default
+# when they were measured; VSA is now lossy opt-in only, docs/ports/wan.md "Attention default"),
+# so this latency is stale for the served default until a dense gold run replaces it.
 
 schema = 1
 

@@ -70,6 +70,7 @@ export const MANIFEST_FAMILIES: ManifestFamily[] = [
     "port_doc": "docs/ports/ltx2.md",
     "variants": [
       "ltx25-distill-dense",
+      "ltx25-distill-inplace",
       "ltx25-distill-sol",
       "ltx25-distill-sol-nvfp4-taehv",
       "ltx25-ref2v",
@@ -779,6 +780,33 @@ export const MANIFEST_VARIANTS: Record<string, ManifestVariant> = {
       "needs": []
     }
   },
+  "ltx25-distill-inplace": {
+    "family": "ltx2",
+    "tier": null,
+    "served_names": [],
+    "public_names": [],
+    "tasks": [
+      "t2v",
+      "i2v",
+      "keyframes",
+      "extend",
+      "retake"
+    ],
+    "resident_default": false,
+    "recipe_name": "ltx25-distill-two-stage-dense-inplace",
+    "trees": [
+      "ltx25"
+    ],
+    "weight_trees": [
+      "ltx25"
+    ],
+    "main_tree": "ltx25",
+    "gpu": {
+      "min_vram_gib": 80,
+      "min_sm": 80,
+      "needs": []
+    }
+  },
   "ltx25-distill-sol": {
     "family": "ltx2",
     "tier": "turbo",
@@ -1004,7 +1032,7 @@ export const MANIFEST_VARIANTS: Record<string, ManifestVariant> = {
       "t2v"
     ],
     "resident_default": true,
-    "recipe_name": "fastwan21-1.3b-dmd3-vsa",
+    "recipe_name": "fastwan21-1.3b-dmd3-dense",
     "trees": [
       "fastwan21-1.3b"
     ],
@@ -1027,7 +1055,7 @@ export const MANIFEST_VARIANTS: Record<string, ManifestVariant> = {
       "t2v"
     ],
     "resident_default": true,
-    "recipe_name": "fastwan21-1.3b-dmd3-vsa-taehv",
+    "recipe_name": "fastwan21-1.3b-dmd3-dense-taehv",
     "trees": [
       "auxiliary/tae/taew2_1.safetensors",
       "fastwan21-1.3b"
@@ -1313,6 +1341,10 @@ export const MODEL_NAMES: Record<string, { variant: string; kind: "tier" | "id" 
   },
   "ltx25-distill-dense": {
     "variant": "ltx25-distill-dense",
+    "kind": "id"
+  },
+  "ltx25-distill-inplace": {
+    "variant": "ltx25-distill-inplace",
     "kind": "id"
   },
   "ltx25-distill-sol": {

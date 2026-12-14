@@ -478,6 +478,7 @@ impl Ltx2LoadPlan {
         Ok(Ltx2Pipeline {
             kernel_fusion: self.kernel_fusions,
             lora_base_host: self.lora_base_host,
+            in_place: self.options.in_place,
             ic_lora: self.ic_lora,
             ic_strength: 0.0,
             dit_warm: std::sync::Mutex::new(dit_warm),

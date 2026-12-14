@@ -805,6 +805,7 @@ pub fn run(report: &mut Report, stage: &Stage) -> StageResult<()> {
                     // unfused base in pinned host memory, not a second
                     // device copy of the DiT.
                     lora_base_host: *guided || *hq,
+                    in_place: false,
                 },
                 &match prompts {
                     Some(file) => (crate::benchmark::load_prompts(file, *seed)?, true),

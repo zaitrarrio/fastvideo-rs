@@ -193,6 +193,91 @@ impl std::ops::Deref for DevRef<'_> {
     }
 }
 
+/// The conditioning of one in-place LTX latent step
+/// ([`CudaTensor::euler_step_inplace`]): the conditioned token-row runs and
+/// their clean latents concatenated in segment order (`[1, rows, width]`),
+/// built once per denoise stage so a step allocates nothing. The device
+/// segment table is uploaded on first use and kept.
+pub struct LtxStepConditioning {
+    segments: Vec<super::ops::LtxCondSegment>,
+    clean: CudaTensor,
+    #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+    table: std::sync::Mutex<Option<CudaTensor>>,
+}
+
+impl std::fmt::Debug for LtxStepConditioning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LtxStepConditioning")
+            .field("segments", &self.segments)
+            .field("clean_shape", &self.clean.shape)
+            .finish()
+    }
+}
+
+impl LtxStepConditioning {
+    /// `segments` sorted and disjoint, each segment's `clean_row` its first
+    /// row in `clean` (the segments' clean latents concatenated in order).
+    pub fn new(segments: Vec<super::ops::LtxCondSegment>, clean: CudaTensor) -> Result<Self> {
+        let mut at = 0usize;
+        let mut clean_at = 0usize;
+        for s in &segments {
+            if s.start < at || s.len == 0 || s.clean_row != clean_at {
+                return Err(msg(format!(
+                    "ltx step conditioning segment {s:?} out of order"
+                )));
+            }
+            if s.start >= (1 << 24) || s.len >= (1 << 24) || s.clean_row >= (1 << 24) {
+                return Err(msg(format!(
+                    "ltx step conditioning segment {s:?} past the f32 table's exact range"
+                )));
+            }
+            at = s.start + s.len;
+            clean_at += s.len;
+        }
+        if clean.shape.len() != 3 || clean.shape[0] != 1 || clean.shape[1] != clean_at {
+            return Err(msg(format!(
+                "ltx step conditioning clean {:?} for {clean_at} segment rows",
+                clean.shape
+            )));
+        }
+        Ok(Self {
+            segments,
+            clean,
+            table: std::sync::Mutex::new(None),
+        })
+    }
+
+    pub fn segments(&self) -> &[super::ops::LtxCondSegment] {
+        &self.segments
+    }
+
+    pub fn clean(&self) -> &CudaTensor {
+        &self.clean
+    }
+
+    /// The device segment table, uploaded once (a clone shares the buffer).
+    #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+    fn table(&self) -> Result<CudaTensor> {
+        let mut slot = self.table.lock().expect("ltx step table");
+        if let Some(t) = slot.as_ref() {
+            // Uploaded once; a table built before a device was expected
+            // uploads on the first device step and stays resident.
+            let mut t = t.clone();
+            t.ensure_device()?;
+            *slot = Some(t.clone());
+            return Ok(t);
+        }
+        let flat: Vec<f32> = self
+            .segments
+            .iter()
+            .flat_map(|s| [s.start as f32, s.len as f32, s.mask, s.clean_row as f32])
+            .collect();
+        let t = CudaTensor::from_vec(flat, vec![self.segments.len() * 4])?.to_device()?;
+        *slot = Some(t.clone());
+        Ok(t)
+    }
+}
+
 #[derive(Debug)]
 pub struct CudaTensor {
     /// Host copy; valid only while `host_valid` (empty for device results).
@@ -1290,6 +1375,231 @@ impl CudaTensor {
             .map(|((c, _), h)| (*c, &h[..]))
             .collect();
         Ok(Self::host_only(host::lincomb(&pairs), first.shape.clone()))
+    }
+
+    /// One Euler sampler update in place over this latent buffer
+    /// (`[1, rows, width]`): the fused form of the pipeline's
+    /// `euler_update_cond`, one pass, no latent allocation. The arithmetic
+    /// is `fastvideo_models::ltx2::schedule::ltx_euler_step_ref` element
+    /// for element, including the bf16 stores when `bf16_state` (the
+    /// LTX-2.5 state; the buffer then holds bf16 values in whatever
+    /// storage it already has). A buffer shared with a clone is copied
+    /// once (copy-on-write); the denoise loop's own buffer is mutated in
+    /// its existing allocation. `cond`'s clean latents must not alias
+    /// this buffer.
+    pub fn euler_step_inplace(
+        &mut self,
+        v: &CudaTensor,
+        sigma: f32,
+        sigma_next: f32,
+        bf16_state: bool,
+        cond: Option<&LtxStepConditioning>,
+    ) -> Result<()> {
+        self.ltx_step_inplace(
+            v,
+            None,
+            cond,
+            super::ops::LtxStepParams::euler(sigma, sigma_next, bf16_state),
+        )
+    }
+
+    /// The guided loop's Euler tail in place: through a given `x0`
+    /// (already combined and blended), `ltx_euler_from_x0_ref` element
+    /// for element. See [`Self::euler_step_inplace`].
+    pub fn euler_from_x0_inplace(
+        &mut self,
+        x0: &CudaTensor,
+        sigma: f32,
+        sigma_next: f32,
+        bf16_state: bool,
+    ) -> Result<()> {
+        self.ltx_step_inplace(
+            x0,
+            None,
+            None,
+            super::ops::LtxStepParams::euler_from_x0(sigma, sigma_next, bf16_state),
+        )
+    }
+
+    /// One ancestral sampler update in place over this latent buffer: the
+    /// fused form of the pipeline's `ancestral_update_cond` (terminal
+    /// step, `eta ≤ 0` and the noise mix with its second blend),
+    /// `ltx_ancestral_step_ref` element for element. `noise` is required
+    /// when `eta > 0` on a non-terminal step. See
+    /// [`Self::euler_step_inplace`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn ancestral_step_inplace(
+        &mut self,
+        v: &CudaTensor,
+        noise: Option<&CudaTensor>,
+        sigma: f32,
+        sigma_next: f32,
+        eta: f32,
+        s_noise: f32,
+        bf16_state: bool,
+        cond: Option<&LtxStepConditioning>,
+    ) -> Result<()> {
+        let (params, needs_noise) =
+            super::ops::LtxStepParams::ancestral(sigma, sigma_next, eta, s_noise, bf16_state);
+        if needs_noise && noise.is_none() {
+            return Err(msg(
+                "ltx ancestral step in place: eta > 0 needs a noise draw",
+            ));
+        }
+        self.ltx_step_inplace(v, noise, cond, params)
+    }
+
+    fn ltx_step_inplace(
+        &mut self,
+        v: &CudaTensor,
+        noise: Option<&CudaTensor>,
+        cond: Option<&LtxStepConditioning>,
+        params: super::ops::LtxStepParams,
+    ) -> Result<()> {
+        if self.shape.len() != 3 || self.shape[0] != 1 {
+            return Err(msg(format!(
+                "ltx step in place: latents {:?}, expected [1, rows, width]",
+                self.shape
+            )));
+        }
+        let (rows, width) = (self.shape[1], self.shape[2]);
+        if v.shape != self.shape || noise.is_some_and(|t| t.shape != self.shape) {
+            return Err(msg(format!(
+                "ltx step in place: velocity {:?} / noise {:?} for latents {:?}",
+                v.shape,
+                noise.map(|t| &t.shape),
+                self.shape
+            )));
+        }
+        if let Some(c) = cond {
+            if c.clean.shape[2] != width || c.segments.iter().any(|s| s.start + s.len > rows) {
+                return Err(msg(format!(
+                    "ltx step in place: conditioning {:?} (clean {:?}) for latents {:?}",
+                    c.segments, c.clean.shape, self.shape
+                )));
+            }
+        }
+        #[cfg(feature = "cuda")]
+        if self.device.is_some() || self.device_bf16.is_some() || stats::device_expected() {
+            return self.ltx_step_inplace_device(v, noise, cond, params, width);
+        }
+        // Host twin over the host buffer.
+        let v_host = v.host_cow()?.into_owned();
+        let noise_host = noise.map(|t| t.host_cow()).transpose()?;
+        let clean_host = cond.map(|c| c.clean.host_cow()).transpose()?;
+        let segments: &[super::ops::LtxCondSegment] = cond.map_or(&[], |c| c.segments.as_slice());
+        let bf16_storage = self.dtype == TensorDType::Bf16;
+        let data = self.host_mut()?;
+        host::ltx_latent_step_inplace(
+            data,
+            &v_host,
+            noise_host.as_deref(),
+            clean_host.as_deref(),
+            segments,
+            width,
+            params,
+        );
+        if bf16_storage && !params.bf16_state {
+            // A bf16-stored buffer rounds on write, as the kernel does.
+            for y in data.iter_mut() {
+                *y = half::bf16::from_f32(*y).to_f32();
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "cuda")]
+    fn ltx_step_inplace_device(
+        &mut self,
+        v: &CudaTensor,
+        noise: Option<&CudaTensor>,
+        cond: Option<&LtxStepConditioning>,
+        params: super::ops::LtxStepParams,
+        width: usize,
+    ) -> Result<()> {
+        use super::ops::{LtxOperand, LtxOperandMut};
+        // A host-only latent uploads once and is the buffer from then on.
+        self.ensure_device()?;
+        // Copy-on-write: a clone sharing the buffer keeps the old values.
+        let dev = super::device::global_device()
+            .ok_or_else(|| msg("ltx step in place: no global CUDA device"))?;
+        if let Some(buf) = self.device.as_mut() {
+            if std::sync::Arc::get_mut(&mut buf.slice).is_none() {
+                let mut copy = super::ops::alloc(buf.slice.len())?;
+                dev.stream
+                    .memcpy_dtod(buf.slice.as_ref(), &mut copy)
+                    .map_err(|e| msg(e.to_string()))?;
+                buf.slice = std::sync::Arc::new(copy);
+            }
+        }
+        if let Some(buf) = self.device_bf16.as_mut() {
+            if std::sync::Arc::get_mut(&mut buf.slice).is_none() {
+                let mut copy = unsafe { dev.stream.alloc::<half::bf16>(buf.slice.len()) }
+                    .map_err(|e| msg(e.to_string()))?;
+                dev.stream
+                    .memcpy_dtod(buf.slice.as_ref(), &mut copy)
+                    .map_err(|e| msg(e.to_string()))?;
+                buf.slice = std::sync::Arc::new(copy);
+            }
+        }
+        // Operands in their stored dtype; temporaries (host uploads, bf16
+        // widenings of a host tensor) stay alive across the launch.
+        enum Keep<'a> {
+            F32(DevRef<'a>),
+            Bf16(std::sync::Arc<cudarc::driver::CudaSlice<half::bf16>>),
+        }
+        impl Keep<'_> {
+            fn operand(&self) -> LtxOperand<'_> {
+                match self {
+                    Self::F32(s) => LtxOperand::F32(s),
+                    Self::Bf16(s) => LtxOperand::Bf16(s.as_ref()),
+                }
+            }
+        }
+        macro_rules! keep {
+            ($t:expr) => {
+                match $t.dev_any()? {
+                    Some(DevAny::F32(s)) => Keep::F32(s),
+                    Some(DevAny::Bf16(s)) => Keep::Bf16(s),
+                    None => {
+                        return Err(msg("ltx step in place: operand has no device storage"));
+                    }
+                }
+            };
+        }
+        let v_keep = keep!(v);
+        let noise_keep = match noise {
+            Some(t) => Some(keep!(t)),
+            None => None,
+        };
+        let clean_keep = match cond {
+            Some(c) => Some(keep!(&c.clean)),
+            None => None,
+        };
+        let table = cond.map(|c| c.table()).transpose()?;
+        let table_ref = table.as_ref().map(|t| t.dev()).transpose()?.flatten();
+        let n_segments = cond.map_or(0, |c| c.segments.len());
+        let x = if let Some(buf) = self.device.as_mut() {
+            LtxOperandMut::F32(std::sync::Arc::get_mut(&mut buf.slice).expect("made unique above"))
+        } else if let Some(buf) = self.device_bf16.as_mut() {
+            LtxOperandMut::Bf16(std::sync::Arc::get_mut(&mut buf.slice).expect("made unique above"))
+        } else {
+            return Err(msg("ltx step in place: latents have no device storage"));
+        };
+        super::ops::ltx_latent_step_inplace_device(
+            x,
+            v_keep.operand(),
+            noise_keep.as_ref().map(Keep::operand),
+            clean_keep.as_ref().map(Keep::operand),
+            table_ref.as_deref(),
+            n_segments,
+            width,
+            params,
+        )?;
+        // The host copy (if any) no longer matches the device buffer.
+        self.data = Vec::new();
+        self.host_valid = false;
+        Ok(())
     }
 
     fn unary_op(
@@ -2856,5 +3166,133 @@ mod vae_op_tests {
             assert!((s - a / (1.0 + (-a).exp())).abs() < 1e-6);
         }
         assert!(xt.group_norm(3, &ones, &zeros, 1e-6, false).is_err());
+    }
+
+    /// The in-place LTX steps on the host twin match the schedule
+    /// references element for element, conditioned rows included, in both
+    /// states; the buffer is the same host allocation across steps.
+    #[test]
+    fn ltx_steps_inplace_match_references() {
+        use fastvideo_models::ltx2::schedule::{
+            ltx_ancestral_step_ref, ltx_euler_from_x0_ref, ltx_euler_step_ref,
+        };
+        fn t(data: Vec<f32>, shape: &[usize]) -> CudaTensor {
+            CudaTensor::from_vec(data, shape.to_vec()).unwrap()
+        }
+        let (rows, width) = (6usize, 4usize);
+        let vals = |k: f32, n: usize| -> Vec<f32> {
+            (0..n)
+                .map(|i| ((i as f32 * k).sin() * 2.7) + i as f32 * 0.031)
+                .collect()
+        };
+        let (x0, v, noise) = (
+            vals(0.37, rows * width),
+            vals(0.53, rows * width),
+            vals(0.71, rows * width),
+        );
+        // Rows 0..2 pinned clean (mask 0), rows 4..6 at mask 0.5.
+        let clean = vals(0.91, 4 * width);
+        let cond = LtxStepConditioning::new(
+            vec![
+                crate::rt::ops::LtxCondSegment {
+                    start: 0,
+                    len: 2,
+                    mask: 0.0,
+                    clean_row: 0,
+                },
+                crate::rt::ops::LtxCondSegment {
+                    start: 4,
+                    len: 2,
+                    mask: 0.5,
+                    clean_row: 2,
+                },
+            ],
+            t(clean.clone(), &[1, 4, width]),
+        )
+        .unwrap();
+        let cond_of = |i: usize| -> Option<(f32, f32)> {
+            let (row, col) = (i / width, i % width);
+            match row {
+                0..=1 => Some((0.0, clean[row * width + col])),
+                4..=5 => Some((0.5, clean[(2 + row - 4) * width + col])),
+                _ => None,
+            }
+        };
+        for bf16 in [true, false] {
+            for (sigma, next) in [(0.909375f32, 0.725f32), (0.421875, 0.0)] {
+                let mut x = t(x0.clone(), &[1, rows, width]);
+                let ptr = x.data.as_ptr();
+                x.euler_step_inplace(
+                    &t(v.clone(), &[1, rows, width]),
+                    sigma,
+                    next,
+                    bf16,
+                    Some(&cond),
+                )
+                .unwrap();
+                assert_eq!(x.data.as_ptr(), ptr, "same host allocation");
+                for (i, &got) in x.data.iter().enumerate() {
+                    let want = ltx_euler_step_ref(x0[i], v[i], cond_of(i), sigma, next, bf16);
+                    assert_eq!(
+                        got.to_bits(),
+                        want.to_bits(),
+                        "euler bf16={bf16} {sigma}->{next} i={i}"
+                    );
+                }
+                for eta in [1.0f32, 0.0] {
+                    let mut x = t(x0.clone(), &[1, rows, width]);
+                    x.ancestral_step_inplace(
+                        &t(v.clone(), &[1, rows, width]),
+                        Some(&t(noise.clone(), &[1, rows, width])),
+                        sigma,
+                        next,
+                        eta,
+                        1.0,
+                        bf16,
+                        Some(&cond),
+                    )
+                    .unwrap();
+                    for (i, &got) in x.data.iter().enumerate() {
+                        let want = ltx_ancestral_step_ref(
+                            x0[i],
+                            v[i],
+                            noise[i],
+                            cond_of(i),
+                            sigma,
+                            next,
+                            eta,
+                            1.0,
+                            bf16,
+                        );
+                        assert_eq!(
+                            got.to_bits(),
+                            want.to_bits(),
+                            "ancestral bf16={bf16} eta={eta} {sigma}->{next} i={i}"
+                        );
+                    }
+                }
+                let mut x = t(x0.clone(), &[1, rows, width]);
+                x.euler_from_x0_inplace(&t(v.clone(), &[1, rows, width]), sigma, next, bf16)
+                    .unwrap();
+                for (i, &got) in x.data.iter().enumerate() {
+                    let want = ltx_euler_from_x0_ref(x0[i], v[i], sigma, next, bf16);
+                    assert_eq!(got.to_bits(), want.to_bits(), "from_x0 bf16={bf16} i={i}");
+                }
+            }
+        }
+        // Ancestral eta > 0 without a noise draw is an error, not a fallback.
+        let mut x = t(x0.clone(), &[1, rows, width]);
+        assert!(x
+            .ancestral_step_inplace(
+                &t(v, &[1, rows, width]),
+                None,
+                0.9,
+                0.7,
+                1.0,
+                1.0,
+                true,
+                None
+            )
+            .is_err());
     }
 }
