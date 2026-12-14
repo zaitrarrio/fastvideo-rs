@@ -23,8 +23,18 @@ fasth3-trim-8step	FastVideo/FastVideo-FastH3-Trim-8-Step	transformer/* vae/* sch
 fasth3-trim-8step-nvfp4	FastVideo/FastVideo-FastH3-Trim-Comfy	diffusion_models/fastvideo_fasth3_trim_8step_nvfp4.safetensors README.md
 # fasth3-omni-8step-v1 (2026-12-14, the coordinating session's approval for the Omni port): FastH3 Omni's BF16
 # transformer_ref (32 PDD heads) + its inference contract; text encoder, tokenizer, processor and VAEs are h3-base's.
-# 70.1 GB. On the EU volume since 2026-11-24 (h3-rs's fill); not yet in R2 (weights-r2.tsv).
+# 70.1 GB. On the EU volume since 2026-11-24 (h3-rs's fill; its 21 files checked against weights-sha256.tsv on
+# 2026-12-14). In R2 as main-20261112 (the volume copy, published 2026-12-05; the same bytes by SHA-256).
 fasth3-omni-8step-v1	FastVideo/FastVideo-FastH3-Omni-8-Step-V1	transformer_ref/* scheduler/* audio_scheduler/* fastvideo_inference.json metadata.json README.md
+# The FastH3 quantized releases (h3-rs v0.3: --variant fasth3-trim-fp8 / fasth3-qad-v2 / fasth3-omni-fp8 /
+# fasth3-omni-nvfp4; h3-rs docs/runs/2026-12-14-runpod-pro6000-quant-releases): a transformer (+ the Trim / QAD
+# VAE) over h3-base's text encoder, tokenizer and audio VAE. Published to R2 by h3-rs on 2026-12-14 (adopted with
+# r2-weights.py adopt-r2, every object read back against the Hub's SHA-256); on the EU volume since 2026-12-14
+# (h3-rs docs/runs/2026-12-14-runpod-pro6000-adaln-tables). 25.6 / 43.9 / 50.9 / 39.7 GB.
+fasth3-trim-8step-fp8	FastVideo/FastVideo-FastH3-Trim-8-Step-FP8	transformer/* vae/* fastvideo_inference.json
+fasth3-qad-v2	FastVideo/FastH3-QAD-v2	transformer/* vae/* fastvideo_inference.json
+fasth3-omni-fp8	FastVideo/FastH3-Omni-FP8	transformer_ref/* fastvideo_inference.json
+fasth3-omni-nvfp4-qad	FastVideo/FastH3-Omni-NVFP4-QAD	transformer_ref/* fastvideo_inference.json
 # fasth3-v2-nvfp4 / fasth3-4step-vsa-nvfp4 (owner approval 2026-10-14; docs/ports/fasth3-nvfp4.md): ModelOpt unified
 # NVFP4 W4A4 of the FFN (ff.net.0.proj / ff.net.2) in all 50 blocks; attention, AdaLN and the rest stay bf16. vae/ is
 # H3's 36-block VAE with NVFP4 decoder-transformer linears (its shard 3 equals h3-base's, so it is NOT copied). Only the

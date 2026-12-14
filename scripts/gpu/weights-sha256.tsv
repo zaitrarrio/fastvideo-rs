@@ -6,6 +6,9 @@
 #   h3-ref2va          artifacts/runpod/fetch-h3-ref2va/{s2k01690bi,jg48s6o1w0}/sha256.txt (US = EU; Hub LFS SHA-256 at the pinned revisions)
 #   fasth3-omni-8step-v1  Hub LFS SHA-256 of the shards and SHA-256 of the small files downloaded at the pinned revision
 #                      (weights-revisions.tsv; listed 2026-12-14). Only glob files.
+#   fasth3-trim-8step-fp8 / fasth3-qad-v2 / fasth3-omni-fp8 / fasth3-omni-nvfp4-qad  the trees' sha256.txt in R2 (the Hub's LFS
+#                      SHA-256 at the pinned revisions; h3-rs's 2026-12-14 quant-releases pod), every object read back
+#                      against it by r2-weights.py adopt-r2 (2026-12-14).
 #   fastwan22-ti2v-5b  artifacts/runpod/fetch-fastwan22-ti2v-5b-fv-weights-*/{sha256.txt,log.txt} (US = EU)
 #   ltx25-ic-lora-ingredients  docs/ports/ltx-ref2v.md (Hub LFS oid; both volumes)
 #   mmaudio-44k-v2     the md5s scripts/gpu/fetch-mmaudio.py pins (MMAudio download_utils.py); the
@@ -468,3 +471,56 @@ fasth3-omni-8step-v1	transformer_ref/diffusion_pytorch_model-00012-of-00014.safe
 fasth3-omni-8step-v1	transformer_ref/diffusion_pytorch_model-00013-of-00014.safetensors	5318721208	sha256:647210d8604bd6f1dc033c95fcc9aa9050a1cc187f5ce22d70320e49a6bbb42a
 fasth3-omni-8step-v1	transformer_ref/diffusion_pytorch_model-00014-of-00014.safetensors	2138941296	sha256:6ba131b48a36a4d0c15f076fab9923850fa4dcbc2d7ed4f64bc8681795803696
 fasth3-omni-8step-v1	transformer_ref/diffusion_pytorch_model.safetensors.index.json	70079	sha256:40979168a4c9f720953f5af95552603a5273f4eee3e58d3615514a6267cc3d46
+fasth3-trim-8step-fp8	fastvideo_inference.json	468	sha256:cd100a03a603c82a535866fb5f34a478c91aa76babf75bad4de5c4b70ad295b3
+fasth3-trim-8step-fp8	transformer/config.json	1267	sha256:d180dfefff6f26d00c913631104d1aa94cad688cade64f5509e43628987346e0
+fasth3-trim-8step-fp8	transformer/diffusion_pytorch_model-00001-of-00008.safetensors	3708302408	sha256:fb95a994ac3a51006953997e713c187f74397a8919b63b388da55e5028e937c2
+fasth3-trim-8step-fp8	transformer/diffusion_pytorch_model-00002-of-00008.safetensors	2854185184	sha256:73c000d7b3f8be56fd1348314c129e5f696d2e87b667f59bc5afee6a662c4d61
+fasth3-trim-8step-fp8	transformer/diffusion_pytorch_model-00003-of-00008.safetensors	2815621104	sha256:d86b7c8ddba7daed35785d4ca4970914bc5892c9863efa142a9078fa93b2abca
+fasth3-trim-8step-fp8	transformer/diffusion_pytorch_model-00004-of-00008.safetensors	2815621120	sha256:e2d2624c1ea1f73f6468a7dd3321c3748cc3503a28224a3bd7556e140d462a0b
+fasth3-trim-8step-fp8	transformer/diffusion_pytorch_model-00005-of-00008.safetensors	2815621104	sha256:19dc9edeaebab29d51aa2e743bf0b6beabf6035c1e5cae6d7ea20bdfa649254b
+fasth3-trim-8step-fp8	transformer/diffusion_pytorch_model-00006-of-00008.safetensors	2815621104	sha256:6891c2bddb97eb95940864e18444293fc0340733045d84c99cb1067969a61e80
+fasth3-trim-8step-fp8	transformer/diffusion_pytorch_model-00007-of-00008.safetensors	2815621048	sha256:ba3ef3511655c5c41530861b002fc3d43e70fa27978417c92acb0ec309f88c32
+fasth3-trim-8step-fp8	transformer/diffusion_pytorch_model-00008-of-00008.safetensors	700639528	sha256:fbe6d09349f7f37972948954813ca9f2f189eeb00d9786641d8ef9380ca993ea
+fasth3-trim-8step-fp8	transformer/diffusion_pytorch_model.safetensors.index.json	86472	sha256:82c29cd046b809c950f498aef3004fc2b50cb7f8a03c64d9643193d0abc81a30
+fasth3-trim-8step-fp8	vae/config.json	2012	sha256:096b26aca6ec00998d5dd976de5b6e80b598b67eef6a511744880e45679562a7
+fasth3-trim-8step-fp8	vae/diffusion_pytorch_model.safetensors	4225603880	sha256:73fc5a61caeba438633eb8f8efd3a57f4915adfa46731a1c991312c724a3b5cc
+fasth3-qad-v2	fastvideo_inference.json	911	sha256:cf8ab9fd3949cae5c700f67711429e27b54e0868f432018da19a674d3d2f9e2a
+fasth3-qad-v2	transformer/config.json	547	sha256:d1eab6c65e05cca96551a3741fea0269e5764240cb4f90b64166e207b2bc513b
+fasth3-qad-v2	transformer/diffusion_pytorch_model-00001-of-00006.safetensors	5331870504	sha256:c1650a7ffce97cc5d0b3b99e226ac237701e753a61d971e6b7870b686876f83a
+fasth3-qad-v2	transformer/diffusion_pytorch_model-00002-of-00006.safetensors	5204410000	sha256:d67f2734003051e1723fc55a57d769810f347b0d17af8c7f9c618ef6db6b0056
+fasth3-qad-v2	transformer/diffusion_pytorch_model-00003-of-00006.safetensors	5204410000	sha256:cffd8d067f0f85ee378fba7f88b5d6416ceffaa75139f7d4d467abb55c7c3ea7
+fasth3-qad-v2	transformer/diffusion_pytorch_model-00004-of-00006.safetensors	5204410000	sha256:db41a003f6d23abf7c64e5709e99e8dc897436da9557f9d33dc4fb1cff03dba0
+fasth3-qad-v2	transformer/diffusion_pytorch_model-00005-of-00006.safetensors	5204410000	sha256:1e69e359939bbf2c4fe269d7a0d652ee6fd3c6511a6ace83e079da4479307289
+fasth3-qad-v2	transformer/diffusion_pytorch_model-00006-of-00006.safetensors	1561345392	sha256:de2bcf98a5b91da3914853b6524b1138201f98868ee8e38951038b8e30bbac9b
+fasth3-qad-v2	transformer/diffusion_pytorch_model.safetensors.index.json	34166	sha256:da4016ceeaa9d23f6152d71b8befbde91c445ccdf6957c4a3a88944740929921
+fasth3-qad-v2	transformer/nvfp4_weights.safetensors	11921994548	sha256:1ad3eddd512bba7beef35a4bc1145547399d98629a810cff159af2fbe457cd1e
+fasth3-qad-v2	vae/config.json	2012	sha256:096b26aca6ec00998d5dd976de5b6e80b598b67eef6a511744880e45679562a7
+fasth3-qad-v2	vae/diffusion_pytorch_model.safetensors	4225603880	sha256:73fc5a61caeba438633eb8f8efd3a57f4915adfa46731a1c991312c724a3b5cc
+fasth3-omni-fp8	fastvideo_inference.json	776	sha256:68577f23f0c866e329aa8a578b2455e4ca9a26a3ca1d15ddd6d0e99091007e18
+fasth3-omni-fp8	transformer_ref/config.json	880	sha256:44709a8b30400e1f7c9ee2ec368717a56d4dfaae4943913fa694f32904eecbfe
+fasth3-omni-fp8	transformer_ref/diffusion_pytorch_model-00001-of-00014.safetensors	4410869144	sha256:1397e48aceb4bb718206bc59d027d9c9beeb0c735da10aac4dcf148a92ceec20
+fasth3-omni-fp8	transformer_ref/diffusion_pytorch_model-00002-of-00014.safetensors	3855312080	sha256:8c3a86c313e3eefc6fb69134cefa22c972fea75e04f11839396c1a7fd259d8db
+fasth3-omni-fp8	transformer_ref/diffusion_pytorch_model-00003-of-00014.safetensors	3816798528	sha256:c17296377b9c47992030422506993226dbb6058734b750f13ad82c6105a68c3c
+fasth3-omni-fp8	transformer_ref/diffusion_pytorch_model-00004-of-00014.safetensors	3412207416	sha256:dc18e08f4fd564b61eda4d2783f185cdf8e7c7e34b1238e2bb4d3fc5d892e09b
+fasth3-omni-fp8	transformer_ref/diffusion_pytorch_model-00005-of-00014.safetensors	3855125640	sha256:59fbfa2abb24d5bbbcaceb4966a7276d456b3b4113bb65c0d50ccd4a84307334
+fasth3-omni-fp8	transformer_ref/diffusion_pytorch_model-00006-of-00014.safetensors	3778177456	sha256:e08edda6abc20743c9dfa300fd1ec4b196b634f465a2ae12fec6aa8be9cfb5cf
+fasth3-omni-fp8	transformer_ref/diffusion_pytorch_model-00007-of-00014.safetensors	3855304904	sha256:73d7062f72fea392a020c3dea3c8ed6d89d8150935cb246448771697dbde551a
+fasth3-omni-fp8	transformer_ref/diffusion_pytorch_model-00008-of-00014.safetensors	3855312080	sha256:7d76131edbb62037dc2d1e925d226107c77a8b456d835c8efc3dcae57e58967d
+fasth3-omni-fp8	transformer_ref/diffusion_pytorch_model-00009-of-00014.safetensors	3335136960	sha256:5273bd68e3b280d4359d5beda17870936496419227c2bc12e56677b82ab9b706
+fasth3-omni-fp8	transformer_ref/diffusion_pytorch_model-00010-of-00014.safetensors	3855125616	sha256:15403445adb66e892485ad8809730c9fbf61099373898dcc11230c4ba5fcc0e4
+fasth3-omni-fp8	transformer_ref/diffusion_pytorch_model-00011-of-00014.safetensors	3778177456	sha256:050d77a2079aa53c599860539e01c91e2d427e67cbc2133e1c488a49ce613811
+fasth3-omni-fp8	transformer_ref/diffusion_pytorch_model-00012-of-00014.safetensors	3855304928	sha256:89979cc4642291bd40373460ca6edc0e34f0fd6271ac987433243a04a1950491
+fasth3-omni-fp8	transformer_ref/diffusion_pytorch_model-00013-of-00014.safetensors	3855312016	sha256:50a47ea1aa7fcf585a7cc650fad12f4fd833cc648143fb666155b52a2cee6fb1
+fasth3-omni-fp8	transformer_ref/diffusion_pytorch_model-00014-of-00014.safetensors	1368726728	sha256:9059e306265e4ddaa36ecde9c14f707d6ffd51f855ee8b2b628200c970eb6a57
+fasth3-omni-fp8	transformer_ref/diffusion_pytorch_model.safetensors.index.json	102168	sha256:f421a2f88d01a3bcc12ecbfd6682f6accca93f1f4f3ec0dd3a723df729c6572c
+fasth3-omni-nvfp4-qad	fastvideo_inference.json	776	sha256:68577f23f0c866e329aa8a578b2455e4ca9a26a3ca1d15ddd6d0e99091007e18
+fasth3-omni-nvfp4-qad	transformer_ref/amax.sha256	135	sha256:7ff27b9e2acdcd829ce235ab0c375883cdc841d5423cfa3aec8fac8763be1275
+fasth3-omni-nvfp4-qad	transformer_ref/config.json	566	sha256:658c1f6278262db3072d9a6f4832c7c49280f91c94a8455414525cd6648de677
+fasth3-omni-nvfp4-qad	transformer_ref/diffusion_pytorch_model-00001-of-00006.safetensors	5374542392	sha256:0164bb711acae94a37dfefbfd8fc20568f24cea80fa068c18a849be687f29a50
+fasth3-omni-nvfp4-qad	transformer_ref/diffusion_pytorch_model-00002-of-00006.safetensors	5204410000	sha256:0c0413ab85c841e2c92e1db0af9ff0ed414fe73e69009e59f1296d8b28ab454a
+fasth3-omni-nvfp4-qad	transformer_ref/diffusion_pytorch_model-00003-of-00006.safetensors	5204410000	sha256:2bce5dd08ddeb514811ad065f8d76e3c3050fef8faae14fed4df75531f7f8235
+fasth3-omni-nvfp4-qad	transformer_ref/diffusion_pytorch_model-00004-of-00006.safetensors	5204410000	sha256:583a29f5dbf943f125dc0bd1ca60ff55508b44ecc35167e9da6dd68637652508
+fasth3-omni-nvfp4-qad	transformer_ref/diffusion_pytorch_model-00005-of-00006.safetensors	5204410000	sha256:b599a30cab0539c14213969ed279f24e31dbc89300d674df051d8bfee542f553
+fasth3-omni-nvfp4-qad	transformer_ref/diffusion_pytorch_model-00006-of-00006.safetensors	1561345392	sha256:9f29cc3a8276e7a37b1d00e30ff66b6fbbc89f95f2afc1365553092f8767ae85
+fasth3-omni-nvfp4-qad	transformer_ref/diffusion_pytorch_model.safetensors.index.json	34166	sha256:da4016ceeaa9d23f6152d71b8befbde91c445ccdf6957c4a3a88944740929921
+fasth3-omni-nvfp4-qad	transformer_ref/nvfp4_weights.safetensors	11921994548	sha256:0aa22e8e1de4a2b0f3bcb276579014833c3803eceb937e98c11bf77c095d39b0
