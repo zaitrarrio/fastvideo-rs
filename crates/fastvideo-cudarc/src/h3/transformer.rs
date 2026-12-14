@@ -2932,6 +2932,60 @@ impl DeviceLayout {
     }
 }
 
+/// The `pdd_steps`-wide output projections of a PDD transformer
+/// (`PDDReplicatedLinear`, grid-major rows) on the host, and the fused
+/// `(proj_out, audio_proj_out)` of each schedule step once installed
+/// ([`H3Transformer::install_pdd`]).
+struct PddHeads {
+    steps: usize,
+    video: (Vec<f32>, Vec<f32>),
+    audio: (Vec<f32>, Vec<f32>),
+    fused: Vec<(Linear, Linear)>,
+}
+
+impl PddHeads {
+    /// Read `proj_out` / `audio_proj_out` `[steps * out, hidden]` (+ bias) as
+    /// f32 (the bf16 checkpoint values, exactly).
+    fn load(map: &WeightMap, cfg: &H3TransformerConfig, steps: usize) -> Result<Self> {
+        // The shapes are checked by the read: `steps` heads of `[out, hidden]`.
+        let read = |prefix: &str, out: usize| -> Result<(Vec<f32>, Vec<f32>)> {
+            let host = |key: String, shape: &[usize]| -> Result<Vec<f32>> {
+                Ok(crate::rt::weights::cuda_tensor_shaped(map, &key, shape)?
+                    .host_cow()?
+                    .into_owned())
+            };
+            Ok((
+                host(format!("{prefix}.weight"), &[steps * out, cfg.hidden_size])?,
+                host(format!("{prefix}.bias"), &[steps * out])?,
+            ))
+        };
+        Ok(Self {
+            steps,
+            video: read("proj_out", cfg.video_patch_dim())?,
+            audio: read("audio_proj_out", cfg.audio_in_channels)?,
+            fused: Vec::new(),
+        })
+    }
+
+    /// Head `j` alone, as a placeholder `Linear` (never read by a forward).
+    fn head(&self, audio: bool, j: usize, hidden: usize) -> Result<Linear> {
+        let (w, b) = if audio { &self.audio } else { &self.video };
+        let out = b.len() / self.steps;
+        let mut l = Linear::from_tensors(
+            CudaTensor::from_vec(
+                w[j * out * hidden..(j + 1) * out * hidden].to_vec(),
+                vec![out, hidden],
+            )?,
+            Some(CudaTensor::from_vec(
+                b[j * out..(j + 1) * out].to_vec(),
+                vec![out],
+            )?),
+        )?;
+        l.set_f32_island();
+        Ok(l)
+    }
+}
+
 pub struct H3Transformer {
     cfg: H3TransformerConfig,
     proj_in: Linear,
@@ -2940,6 +2994,10 @@ pub struct H3Transformer {
     norm_out: CudaTensor,
     proj_out: Linear,
     audio_proj_out: Linear,
+    /// FastH3 Omni: the widened PDD heads and their per-step fusions; the
+    /// forward then reads `fused[step]` instead of `proj_out` /
+    /// `audio_proj_out` (which hold head 0 only as placeholders).
+    pdd: Option<PddHeads>,
     table: AdaLnTable,
     /// `norm_out` modulation `[steps * 2 * 2, hidden]` resident on the device:
     /// row `(2 * step + audio) * 2` is the shift, the next row `1 + scale`.
@@ -3153,6 +3211,50 @@ impl H3Transformer {
             l.set_f32_island();
             l
         };
+        let (proj_out, audio_proj_out, pdd) = match cfg.pdd_steps {
+            None => (
+                island(load_linear(
+                    map,
+                    "proj_out",
+                    cfg.hidden_size,
+                    cfg.video_patch_dim(),
+                    true,
+                    lora,
+                )?),
+                island(load_linear(
+                    map,
+                    "audio_proj_out",
+                    cfg.hidden_size,
+                    cfg.audio_in_channels,
+                    true,
+                    lora,
+                )?),
+                None,
+            ),
+            Some(steps) => {
+                if lora.as_ref().is_some_and(|f| {
+                    [
+                        "proj_out.weight",
+                        "proj_out.bias",
+                        "audio_proj_out.weight",
+                        "audio_proj_out.bias",
+                    ]
+                    .iter()
+                    .any(|k| f.touches(k))
+                }) {
+                    return Err(msg("h3 dit: an adapter on a PDD transformer's heads"));
+                }
+                let heads = PddHeads::load(map, &cfg, steps)?;
+                crate::rt::log::info(format_args!(
+                    "h3 dit: {steps} PDD heads per modality (fused per step at install)"
+                ));
+                (
+                    heads.head(false, 0, cfg.hidden_size)?,
+                    heads.head(true, 0, cfg.hidden_size)?,
+                    Some(heads),
+                )
+            }
+        };
         Ok(Self {
             proj_in: island(load_linear(
                 map,
@@ -3172,22 +3274,9 @@ impl H3Transformer {
             )?),
             blocks,
             norm_out: pinned_weight(map, "norm_out.norm.weight", &[cfg.hidden_size], lora)?,
-            proj_out: island(load_linear(
-                map,
-                "proj_out",
-                cfg.hidden_size,
-                cfg.video_patch_dim(),
-                true,
-                lora,
-            )?),
-            audio_proj_out: island(load_linear(
-                map,
-                "audio_proj_out",
-                cfg.hidden_size,
-                cfg.audio_in_channels,
-                true,
-                lora,
-            )?),
+            proj_out,
+            audio_proj_out,
+            pdd,
             out_mods: pinned(
                 table.out_mods.clone(),
                 vec![table.out_mods.len() / cfg.hidden_size, cfg.hidden_size],
@@ -3206,6 +3295,9 @@ impl H3Transformer {
     /// norm and the AdaLN table (the projections it was built from are not
     /// resident and are not stored).
     pub fn export(&self, w: &mut super::dit_tree::TreeWriter) -> Result<()> {
+        if self.pdd.is_some() {
+            return Err(msg("h3 dit: a PDD transformer is not exported to a tree"));
+        }
         w.linear("proj_in", &self.proj_in)?;
         w.linear("audio_proj_in", &self.audio_proj_in)?;
         w.linear("proj_out", &self.proj_out)?;
@@ -3235,6 +3327,11 @@ impl H3Transformer {
                 cfg.rotary_dim(),
                 cfg.attention_head_dim
             )));
+        }
+        if cfg.pdd_steps.is_some() {
+            return Err(msg(
+                "h3 dit: a pre-quantized tree of a PDD transformer is not supported",
+            ));
         }
         let quant = QuantMode::from_env().map_err(msg)?;
         let table = AdaLnTable::from_tree(&cfg, r, schedule)?;
@@ -3279,6 +3376,7 @@ impl H3Transformer {
                 cfg.hidden_size,
                 cfg.audio_in_channels,
             )?),
+            pdd: None,
             out_mods: pinned(
                 table.out_mods.clone(),
                 vec![table.out_mods.len() / cfg.hidden_size, cfg.hidden_size],
@@ -3290,6 +3388,59 @@ impl H3Transformer {
             quant,
             cfg,
         })
+    }
+
+    /// FastH3 Omni: fuse each schedule step's block of PDD heads
+    /// (`PDDReplicatedLinear._fused_params`: the block's normalised
+    /// integration weights in f32, `einsum` over the heads in f32) into one
+    /// f32-island `proj_out` / `audio_proj_out` per step. Required before a
+    /// forward of a PDD transformer; refused on any other.
+    pub fn install_pdd(
+        &mut self,
+        video: &fastvideo_models::h3::schedule::H3PddPlan,
+        audio: &fastvideo_models::h3::schedule::H3PddPlan,
+    ) -> Result<()> {
+        use fastvideo_models::h3::schedule::pdd_fuse_heads;
+        let hidden = self.cfg.hidden_size;
+        let Some(heads) = self.pdd.as_mut() else {
+            return Err(msg(
+                "h3 dit: PDD heads installed on a transformer without pdd_steps",
+            ));
+        };
+        if video.weights.len() != heads.steps || audio.weights.len() != heads.steps {
+            return Err(msg(format!(
+                "h3 dit: a {}-interval PDD plan for {} heads",
+                video.weights.len(),
+                heads.steps
+            )));
+        }
+        let fuse = |(w, b): &(Vec<f32>, Vec<f32>),
+                    plan: &fastvideo_models::h3::schedule::H3PddPlan,
+                    i: usize|
+         -> Result<Linear> {
+            let (start, _) = plan.block(i);
+            let coeffs = plan.fused_weights(i);
+            let fw = pdd_fuse_heads(w, heads.steps, start, &coeffs).map_err(msg)?;
+            let fb = pdd_fuse_heads(b, heads.steps, start, &coeffs).map_err(msg)?;
+            let out = fb.len();
+            let mut l = Linear::from_tensors(
+                CudaTensor::from_vec(fw, vec![out, hidden])?,
+                Some(CudaTensor::from_vec(fb, vec![out])?),
+            )?;
+            l.set_f32_island();
+            Ok(l)
+        };
+        let mut fused = Vec::with_capacity(video.num_steps());
+        for i in 0..video.num_steps() {
+            fused.push((fuse(&heads.video, video, i)?, fuse(&heads.audio, audio, i)?));
+        }
+        heads.fused = fused;
+        Ok(())
+    }
+
+    /// Whether this is a PDD transformer (FastH3 Omni).
+    pub fn is_pdd(&self) -> bool {
+        self.pdd.is_some()
     }
 
     /// Install RTX TeaCache with the run script's parameters. The default
@@ -3587,7 +3738,16 @@ impl H3Transformer {
                 "h3 dit: VSA needs to_gate_compress; load the transformer with the gate",
             ));
         }
-        if matches!(mode, AttnMode::Vsa(_) | AttnMode::SolVsa { .. }) && want_a > 0 {
+        // A segment plan (`H3Vsa::with_segments`: Omni's tile 128 with the
+        // reference regions) follows the packed order, interleaved condition
+        // audio included (`ref2va_vsa_segments`); the contiguous 64-tile plan
+        // does not.
+        let segment_plan = match mode {
+            AttnMode::Vsa(v) | AttnMode::SolVsa { vsa: v, .. } => v.plan().is_general(),
+            _ => false,
+        };
+        if matches!(mode, AttnMode::Vsa(_) | AttnMode::SolVsa { .. }) && want_a > 0 && !segment_plan
+        {
             return Err(msg("h3 dit: interleaved Ref2VA condition audio needs dense attention (VSA prefix assumes contiguous layout)"));
         }
         let seq = l.sequence_length();
@@ -3797,9 +3957,21 @@ impl H3Transformer {
             proj.forward(&n.mul(&scale)?.add(&shift)?)?
                 .reshape(vec![range.len, proj.out_dim()])
         };
+        let (proj_out, audio_proj_out) = match &self.pdd {
+            None => (&self.proj_out, &self.audio_proj_out),
+            Some(heads) => {
+                let (v, a) = heads.fused.get(step).ok_or_else(|| {
+                    msg(format!(
+                        "h3 dit: no fused PDD heads for step {step} ({} installed)",
+                        heads.fused.len()
+                    ))
+                })?;
+                (v, a)
+            }
+        };
         Ok((
-            head(l.video, false, &self.proj_out)?,
-            head(l.audio, true, &self.audio_proj_out)?,
+            head(l.video, false, proj_out)?,
+            head(l.audio, true, audio_proj_out)?,
         ))
     }
 }
@@ -3832,6 +4004,7 @@ pub(crate) mod tests {
             adaln_rank: None,
             source_num_layers: 2,
             kept_block_indices: vec![0, 1],
+            pdd_steps: None,
         }
     }
 
@@ -4058,6 +4231,104 @@ pub(crate) mod tests {
 
     fn seeded(n: usize, k: f32) -> Vec<f32> {
         (0..n).map(|i| (i as f32 * k + 0.3).sin()).collect()
+    }
+
+    /// FastH3 Omni's PDD heads: with head `j` = `(1 + j / 16)` times the
+    /// plain head, each step's fused head is the plain one times
+    /// `sum_j c_j (1 + j / 16)` over its block, so the forward is the plain
+    /// forward scaled by that factor (weight and bias alike).
+    #[test]
+    fn pdd_heads_fuse_each_steps_block_of_heads() {
+        use fastvideo_models::h3::config::H3InferenceContract;
+        use fastvideo_models::h3::schedule::H3JointSchedule as Joint;
+        let steps = 32usize;
+        let cfg = tiny_cfg();
+        let pdd_cfg = H3TransformerConfig {
+            pdd_steps: Some(steps),
+            ..cfg.clone()
+        };
+        let base = weights();
+        let widened = WeightMap::generated(move |key, shape| {
+            let head = key.starts_with("proj_out.") || key.starts_with("audio_proj_out.");
+            if !head {
+                let probe = weights();
+                return get(&probe, key, shape);
+            }
+            let per = shape[0] / steps;
+            let mut one = shape.to_vec();
+            one[0] = per;
+            let plain = get(&weights(), key, &one);
+            (0..steps)
+                .flat_map(|j| plain.iter().map(move |&x| x * (1.0 + j as f32 / 16.0)))
+                .collect()
+        });
+        let contract = H3InferenceContract::fasth3_omni();
+        let schedule = Joint::from_contract(&contract).unwrap();
+        let (pv, pa) = Joint::pdd_plans(&contract).unwrap().unwrap();
+        let plain = H3Transformer::load(cfg.clone(), &base, &schedule, false).unwrap();
+        let mut pdd = H3Transformer::load(pdd_cfg.clone(), &widened, &schedule, false).unwrap();
+        assert!(pdd.is_pdd() && !plain.is_pdd());
+        let layout = H3PackedLayout::new(2, (2, 2, 4), 1, cfg.patch_size).unwrap();
+        let dl = DeviceLayout::new(&cfg, layout.clone()).unwrap();
+        let (nv, na, nt) = (layout.video.len, layout.audio.len, layout.text.len);
+        let video = CudaTensor::from_vec(
+            seeded(nv * cfg.video_patch_dim(), 0.41),
+            vec![nv, cfg.video_patch_dim()],
+        )
+        .unwrap();
+        let audio = CudaTensor::from_vec(
+            seeded(na * cfg.audio_in_channels, 0.23),
+            vec![na, cfg.audio_in_channels],
+        )
+        .unwrap();
+        let text = CudaTensor::from_vec(
+            seeded(nt * cfg.hidden_size, 0.57),
+            vec![1, nt, cfg.hidden_size],
+        )
+        .unwrap();
+        let run = |m: &H3Transformer, step: usize| {
+            m.forward(
+                step,
+                &video,
+                &audio,
+                &text,
+                &dl,
+                AttnMode::Dense,
+                None,
+                None,
+                None,
+            )
+        };
+        assert!(
+            run(&pdd, 0).is_err(),
+            "a PDD forward needs its installed heads"
+        );
+        pdd.install_pdd(&pv, &pa).unwrap();
+        for step in [0usize, 5] {
+            let (gv, ga) = run(&pdd, step).unwrap();
+            let (wv, wa) = run(&plain, step).unwrap();
+            for ((got, want), plan) in [(gv, wv), (ga, wa)].iter().zip([&pv, &pa]) {
+                let (start, _) = plan.block(step);
+                let factor: f32 = plan
+                    .fused_weights(step)
+                    .iter()
+                    .enumerate()
+                    .map(|(j, c)| c * (1.0 + (start + j) as f32 / 16.0))
+                    .sum();
+                for (g, w) in got
+                    .host_cow()
+                    .unwrap()
+                    .iter()
+                    .zip(want.host_cow().unwrap().iter())
+                {
+                    let w = w * factor;
+                    assert!(
+                        (g - w).abs() <= 1e-4 * (1.0 + w.abs()),
+                        "step {step}: {g} vs {w}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

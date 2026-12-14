@@ -15,7 +15,7 @@ use fastvideo_cudarc::{GenerateConfig, LoadParts, WanPipeline};
 use fastvideo_models::plug::{PlugFamily, PlugRecipe};
 use fastvideo_protocol::{Anchor, ApiError, JobMetrics, ResolvedJob};
 
-use super::caps::{WanDecoder, WanRecipe, WanSampler};
+use super::caps::{WanAttention, WanDecoder, WanRecipe, WanSampler};
 use super::output::{api_err, stages};
 use fastvideo_cudarc::Hooks;
 
@@ -60,9 +60,15 @@ pub fn load_pipeline(
     recipe: &WanRecipe,
     obs: &mut dyn FnMut(&'static str),
 ) -> Result<WanPipeline, ApiError> {
-    let dit = match recipe.plug.as_deref() {
-        None => None,
-        Some(name) => Some(load_plug_dit(recipe, name, obs)?),
+    let dit = match (recipe.plug.as_deref(), recipe.dit.as_deref()) {
+        (Some(_), Some(_)) => {
+            return Err(ApiError::engine_failed(
+                "wan: a recipe names either a LongLive-Plug recipe or its own dit, not both",
+            ))
+        }
+        (Some(name), None) => Some(load_plug_dit(recipe, name, obs)?),
+        (None, Some(dir)) => Some(load_own_dit(dir, obs)?),
+        (None, None) => None,
     };
     let mut pipe = load_pipeline_with_dit(recipe, obs, dit)?;
     pipe.set_step_distill(step_distill(&recipe.sampler));
@@ -78,6 +84,21 @@ pub fn step_distill(sampler: &WanSampler) -> Option<StepDistill> {
         }),
         _ => None,
     }
+}
+
+/// A recipe's own transformer directory (`recipe.dit`: the FastWan-QAD
+/// checkpoints beside FastWan2.1's text encoder and VAE).
+fn load_own_dit(
+    dir: &Path,
+    obs: &mut dyn FnMut(&'static str),
+) -> Result<fastvideo_cudarc::rt::weights::WeightMap, ApiError> {
+    obs("wan_dit");
+    fastvideo_cudarc::rt::weights::WeightMap::from_dir(dir).map_err(|e| {
+        api_err(
+            &format!("wan dit {}", dir.display()),
+            fastvideo_cudarc::wan::pipeline::PipelineError::Tensor(e),
+        )
+    })
 }
 
 /// `recipe.weights/transformer` with the Plug recipe's adapters merged on
@@ -129,6 +150,20 @@ pub fn load_pipeline_with_dit(
         .as_ref()
         .filter(|_| fastvideo_models::settings::env_var_os("FASTVIDEO_TAE_DIR").is_none())
         .map(|d| EnvGuard::set("FASTVIDEO_TAE_DIR", &d.to_string_lossy()));
+    // The recipe's low-bit linears and attention kernel, read by the DiT
+    // load on this thread (`FASTVIDEO_WAN_QUANT` still overrides the
+    // linears).
+    let _linears = recipe
+        .linears
+        .mode()
+        .map(|m| {
+            fastvideo_cudarc::rt::quant::WanQuantPlan::parse(m)
+                .map(fastvideo_cudarc::rt::quant::WanQuantPlan::scoped)
+        })
+        .transpose()
+        .map_err(|e| ApiError::engine_failed(format!("wan: linears: {e}")))?;
+    let _fp4 =
+        fastvideo_cudarc::rt::attn_fp4::wan_dense_scope(recipe.attention == WanAttention::Fp4);
     obs("wan_pipeline");
     let pipe = WanPipeline::load_with_dit(
         &recipe.weights,
@@ -235,6 +270,11 @@ impl WanModel {
         hooks: Hooks<'_>,
     ) -> Result<JobMetrics, ApiError> {
         let cfg = Self::config(&self.recipe, self.text_cache.as_deref(), job)?;
+        // SageAttention2 on the dense self-attention (sm_120 only;
+        // `FASTVIDEO_ATTN_SAGE` overrides), as FastVideo's `SAGE_ATTN`.
+        let _sage = fastvideo_cudarc::rt::attn_sage::recipe_scope(
+            self.recipe.attention == WanAttention::Sage2,
+        );
         run_pipeline(&self.pipe, &cfg, dir, hooks)
     }
 }

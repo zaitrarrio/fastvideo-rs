@@ -328,6 +328,43 @@ pub struct VsaCtx {
     pub topk: usize,
     pub seq: usize,
     pub group: usize,
+    /// Dense FP4 attention ([`fp4_dense_attention_device`]) instead of VSA:
+    /// every key tile selected for every query tile.
+    pub dense_fp4: Option<DenseFp4>,
+}
+
+/// The all-tiles selection of a dense-FP4 [`VsaCtx`], per `b · heads`
+/// (built on first use, then shared by every layer and step), and the zero
+/// coarse branch its combine adds.
+#[cfg(feature = "cuda")]
+#[derive(Default)]
+pub struct DenseFp4 {
+    by_bh: std::sync::Mutex<std::collections::HashMap<usize, std::sync::Arc<DenseFp4Bufs>>>,
+}
+
+/// One `b · heads`'s all-tiles selection and zero coarse branch.
+#[cfg(feature = "cuda")]
+type DenseFp4Bufs = (
+    cudarc::driver::CudaSlice<u32>,
+    cudarc::driver::CudaSlice<f32>,
+);
+
+#[cfg(feature = "cuda")]
+impl std::fmt::Debug for DenseFp4 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DenseFp4")
+    }
+}
+
+/// Query tile `q`'s key tiles in a dense-FP4 selection: all of them, in
+/// order (the kernel's `selected[bh][tile][topk]` with `topk = num_tiles`).
+pub fn all_tiles_selection(bh: usize, num_tiles: usize) -> Vec<u32> {
+    let row: Vec<u32> = (0..num_tiles as u32).collect();
+    let mut out = Vec::with_capacity(bh * num_tiles * num_tiles);
+    for _ in 0..bh * num_tiles {
+        out.extend_from_slice(&row);
+    }
+    out
 }
 
 #[cfg(feature = "cuda")]
@@ -342,8 +379,100 @@ impl VsaCtx {
             topk,
             seq: plan.seq,
             group: group.max(1),
+            dense_fp4: None,
         })
     }
+
+    /// Whether this is a [`Self::dense_fp4`] context.
+    pub fn is_dense_fp4(&self) -> bool {
+        self.dense_fp4.is_some()
+    }
+
+    /// The tiling of a grid for dense FP4 attention: every key tile for
+    /// every query tile (sparsity 0), no coarse branch.
+    pub fn dense_fp4(grid: (usize, usize, usize)) -> Result<Self> {
+        let plan = TilePlan::new(grid)?;
+        let nb = plan.num_tiles();
+        let dev = super::ops::vsa_plan_upload(&plan.slot_src, &plan.block_sizes, TILE_ELEMS)?;
+        Ok(Self {
+            plan: dev,
+            topk: nb,
+            seq: plan.seq,
+            group: nb,
+            dense_fp4: Some(DenseFp4::default()),
+        })
+    }
+}
+
+/// Dense attention on block-scaled FP4 tensor cores (sm_120): FastVideo's
+/// SageAttention3 FP4 recipe (`attn_qat_infer`, `sageattn_blackwell`: Q and K
+/// per 16 head dims, V per 16 keys, P per 16 keys inside the online softmax,
+/// each `amax / 6` as E4M3; no smoothing), run by the sparse FP4 VSA kernel
+/// ([`super::attn_fp4`]) with every key tile selected, so nothing is
+/// skipped. `p_single`: upstream's `single_level_p_quant` (its dense default).
+/// `[b, heads, seq, dim]` in, `[bh, seq, dim]` out, `dim` 128. The 64-token
+/// tiles are the VSA cubes, so V's and P's 16-key scale groups are 16 keys
+/// of a cube, not 16 consecutive tokens as upstream's kernel groups them.
+#[cfg(feature = "cuda")]
+#[allow(clippy::too_many_arguments)]
+pub fn fp4_dense_attention_device(
+    q: &cudarc::driver::CudaSlice<f32>,
+    k: &cudarc::driver::CudaSlice<f32>,
+    v: &cudarc::driver::CudaSlice<f32>,
+    ctx: &VsaCtx,
+    bh: usize,
+    seq: usize,
+    dim: usize,
+    scale: f32,
+    p_single: bool,
+) -> Result<cudarc::driver::CudaSlice<f32>> {
+    use super::ops;
+    let dense = ctx.dense_fp4.as_ref().ok_or_else(|| {
+        TensorError::Message("fp4 dense attention on a sparse VSA context".into())
+    })?;
+    if dim != super::attn_fp4::HEAD_DIM || seq != ctx.seq {
+        return Err(TensorError::Message(format!(
+            "fp4 dense attention: head dim {dim} (needs {}), seq {seq} (plan {})",
+            super::attn_fp4::HEAD_DIM,
+            ctx.seq
+        )));
+    }
+    let nb = ctx.plan.num_tiles;
+    let sel = {
+        let mut map = dense.by_bh.lock().expect("dense fp4 lock");
+        match map.get(&bh) {
+            Some(s) => s.clone(),
+            None => {
+                let dev = super::device::global_device()
+                    .ok_or_else(|| TensorError::Message("no device".into()))?;
+                let selected = dev
+                    .stream
+                    .memcpy_stod(&all_tiles_selection(bh, nb))
+                    .map_err(|e| TensorError::Message(e.to_string()))?;
+                let zeros = ops::fill_device(bh * nb * dim, 0.0)?;
+                let s = std::sync::Arc::new((selected, zeros));
+                map.insert(bh, s.clone());
+                s
+            }
+        }
+    };
+    use super::stats::phase;
+    let sparse = phase("fp4_dense_attn", || {
+        let tiles = super::attn_fp4::quantize(
+            &super::attn_fp4::Fp4In::F32 { q, k, v },
+            &ctx.plan,
+            bh,
+            seq,
+        )?;
+        super::attn_fp4::fine(&tiles, &sel.0, &ctx.plan, nb, scale, 0, nb, p_single)
+    })?;
+    let mut out = ops::alloc(bh * seq * dim)?;
+    phase("fp4_dense_untile", || {
+        ops::vsa_combine_device(
+            &sparse, &sel.1, None, &ctx.plan, &mut out, bh, nb, 0, seq, dim,
+        )
+    })?;
+    Ok(out)
 }
 
 /// VSA on device, `[b, heads, seq, dim]` in and out.

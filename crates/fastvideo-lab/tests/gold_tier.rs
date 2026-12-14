@@ -223,10 +223,16 @@ fn gold_plan(lab: &Lab) -> (TreeSources, WeightsPlan) {
 /// box) that the owner has not published to R2 yet: the one gold arm that
 /// reads each is gated on it and skips (`weights incomplete`) until the
 /// `weights-r2.tsv` row lands, when this list empties again.
-const PENDING_R2: &[(&str, &str)] = &[(
-    "history-forcing-1.3b-safetensors",
-    "scripts/gpu/convert-history-forcing.py's output (docs/ports/wan.md \"History Forcing\"), hashes recorded 2026-11-18; the owner publishes it with r2-weights.py publish-dir",
-)];
+const PENDING_R2: &[(&str, &str)] = &[
+    (
+        "history-forcing-1.3b-safetensors",
+        "scripts/gpu/convert-history-forcing.py's output (docs/ports/wan.md \"History Forcing\"), hashes recorded 2026-11-18; the owner publishes it with r2-weights.py publish-dir",
+    ),
+    (
+        "fasth3-omni-8step-v1",
+        "FastH3 Omni's Hub tree (weights-manifest.tsv, hashes in weights-sha256.tsv, 2026-12-14): on the EU volume outside FV_EU_VOLUME_TREES (uncompared), not yet in R2; the owner publishes it with r2-weights.py publish-hub",
+    ),
+];
 
 #[test]
 fn every_gold_arm_reads_trees_on_the_volume_or_in_r2() {
@@ -264,7 +270,7 @@ fn every_gold_arm_reads_trees_on_the_volume_or_in_r2() {
         );
     }
     assert_eq!(pending.len(), PENDING_R2.len(), "{pending:?}");
-    assert_eq!(plan.arms.len(), 36, "every gold variant runs (one of them, history-forcing-1.3b, skipped at its gate until its tree is published)");
+    assert_eq!(plan.arms.len(), 40, "every gold variant runs (one of them, history-forcing-1.3b, skipped at its gate until its tree is published)");
     // The R2-only arms the volume tier skipped now fetch (ADR-0023 §3). Since
     // the 2026-11-24 fill (docs/ops/runpod-volumes.md §0b) the H3 arms
     // (fasth3-8step-dense, vdn-h3, h3-larry-turbo, fasth3-trim-nvfp4) read
@@ -302,9 +308,11 @@ fn the_gold_container_disk_holds_its_largest_arm() {
     // wan21-t2v-14b with its LongLive-Plug adapters (wan14b-plug-4step),
     // 84.09 GB, the largest arm since the 2026-11-24 fill put the H3 trees
     // on the volume (before: h3-8step, 147.86 GB); every distinct tree
-    // fetched once (213.24 GB; 536.27 GB before) in the tier's order.
+    // fetched once (230.27 GB since the three FastWan-QAD transformer trees,
+    // 3 x 5.68 GB; 213.24 GB before them, 536.27 GB before the fill) in the
+    // tier's order.
     assert_eq!(plan.peak_bytes, 84_087_639_322);
-    assert_eq!(plan.fetch_bytes, 213_243_575_813);
+    assert_eq!(plan.fetch_bytes, 230_271_790_778);
     let peak_gb = plan.peak_bytes.div_ceil(1_000_000_000);
     assert!(
         u64::from(tier.container_disk_gb) >= peak_gb + DISK_RESERVE_GB,

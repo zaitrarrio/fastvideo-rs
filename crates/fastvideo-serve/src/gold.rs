@@ -29,7 +29,7 @@ use crate::native::Native;
 
 /// The gold files this binary was built with (`lab/gold/*.toml`, one per
 /// variant; `embedded_list_is_the_directory` holds it to the directory).
-pub const EMBEDDED_GOLD: [(&str, &str); 36] = [
+pub const EMBEDDED_GOLD: [(&str, &str); 40] = [
     (
         "lab/gold/fasth3-4step-vsa-480p-taeh3.toml",
         include_str!("../../../lab/gold/fasth3-4step-vsa-480p-taeh3.toml"),
@@ -55,6 +55,10 @@ pub const EMBEDDED_GOLD: [(&str, &str); 36] = [
         include_str!("../../../lab/gold/fasth3-8step-dense.toml"),
     ),
     (
+        "lab/gold/fasth3-omni-8step.toml",
+        include_str!("../../../lab/gold/fasth3-omni-8step.toml"),
+    ),
+    (
         "lab/gold/fasth3-trim-8step.toml",
         include_str!("../../../lab/gold/fasth3-trim-8step.toml"),
     ),
@@ -73,6 +77,18 @@ pub const EMBEDDED_GOLD: [(&str, &str); 36] = [
     (
         "lab/gold/fasth3-v2-nvfp4.toml",
         include_str!("../../../lab/gold/fasth3-v2-nvfp4.toml"),
+    ),
+    (
+        "lab/gold/fastwan-qad-1.3b-sa2.toml",
+        include_str!("../../../lab/gold/fastwan-qad-1.3b-sa2.toml"),
+    ),
+    (
+        "lab/gold/fastwan-qad-1.3b.toml",
+        include_str!("../../../lab/gold/fastwan-qad-1.3b.toml"),
+    ),
+    (
+        "lab/gold/fastwan-qad-fp8-1.3b.toml",
+        include_str!("../../../lab/gold/fastwan-qad-fp8-1.3b.toml"),
     ),
     (
         "lab/gold/fastwan21-1.3b-taehv.toml",

@@ -10,6 +10,7 @@
 #                                      fasth3-4step-vsa-nvfp4 vdn-h3 vdn-h3-8step h3-base h3-ref2va h3-ref2va-turbo fasth3-4step-vsa
 #                                      fasth3-4step-dense sol-h3 sol-h3-spark
 #                                      ltx25-two-stage ltx23 fastwan21-1.3b
+#                                      fastwan-qad-1.3b fastwan-qad-1.3b-sa2 fastwan-qad-fp8-1.3b
 #                                      wan22-ti2v-5b fastwan22-ti2v-5b wan21-t2v-14b
 #                                      sfwan21-1.3b sana-video-2b-480p
 #                                      mmaudio-44k-v2 fastwan21-1.3b-mmaudio
@@ -132,6 +133,10 @@ needs() {
     # FastVideo/FastWan2.1-T2V-1.3B-Diffusers (the wan family).
     fastwan21-1.3b)
       echo "fastwan21-1.3b:transformer fastwan21-1.3b:vae fastwan21-1.3b:text_encoder fastwan21-1.3b:tokenizer" ;;
+    # FastVideo/FastWan-QAD-{1.3B,1.3B-SA2,FP8-1.3B}: the transformer only; the
+    # text encoder, tokenizer and VAE are FastWan2.1's (byte-identical upstream).
+    fastwan-qad-1.3b | fastwan-qad-1.3b-sa2 | fastwan-qad-fp8-1.3b)
+      echo "$1:transformer $(needs fastwan21-1.3b)" ;;
     # Wan Diffusers trees (weights-manifest.tsv rows of the same name).
     wan22-ti2v-5b | fastwan22-ti2v-5b | wan21-t2v-14b | sfwan21-1.3b | wan21-t2v-1.3b)
       echo "$1:transformer $1:vae $1:text_encoder $1:tokenizer $1:scheduler" ;;
@@ -247,6 +252,7 @@ needs() {
 }
 
 CELLS=(fasth3-8step fasth3-trim-8step fasth3-trim-8step-nvfp4 fasth3-v2-nvfp4 fasth3-4step-vsa-nvfp4 vdn-h3 vdn-h3-8step h3-base fasth3-4step-vsa fasth3-4step-dense sol-h3 sol-h3-spark h3-ref2va h3-ref2va-turbo ltx25-two-stage ltx23 fastwan21-1.3b
+  fastwan-qad-1.3b fastwan-qad-1.3b-sa2 fastwan-qad-fp8-1.3b
   wan22-ti2v-5b fastwan22-ti2v-5b wan21-t2v-14b sfwan21-1.3b mmaudio-44k-v2 fastwan21-1.3b-mmaudio sfwan21-1.3b-mmaudio hy15-480-t2v hy15-480-i2v hy15-720-t2v hy15-720-i2v aux text-fp8 dit-prequant upscalers
   ltx25-ic-lora-ingredients ltx25-ref2v ltx25-dev ltx25-extras ltx25-ic-lora-upscaler ltx25-ic-lora-hdr ltx25-lora-slowmo ltx25-int8 ltx25-int4 ltx25-a2v-guided ltx2 longlive-1.3b longlive2-5b longlive2-5b-nvfp4 longlive-plug longlive-rs
   history-forcing-1.3b sana-video-2b-480p wan21-t2v-1.3b wan22-t2v-a14b ltx23-hq lingbot-moe cosmos3-super upsampler-local
@@ -275,6 +281,7 @@ variant_trees() {
     vdn-h3-8step) echo "h3-base vdn-h3-dmd-250-turbo vdn-h3-stage-b-2000" ;;
     h3-ref2v-max) echo "h3-base h3-ref2va" ;;
     h3-ref2v-turbo) echo "h3-base h3-ref2va" ;;
+    fasth3-omni-8step) echo "fasth3-omni-8step-v1 h3-base" ;;
     fasth3-v2-nvfp4-taeh3) echo "auxiliary/tae/taeh3.safetensors fasth3-v2-nvfp4 h3-base" ;;
     fasth3-4step-vsa-nvfp4-taeh3) echo "auxiliary/tae/taeh3.safetensors fasth3-4step-vsa-nvfp4 h3-base" ;;
     fasth3-4step-vsa-taeh3) echo "FastH3-4-step-Preview-v1-LoRA auxiliary/tae/taeh3.safetensors h3-base" ;;
@@ -290,13 +297,16 @@ variant_trees() {
     wan14b-plug-4step) echo "longlive-plug/wan21-t2v-14b-cfg longlive-plug/wan21-t2v-14b-few-step wan21-t2v-14b" ;;
     fastwan21-1.3b) echo "fastwan21-1.3b" ;;
     fastwan21-1.3b-taehv) echo "auxiliary/tae/taew2_1.safetensors fastwan21-1.3b" ;;
+    fastwan-qad-1.3b) echo "auxiliary/tae/taew2_1.safetensors fastwan-qad-1.3b fastwan21-1.3b" ;;
+    fastwan-qad-1.3b-sa2) echo "auxiliary/tae/taew2_1.safetensors fastwan-qad-1.3b-sa2 fastwan21-1.3b" ;;
+    fastwan-qad-fp8-1.3b) echo "auxiliary/tae/taew2_1.safetensors fastwan-qad-fp8-1.3b fastwan21-1.3b" ;;
     sfwan21-1.3b) echo "auxiliary/tae/taew2_1.safetensors sfwan21-1.3b" ;;
     longlive-1.3b) echo "auxiliary/tae/taew2_1.safetensors longlive-1.3b-safetensors sfwan21-1.3b" ;;
     history-forcing-1.3b) echo "auxiliary/tae/taew2_1.safetensors history-forcing-1.3b-safetensors sfwan21-1.3b" ;;
     *) return 1 ;;
   esac
 }
-FV_VARIANT_IDS="sol-h3 fasth3-4step-vsa fasth3-4step-vsa-480p-taeh3 fasth3-8step-dense fasth3-trim-8step fasth3-trim-nvfp4 fasth3-trim-nvfp4-fast fasth3-v2-nvfp4 fasth3-4step-vsa-nvfp4 h3-larry-turbo h3-lightx2v-turbo h3-lightx2v-turbo-v01 h3-plug-4step h3-plug-cfg vdn-h3 vdn-h3-8step h3-ref2v-max h3-ref2v-turbo fasth3-v2-nvfp4-taeh3 fasth3-4step-vsa-nvfp4-taeh3 fasth3-4step-vsa-taeh3 ltx25-distill-dense ltx25-distill-inplace ltx25-distill-sol ltx25-distill-sol-nvfp4-taehv ltx25-ref2v ltx25-a2v-guided wan22-ti2v-5b fastwan22-ti2v-5b fastwan22-ti2v-5b-taehv wan14b-plug-4step fastwan21-1.3b fastwan21-1.3b-taehv sfwan21-1.3b longlive-1.3b history-forcing-1.3b"
+FV_VARIANT_IDS="sol-h3 fasth3-4step-vsa fasth3-4step-vsa-480p-taeh3 fasth3-8step-dense fasth3-trim-8step fasth3-trim-nvfp4 fasth3-trim-nvfp4-fast fasth3-v2-nvfp4 fasth3-4step-vsa-nvfp4 h3-larry-turbo h3-lightx2v-turbo h3-lightx2v-turbo-v01 h3-plug-4step h3-plug-cfg vdn-h3 vdn-h3-8step h3-ref2v-max h3-ref2v-turbo fasth3-omni-8step fasth3-v2-nvfp4-taeh3 fasth3-4step-vsa-nvfp4-taeh3 fasth3-4step-vsa-taeh3 ltx25-distill-dense ltx25-distill-inplace ltx25-distill-sol ltx25-distill-sol-nvfp4-taehv ltx25-ref2v ltx25-a2v-guided wan22-ti2v-5b fastwan22-ti2v-5b fastwan22-ti2v-5b-taehv wan14b-plug-4step fastwan21-1.3b fastwan21-1.3b-taehv fastwan-qad-1.3b fastwan-qad-1.3b-sa2 fastwan-qad-fp8-1.3b sfwan21-1.3b longlive-1.3b history-forcing-1.3b"
 # END GENERATED
 
 # The weights-sha256.tsv dests a composite cell also checks (sha:<dest>).

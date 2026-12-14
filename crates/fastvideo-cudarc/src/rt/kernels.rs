@@ -159,6 +159,7 @@ kernel_fns!(
     vsa_fused_attn,
     vsa_mask_pad,
     vsa_combine,
+    vsa_h3_expand_sel,
     sol_tile_sum,
     sol_diag_threshold,
     sol_exact_lists,
