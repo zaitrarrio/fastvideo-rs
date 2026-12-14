@@ -833,6 +833,26 @@ extern "C" __global__ void vsa_combine(
         }
     }
 }
+// VSA-H3 general plan: logical key tiles into physical (64-slot) selection
+// lists. Thread = (logical row R, half h, column m, half e):
+// out[(R * ratio + h) * out_cols + (col_off + m) * ratio + e] = src * ratio + e
+// with src = sel[R * k + m] (has_sel) or base + m.
+extern "C" __global__ void vsa_h3_expand_sel(
+    const unsigned int* sel, int has_sel, unsigned int* out, long total, int k, int base,
+    int col_off, int out_cols, int ratio
+) {
+    long i = (long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= total) return;
+    int e = (int)(i % ratio);
+    long rest = i / ratio;
+    int m = (int)(rest % k);
+    rest /= k;
+    int h = (int)(rest % ratio);
+    long r = rest / ratio;
+    unsigned int src = has_sel ? sel[r * k + m] : (unsigned int)(base + m);
+    out[(r * ratio + h) * (long)out_cols + (long)(col_off + m) * ratio + e] =
+        src * (unsigned int)ratio + (unsigned int)e;
+}
 // Tiled flash attention (online softmax, O(d) memory per block). Opt-in via
 // FASTVIDEO_SDPA=flash: the barrier syncs per key tile make it slower than
 // dense cuBLAS attention at the sequence lengths this crate runs.

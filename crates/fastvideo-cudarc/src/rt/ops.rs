@@ -1774,6 +1774,93 @@ pub fn vsa_combine_device(
     )
 }
 
+/// An uninitialised `u32` device buffer.
+#[cfg(feature = "cuda")]
+pub fn alloc_u32(n: usize) -> Result<CudaSlice<u32>> {
+    let dev = ctx()?;
+    unsafe { dev.stream.alloc::<u32>(n.max(1)) }.map_err(err)
+}
+
+/// VSA-H3's general plan: write `k` logical key tiles of every logical
+/// query row into the physical (64-slot) selection lists, at logical column
+/// `col_off` of `out_cols / ratio`. Logical tile `t` is physical tiles
+/// `ratio * t .. ratio * t + ratio`; each logical query row fills its
+/// `ratio` physical rows alike (upstream's tile-128 fallback). `sel`
+/// `[rows_logical, k]` holds the tiles; `None` writes `base .. base + k`.
+#[cfg(feature = "cuda")]
+#[allow(clippy::too_many_arguments)]
+fn vsa_h3_expand(
+    sel: Option<&CudaSlice<u32>>,
+    out: &mut CudaSlice<u32>,
+    rows_logical: usize,
+    k: usize,
+    base: usize,
+    col_off: usize,
+    out_cols: usize,
+    ratio: usize,
+) -> Result<()> {
+    check(
+        "vsa_h3_expand",
+        ratio > 0
+            && (col_off + k) * ratio <= out_cols
+            && out.len() >= rows_logical * ratio * out_cols
+            && sel.is_none_or(|s| s.len() >= rows_logical * k),
+    )?;
+    let total = rows_logical * ratio * k * ratio;
+    if total == 0 {
+        return Ok(());
+    }
+    let dev = ctx()?;
+    let placeholder;
+    let (sel_ref, has_sel) = match sel {
+        Some(s) => (s, 1i32),
+        None => {
+            placeholder = alloc_u32(1)?;
+            (&placeholder, 0i32)
+        }
+    };
+    let (total_i, k_i, base_i, col_i, cols_i, r_i) = (
+        total as i64,
+        k as i32,
+        base as i32,
+        col_off as i32,
+        out_cols as i32,
+        ratio as i32,
+    );
+    launch!(dev.stream, &dev.kernels.vsa_h3_expand_sel, cfg_n(total);
+        sel_ref, &has_sel, out, &total_i, &k_i, &base_i, &col_i, &cols_i, &r_i)
+    .map_err(err)?;
+    Ok(())
+}
+
+/// [`vsa_h3_expand`] of a top-k result (`Some`) or of `0 .. k` (`None`).
+#[cfg(feature = "cuda")]
+pub fn vsa_h3_expand_sel_device(
+    sel: Option<&CudaSlice<u32>>,
+    out: &mut CudaSlice<u32>,
+    rows_logical: usize,
+    k: usize,
+    col_off: usize,
+    out_cols: usize,
+    ratio: usize,
+) -> Result<()> {
+    vsa_h3_expand(sel, out, rows_logical, k, 0, col_off, out_cols, ratio)
+}
+
+/// [`vsa_h3_expand`] of the whole tile range `start .. start + len`.
+#[cfg(feature = "cuda")]
+pub fn vsa_h3_expand_range_device(
+    out: &mut CudaSlice<u32>,
+    rows_logical: usize,
+    start: usize,
+    len: usize,
+    col_off: usize,
+    out_cols: usize,
+    ratio: usize,
+) -> Result<()> {
+    vsa_h3_expand(None, out, rows_logical, len, start, col_off, out_cols, ratio)
+}
+
 /// [`vsa_combine_device`]; `round16` combines with H3 upstream's bf16
 /// rounding points.
 #[cfg(feature = "cuda")]

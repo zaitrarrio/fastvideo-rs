@@ -543,6 +543,84 @@ fn contract_from_inference_json(path: &Path) -> Result<H3InferenceContract> {
     }
 }
 
+/// `_h3_vsa_single_region_segments`: `[text, condition video, audio,
+/// video grid]` of a contiguous layout.
+fn single_region_vsa_segments(layout: &H3PackedLayout) -> Result<Vec<super::vsa::VsaSegment>> {
+    use super::vsa::VsaSegment;
+    let contiguous = layout.text.start == 0
+        && layout.cond.start == layout.text.end()
+        && layout.audio.start == layout.cond.end()
+        && layout.video.start == layout.audio.end();
+    if !contiguous {
+        return Err(msg(
+            "vsa-h3: the single-region plan needs the [text | cond | audio | video] packing",
+        ));
+    }
+    Ok(vec![
+        VsaSegment::Dense(layout.text.len),
+        VsaSegment::Dense(layout.cond.len),
+        VsaSegment::Dense(layout.audio.len),
+        VsaSegment::Region(layout.token_grid),
+    ])
+}
+
+/// `_h3_vsa_ref2va_segments`: `[text | each reference (image and audio rows
+/// dense, a video's grid a region) | target audio | target video]`, in packed
+/// order, checked to tile the sequence.
+pub(crate) fn ref2va_vsa_segments(
+    layout: &H3PackedLayout,
+    refs: &[fastvideo_models::h3::reference::PreparedReference],
+    patch: [usize; 3],
+) -> std::result::Result<Vec<super::vsa::VsaSegment>, String> {
+    use super::vsa::VsaSegment;
+    use fastvideo_models::h3::reference::PreparedReference;
+    let mut segs = vec![VsaSegment::Dense(layout.text.len)];
+    let mut rows = layout.text.len;
+    for r in refs {
+        match r {
+            PreparedReference::Image(_) => {
+                let n = r.video_rows(patch)?;
+                segs.push(VsaSegment::Dense(n));
+                rows += n;
+            }
+            PreparedReference::Audio { .. } => {
+                segs.push(VsaSegment::Dense(r.audio_rows()));
+                rows += r.audio_rows();
+            }
+            PreparedReference::Video {
+                num_latent_frames,
+                latent_height,
+                latent_width,
+                ..
+            } => {
+                if r.audio_rows() > 0 {
+                    segs.push(VsaSegment::Dense(r.audio_rows()));
+                    rows += r.audio_rows();
+                }
+                let grid = (
+                    num_latent_frames / patch[0],
+                    latent_height / patch[1],
+                    latent_width / patch[2],
+                );
+                segs.push(VsaSegment::Region(grid));
+                rows += r.video_rows(patch)?;
+            }
+        }
+    }
+    let target_audio = layout.audio.len;
+    segs.push(VsaSegment::Dense(target_audio));
+    rows += target_audio;
+    segs.push(VsaSegment::Region(layout.token_grid));
+    rows += layout.video.len;
+    if rows != layout.sequence_length() || layout.audio.start + target_audio != layout.video.start {
+        return Err(format!(
+            "vsa-h3: reference segments reach {rows} rows of a {}-row layout",
+            layout.sequence_length()
+        ));
+    }
+    Ok(segs)
+}
+
 /// A PDD checkpoint's `fastvideo_inference.json` (FastH3 Omni): every field
 /// the contract needs, read and checked against itself.
 fn pdd_contract_from_json(
@@ -1873,6 +1951,10 @@ impl H3Pipeline {
         }
 
         let anchors = request.keyframe_anchors();
+        // VSA-H3 segments of a Ref2VA layout (FastVideo
+        // `_h3_vsa_ref2va_segments`), for a contract with a reference keep
+        // rate: every reference video a region of its own.
+        let mut ref_segments: Option<Vec<super::vsa::VsaSegment>> = None;
         let (mut layout, cond_rows, cond_audio_rows) = if request.is_ref2va() {
             let encoded = encode_ref2va_conditions(
                 &self.vae_source,
@@ -1895,6 +1977,9 @@ impl H3Pipeline {
                 &encoded.prepared,
             )
             .map_err(msg)?;
+            ref_segments = Some(
+                ref2va_vsa_segments(&layout, &encoded.prepared, cfg.patch_size).map_err(msg)?,
+            );
             (layout, Some(encoded.video_rows), encoded.audio_rows)
         } else if anchors.is_empty() {
             (
@@ -1913,8 +1998,12 @@ impl H3Pipeline {
             layout.set_text_token_tags(&text.token_tags).map_err(msg)?;
         }
         let sequence_length = layout.sequence_length();
-        // Interleaved Ref2VA condition audio breaks VSA's contiguous-prefix tiles.
-        let force_dense = layout.num_condition_audio_rows > 0;
+        // The segment plan (FastH3 Omni: tile 128, reference-video regions)
+        // tiles any packing; the contiguous plan cannot tile interleaved
+        // Ref2VA condition audio.
+        let segment_plan =
+            self.contract.vsa_ref_keep_rate.is_some() || self.contract.vsa_tile_size != 64;
+        let force_dense = layout.num_condition_audio_rows > 0 && !segment_plan;
         let sol_kind = self.techniques.sol_policy;
         // A Sol route with `dense_backend = "vsa"` runs its dense calls on VSA.
         let sol_dense_vsa = self.techniques.sol().is_some_and(|s| s.dense_vsa)
@@ -1946,13 +2035,30 @@ impl H3Pipeline {
             let Some(vsa_cfg) = vsa_cfg else {
                 return Ok(None);
             };
-            Ok(Some(
+            let base = if segment_plan {
+                // Upstream: reference regions only with a keep rate and
+                // references; otherwise `[text, cond, audio, video]`.
+                let segments = match (&ref_segments, self.contract.vsa_ref_keep_rate) {
+                    (Some(segs), Some(_)) => segs.clone(),
+                    _ => single_region_vsa_segments(layout)?,
+                };
+                H3Vsa::with_segments(
+                    &segments,
+                    cfg.num_attention_heads,
+                    cfg.attention_head_dim,
+                    vsa_cfg,
+                    self.contract.vsa_ref_keep_rate,
+                )?
+            } else {
                 H3Vsa::new(
                     layout,
                     cfg.num_attention_heads,
                     cfg.attention_head_dim,
                     vsa_cfg,
                 )?
+            };
+            Ok(Some(
+                base
                 .with_schedule(vsa_cfg.sparsity, self.techniques.vsa_schedule.clone())
                 .with_fp8(self.techniques.fp8_attention.vsa)
                 .with_fp4(self.vsa_fp4),
