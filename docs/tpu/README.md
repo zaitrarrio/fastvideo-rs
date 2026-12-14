@@ -226,3 +226,13 @@ plain HTTP to an IP (the agent sandbox) needs it
 (`docs/runs/2026-12-13-gcp-tpu-v6e-serve`).
 The price table (`provider::tpu::TPU_PRICES`) holds high estimates, not
 catalog prices.
+
+### Persist compiled PJRT executables
+
+Set `FASTVIDEO_PJRT_CACHE_DIR` to a service-owned directory on persistent
+storage. Give each libtpu build and slice topology its own directory. The
+cache key includes the PJRT version, device kinds, compiler flags, program,
+and compile options. Plugins that lack serialization or reject an entry
+fall back to compilation. Put the cache directory on a persistent mount to
+reuse it across VM replacement. For `fv-deploy`, pass the setting through the
+TPU startup environment.

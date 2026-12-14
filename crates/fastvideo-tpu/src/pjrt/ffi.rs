@@ -341,6 +341,30 @@ pub struct PJRT_Device_GetDescription_Args {
 }
 
 #[repr(C)]
+pub struct PJRT_Executable_Serialize_Args {
+    pub struct_size: usize,
+    pub extension_start: ExtPtr,
+    pub executable: *const PJRT_Executable,
+    pub serialized_bytes: *const c_char,
+    pub serialized_bytes_size: usize,
+    pub serialized_executable: *mut c_void,
+    pub serialized_executable_deleter: Option<unsafe extern "C" fn(*mut c_void)>,
+}
+
+#[repr(C)]
+pub struct PJRT_Executable_DeserializeAndLoad_Args {
+    pub struct_size: usize,
+    pub extension_start: ExtPtr,
+    pub client: *mut PJRT_Client,
+    pub serialized_executable: *const c_char,
+    pub serialized_executable_size: usize,
+    pub loaded_executable: *mut PJRT_LoadedExecutable,
+    pub overridden_serialized_compile_options: *const c_char,
+    pub overridden_serialized_compile_options_size: usize,
+    pub load_options: *mut c_void,
+}
+
+#[repr(C)]
 pub struct PJRT_Executable_Destroy_Args {
     pub struct_size: usize,
     pub extension_start: ExtPtr,
@@ -535,12 +559,17 @@ mod layout {
             (offset_of!(PJRT_Api, PJRT_Device_GetDescription), 272),
             (offset_of!(PJRT_Api, PJRT_Executable_Destroy), 360),
             (offset_of!(PJRT_Api, PJRT_Executable_NumOutputs), 392),
+            (offset_of!(PJRT_Api, PJRT_Executable_Serialize), 432),
             (offset_of!(PJRT_Api, PJRT_LoadedExecutable_Destroy), 440),
             (
                 offset_of!(PJRT_Api, PJRT_LoadedExecutable_GetExecutable),
                 448,
             ),
             (offset_of!(PJRT_Api, PJRT_LoadedExecutable_Execute), 480),
+            (
+                offset_of!(PJRT_Api, PJRT_Executable_DeserializeAndLoad),
+                488,
+            ),
             (offset_of!(PJRT_Api, PJRT_Buffer_Destroy), 504),
             (offset_of!(PJRT_Api, PJRT_Buffer_ElementType), 512),
             (offset_of!(PJRT_Api, PJRT_Buffer_Dimensions), 520),
@@ -574,6 +603,8 @@ mod layout {
             (size_of::<PJRT_DeviceDescription_String_Args>(), 40),
             (size_of::<PJRT_Device_GetDescription_Args>(), 32),
             (size_of::<PJRT_Executable_Destroy_Args>(), 24),
+            (size_of::<PJRT_Executable_Serialize_Args>(), 56),
+            (size_of::<PJRT_Executable_DeserializeAndLoad_Args>(), 72),
             (size_of::<PJRT_Executable_NumOutputs_Args>(), 32),
             (size_of::<PJRT_LoadedExecutable_Destroy_Args>(), 24),
             (size_of::<PJRT_LoadedExecutable_GetExecutable_Args>(), 32),

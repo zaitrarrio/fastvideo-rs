@@ -9,7 +9,9 @@
 pub mod ffi;
 
 use ffi::*;
+use sha2::{Digest, Sha256};
 use std::ffi::{c_char, c_void};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::Arc;
@@ -311,6 +313,17 @@ fn c_str(p: *const c_char, n: usize) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
+fn write_cached_executable(path: &Path, executable: &LoadedExecutable) -> Option<()> {
+    let dir = path.parent()?;
+    std::fs::create_dir_all(dir).ok()?;
+    let bytes = executable.serialize().ok()?;
+    let mut file = tempfile::NamedTempFile::new_in(dir).ok()?;
+    file.write_all(&bytes).ok()?;
+    // Atomic publication lets several workers compile the same shape safely.
+    file.persist(path).ok()?;
+    Some(())
+}
+
 impl Client {
     fn plugin(&self) -> &Plugin {
         &self.inner.plugin
@@ -402,6 +415,14 @@ impl Client {
     /// `compile_options` (a serialized `xla.CompileOptionsProto`; see
     /// [`crate::compile_options`]).
     pub fn compile(&self, mlir: &str, compile_options: &[u8]) -> Result<Executable> {
+        let cache_path = self.compile_cache_path(mlir, compile_options);
+        if let Some(executable) = cache_path
+            .as_ref()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| self.deserialize(&bytes).ok())
+        {
+            return Ok(executable);
+        }
         let p = self.plugin();
         // NUL-terminated for plugins that read the code as a C string;
         // `code_size` excludes the terminator.
@@ -420,14 +441,60 @@ impl Client {
         a.compile_options = compile_options.as_ptr() as *const c_char;
         a.compile_options_size = compile_options.len();
         p.call("PJRT_Client_Compile", p.api().PJRT_Client_Compile, &mut a)?;
-        if a.executable.is_null() {
-            return Err(PjrtError::Usage(
-                "PJRT_Client_Compile gave no executable".into(),
-            ));
+        let executable = self.adopt_executable(a.executable)?;
+        if let Some(path) = cache_path {
+            let _ = write_cached_executable(&path, &executable.loaded);
+        }
+        Ok(executable)
+    }
+
+    fn compile_cache_path(&self, mlir: &str, options: &[u8]) -> Option<PathBuf> {
+        let dir = std::env::var_os("FASTVIDEO_PJRT_CACHE_DIR").filter(|s| !s.is_empty())?;
+        // Callers namespace the directory by the deployed plugin build and slice
+        // configuration. Platform metadata and compiler flags add compatibility checks.
+        let mut key = Sha256::new();
+        let mut add = |part: &[u8]| {
+            key.update((part.len() as u64).to_le_bytes());
+            key.update(part);
+        };
+        add(b"fastvideo-pjrt-cache-v1");
+        let (major, minor) = self.plugin().api_version();
+        add(&major.to_le_bytes());
+        add(&minor.to_le_bytes());
+        add(self.platform_name().ok()?.as_bytes());
+        add(self.platform_version().ok()?.as_bytes());
+        for device in self.devices().ok()? {
+            add(device.kind.as_bytes());
+        }
+        for var in ["LIBTPU_INIT_ARGS", "XLA_FLAGS"] {
+            add(std::env::var_os(var).unwrap_or_default().as_encoded_bytes());
+        }
+        add(options);
+        add(mlir.as_bytes());
+        Some(PathBuf::from(dir).join(format!("{:x}.pjrt", key.finalize())))
+    }
+
+    fn deserialize(&self, bytes: &[u8]) -> Result<Executable> {
+        let p = self.plugin();
+        let mut a: PJRT_Executable_DeserializeAndLoad_Args = args();
+        a.client = self.inner.raw;
+        a.serialized_executable = bytes.as_ptr().cast();
+        a.serialized_executable_size = bytes.len();
+        p.call(
+            "PJRT_Executable_DeserializeAndLoad",
+            p.api().PJRT_Executable_DeserializeAndLoad,
+            &mut a,
+        )?;
+        self.adopt_executable(a.loaded_executable)
+    }
+
+    fn adopt_executable(&self, raw: *mut PJRT_LoadedExecutable) -> Result<Executable> {
+        if raw.is_null() {
+            return Err(PjrtError::Usage("plugin returned no executable".into()));
         }
         let loaded = LoadedExecutable {
             client: self.clone(),
-            raw: a.executable,
+            raw,
         };
         let num_outputs = loaded.num_outputs()?;
         Ok(Executable {
@@ -524,6 +591,54 @@ unsafe impl Send for LoadedExecutable {}
 unsafe impl Sync for LoadedExecutable {}
 
 impl LoadedExecutable {
+    fn serialize(&self) -> Result<Vec<u8>> {
+        let p = self.client.plugin();
+        let mut get: PJRT_LoadedExecutable_GetExecutable_Args = args();
+        get.loaded_executable = self.raw;
+        p.call(
+            "PJRT_LoadedExecutable_GetExecutable",
+            p.api().PJRT_LoadedExecutable_GetExecutable,
+            &mut get,
+        )?;
+        let mut a: PJRT_Executable_Serialize_Args = args();
+        a.executable = get.executable;
+        let result = p.call(
+            "PJRT_Executable_Serialize",
+            p.api().PJRT_Executable_Serialize,
+            &mut a,
+        );
+        let bytes = result.and_then(|()| {
+            let free = a.serialized_executable_deleter.ok_or_else(|| {
+                PjrtError::Usage("plugin returned no serialized executable deleter".into())
+            })?;
+            // SAFETY: the plugin owns this byte slice until its deleter runs.
+            let bytes = unsafe {
+                let bytes = if a.serialized_bytes.is_null() || a.serialized_bytes_size == 0 {
+                    None
+                } else {
+                    Some(
+                        std::slice::from_raw_parts(
+                            a.serialized_bytes.cast::<u8>(),
+                            a.serialized_bytes_size,
+                        )
+                        .to_vec(),
+                    )
+                };
+                free(a.serialized_executable);
+                bytes
+            };
+            bytes.ok_or_else(|| PjrtError::Usage("plugin returned no serialized executable".into()))
+        });
+        let mut destroy: PJRT_Executable_Destroy_Args = args();
+        destroy.executable = get.executable;
+        let destroyed = p.call(
+            "PJRT_Executable_Destroy",
+            p.api().PJRT_Executable_Destroy,
+            &mut destroy,
+        );
+        bytes.and_then(|bytes| destroyed.map(|()| bytes))
+    }
+
     fn num_outputs(&self) -> Result<usize> {
         let p = self.client.plugin();
         let mut g: PJRT_LoadedExecutable_GetExecutable_Args = args();

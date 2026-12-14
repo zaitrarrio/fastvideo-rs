@@ -275,8 +275,10 @@ impl EngineBackend for TpuBackend {
             return Err(stop.unwrap_or_else(|| ApiError::internal("stopped without a reason")));
         };
         let (w, h) = (clip.width as u32, clip.height as u32);
+        let stride = RgbFrame::byte_len(w, h);
+        let rgb = bytes::Bytes::from(clip.rgb);
         let frames = (0..clip.frames)
-            .map(|i| RgbFrame::new(w, h, bytes::Bytes::copy_from_slice(clip.frame(i)), i as u64));
+            .map(|i| RgbFrame::new(w, h, rgb.slice(i * stride..(i + 1) * stride), i as u64));
         let mut metrics = JobMetrics::default();
         let tm = &clip.timings;
         metrics
