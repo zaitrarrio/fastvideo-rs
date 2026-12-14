@@ -2947,16 +2947,17 @@ impl PddHeads {
     /// Read `proj_out` / `audio_proj_out` `[steps * out, hidden]` (+ bias) as
     /// f32 (the bf16 checkpoint values, exactly).
     fn load(map: &WeightMap, cfg: &H3TransformerConfig, steps: usize) -> Result<Self> {
+        // The shapes are checked by the read: `steps` heads of `[out, hidden]`.
         let read = |prefix: &str, out: usize| -> Result<(Vec<f32>, Vec<f32>)> {
-            let (ws, w) = map.get_f32(&format!("{prefix}.weight"))?;
-            let (bs, b) = map.get_f32(&format!("{prefix}.bias"))?;
-            if ws != [steps * out, cfg.hidden_size] || bs != [steps * out] {
-                return Err(msg(format!(
-                    "h3 dit: {prefix} {ws:?} / bias {bs:?}, expected {steps} PDD heads of [{out}, {}]",
-                    cfg.hidden_size
-                )));
-            }
-            Ok((w, b))
+            let host = |key: String, shape: &[usize]| -> Result<Vec<f32>> {
+                Ok(crate::rt::weights::cuda_tensor_shaped(map, &key, shape)?
+                    .host_cow()?
+                    .into_owned())
+            };
+            Ok((
+                host(format!("{prefix}.weight"), &[steps * out, cfg.hidden_size])?,
+                host(format!("{prefix}.bias"), &[steps * out])?,
+            ))
         };
         Ok(Self {
             steps,
@@ -4205,6 +4206,71 @@ pub(crate) mod tests {
 
     fn seeded(n: usize, k: f32) -> Vec<f32> {
         (0..n).map(|i| (i as f32 * k + 0.3).sin()).collect()
+    }
+
+    /// FastH3 Omni's PDD heads: with head `j` = `(1 + j / 16)` times the
+    /// plain head, each step's fused head is the plain one times
+    /// `sum_j c_j (1 + j / 16)` over its block, so the forward is the plain
+    /// forward scaled by that factor (weight and bias alike).
+    #[test]
+    fn pdd_heads_fuse_each_steps_block_of_heads() {
+        use fastvideo_models::h3::config::H3InferenceContract;
+        use fastvideo_models::h3::schedule::H3JointSchedule as Joint;
+        let steps = 32usize;
+        let cfg = tiny_cfg();
+        let pdd_cfg = H3TransformerConfig {
+            pdd_steps: Some(steps),
+            ..cfg.clone()
+        };
+        let base = weights();
+        let widened = WeightMap::generated(move |key, shape| {
+            let head = key.starts_with("proj_out.") || key.starts_with("audio_proj_out.");
+            if !head {
+                let probe = weights();
+                return get(&probe, key, shape);
+            }
+            let per = shape[0] / steps;
+            let mut one = shape.to_vec();
+            one[0] = per;
+            let plain = get(&weights(), key, &one);
+            (0..steps)
+                .flat_map(|j| plain.iter().map(move |&x| x * (1.0 + j as f32 / 16.0)))
+                .collect()
+        });
+        let contract = H3InferenceContract::fasth3_omni();
+        let schedule = Joint::from_contract(&contract).unwrap();
+        let (pv, pa) = Joint::pdd_plans(&contract).unwrap().unwrap();
+        let plain = H3Transformer::load(cfg.clone(), &base, &schedule, false).unwrap();
+        let mut pdd = H3Transformer::load(pdd_cfg.clone(), &widened, &schedule, false).unwrap();
+        assert!(pdd.is_pdd() && !plain.is_pdd());
+        let layout = H3PackedLayout::new(2, (2, 2, 4), 1, cfg.patch_size).unwrap();
+        let dl = DeviceLayout::new(&cfg, layout.clone()).unwrap();
+        let (nv, na, nt) = (layout.video.len, layout.audio.len, layout.text.len);
+        let video = CudaTensor::from_vec(seeded(nv * cfg.video_patch_dim(), 0.41), vec![nv, cfg.video_patch_dim()]).unwrap();
+        let audio = CudaTensor::from_vec(seeded(na * cfg.audio_in_channels, 0.23), vec![na, cfg.audio_in_channels]).unwrap();
+        let text = CudaTensor::from_vec(seeded(nt * cfg.hidden_size, 0.57), vec![1, nt, cfg.hidden_size]).unwrap();
+        let run = |m: &H3Transformer, step: usize| {
+            m.forward(step, &video, &audio, &text, &dl, AttnMode::Dense, None, None, None)
+        };
+        assert!(run(&pdd, 0).is_err(), "a PDD forward needs its installed heads");
+        pdd.install_pdd(&pv, &pa).unwrap();
+        for step in [0usize, 5] {
+            let (gv, ga) = run(&pdd, step).unwrap();
+            let (wv, wa) = run(&plain, step).unwrap();
+            for ((got, want), plan) in [(gv, wv), (ga, wa)].iter().zip([&pv, &pa]) {
+                let (start, _) = plan.block(step);
+                let factor: f32 = plan
+                    .fused_weights(step)
+                    .iter()
+                    .enumerate()
+                    .map(|(j, c)| c * (1.0 + (start + j) as f32 / 16.0))
+                    .sum();
+                for (g, w) in got.host_cow().unwrap().iter().zip(want.host_cow().unwrap().iter()) {
+                    let w = w * factor;
+                    assert!((g - w).abs() <= 1e-4 * (1.0 + w.abs()), "step {step}: {g} vs {w}");
+                }
+            }
+        }
     }
 
     #[test]
