@@ -275,6 +275,7 @@ variant_trees() {
     vdn-h3-8step) echo "h3-base vdn-h3-dmd-250-turbo vdn-h3-stage-b-2000" ;;
     h3-ref2v-max) echo "h3-base h3-ref2va" ;;
     h3-ref2v-turbo) echo "h3-base h3-ref2va" ;;
+    fasth3-omni-8step) echo "fasth3-omni-8step-v1 h3-base" ;;
     fasth3-v2-nvfp4-taeh3) echo "auxiliary/tae/taeh3.safetensors fasth3-v2-nvfp4 h3-base" ;;
     fasth3-4step-vsa-nvfp4-taeh3) echo "auxiliary/tae/taeh3.safetensors fasth3-4step-vsa-nvfp4 h3-base" ;;
     fasth3-4step-vsa-taeh3) echo "FastH3-4-step-Preview-v1-LoRA auxiliary/tae/taeh3.safetensors h3-base" ;;
@@ -296,7 +297,7 @@ variant_trees() {
     *) return 1 ;;
   esac
 }
-FV_VARIANT_IDS="sol-h3 fasth3-4step-vsa fasth3-4step-vsa-480p-taeh3 fasth3-8step-dense fasth3-trim-8step fasth3-trim-nvfp4 fasth3-trim-nvfp4-fast fasth3-v2-nvfp4 fasth3-4step-vsa-nvfp4 h3-larry-turbo h3-lightx2v-turbo h3-lightx2v-turbo-v01 h3-plug-4step h3-plug-cfg vdn-h3 vdn-h3-8step h3-ref2v-max h3-ref2v-turbo fasth3-v2-nvfp4-taeh3 fasth3-4step-vsa-nvfp4-taeh3 fasth3-4step-vsa-taeh3 ltx25-distill-dense ltx25-distill-inplace ltx25-distill-sol ltx25-distill-sol-nvfp4-taehv ltx25-ref2v ltx25-a2v-guided wan22-ti2v-5b fastwan22-ti2v-5b fastwan22-ti2v-5b-taehv wan14b-plug-4step fastwan21-1.3b fastwan21-1.3b-taehv sfwan21-1.3b longlive-1.3b history-forcing-1.3b"
+FV_VARIANT_IDS="sol-h3 fasth3-4step-vsa fasth3-4step-vsa-480p-taeh3 fasth3-8step-dense fasth3-trim-8step fasth3-trim-nvfp4 fasth3-trim-nvfp4-fast fasth3-v2-nvfp4 fasth3-4step-vsa-nvfp4 h3-larry-turbo h3-lightx2v-turbo h3-lightx2v-turbo-v01 h3-plug-4step h3-plug-cfg vdn-h3 vdn-h3-8step h3-ref2v-max h3-ref2v-turbo fasth3-omni-8step fasth3-v2-nvfp4-taeh3 fasth3-4step-vsa-nvfp4-taeh3 fasth3-4step-vsa-taeh3 ltx25-distill-dense ltx25-distill-inplace ltx25-distill-sol ltx25-distill-sol-nvfp4-taehv ltx25-ref2v ltx25-a2v-guided wan22-ti2v-5b fastwan22-ti2v-5b fastwan22-ti2v-5b-taehv wan14b-plug-4step fastwan21-1.3b fastwan21-1.3b-taehv sfwan21-1.3b longlive-1.3b history-forcing-1.3b"
 # END GENERATED
 
 # The weights-sha256.tsv dests a composite cell also checks (sha:<dest>).
