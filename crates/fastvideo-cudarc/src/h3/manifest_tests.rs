@@ -226,6 +226,8 @@ fn dit_loaders_cover_the_published_transformer_and_nothing_else() {
         video: rung(10.0),
         audio: rung(3.0),
         fresh_noise: false,
+        pdd: None,
+        vsa_ref_keep_rate: None,
     };
 
     // Resident stack with the VSA gates, block 0 only; then block 49 for real.
@@ -344,6 +346,8 @@ fn trim_dit_loaders_cover_the_published_transformer_and_nothing_else() {
         video: rung(10.0),
         audio: rung(3.0),
         fresh_noise: false,
+        pdd: None,
+        vsa_ref_keep_rate: None,
     };
     let mut one = cfg.clone();
     one.num_layers = 1;

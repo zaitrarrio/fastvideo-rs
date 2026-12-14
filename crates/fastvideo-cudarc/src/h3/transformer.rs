@@ -3832,6 +3832,7 @@ pub(crate) mod tests {
             adaln_rank: None,
             source_num_layers: 2,
             kept_block_indices: vec![0, 1],
+            pdd_steps: None,
         }
     }
 

@@ -15,7 +15,9 @@
 //! All arithmetic is float32 in the order the reference evaluates it, so the
 //! sigmas are bit-identical to torch's.
 
-use super::config::{H3InferenceContract, MODALITY_NUM, TAG_AUDIO, TAG_TEXT, TAG_VIDEO};
+use super::config::{
+    H3InferenceContract, H3PddContract, MODALITY_NUM, TAG_AUDIO, TAG_TEXT, TAG_VIDEO,
+};
 
 /// One modality's schedule: `sigmas` has one more entry than `timesteps`, and
 /// ends at exactly `0.0`.
@@ -64,6 +66,148 @@ fn linspace_one_to_zero(n: usize) -> Vec<f32> {
             }
         })
         .collect()
+}
+
+/// `torch.linspace(start, end, n, dtype=float64)`: the first `n / 2` points
+/// count up from `start`, the rest down from `end`, with an f64 step.
+fn linspace_f64(start: f64, end: f64, n: usize) -> Vec<f64> {
+    if n == 1 {
+        return vec![start];
+    }
+    let step = (end - start) / (n - 1) as f64;
+    let half = n / 2;
+    (0..n)
+        .map(|i| {
+            if i < half {
+                start + step * i as f64
+            } else {
+                end - step * (n - 1 - i) as f64
+            }
+        })
+        .collect()
+}
+
+/// `shifted_noise_amount` (FastVideo `fastvideo/layers/pdd.py`):
+/// `f_s(u) = s·u·M / (u·(s − 1) + M)`, M the grid's top, a fixed point.
+pub fn pdd_shift(u: f64, shift: f64, max_t: f64) -> f64 {
+    if shift == 1.0 {
+        return u;
+    }
+    shift * u * max_t / (u * (shift - 1.0) + max_t)
+}
+
+/// `shifted_noise_delta`: `f_s(b) − f_s(a)` as `s·M²·(b − a) / (D(a)·D(b))`,
+/// `D(u) = M + (s − 1)·u`.
+pub fn pdd_shift_delta(a: f64, b: f64, shift: f64, max_t: f64) -> f64 {
+    if shift == 1.0 {
+        return b - a;
+    }
+    let da = max_t + (shift - 1.0) * a;
+    let db = max_t + (shift - 1.0) * b;
+    shift * max_t * max_t * (b - a) / (da * db)
+}
+
+/// One modality's PDD sampling plan (`build_pdd_sampling_plan`, FastVideo
+/// `fastvideo/layers/pdd.py`): the f64 fine grid `linspace(M, 0, N + 1)`
+/// clamped at M, the node sigmas `f_s(grid[indices])` (handed to the
+/// scheduler as f32 explicit sigmas), and every fine interval's integration
+/// weight `f_s(u_{j+1}) − f_s(u_j)` (negative).
+#[derive(Debug, Clone, PartialEq)]
+pub struct H3PddPlan {
+    pub fine_grid: Vec<f64>,
+    pub indices: Vec<usize>,
+    pub shift: f64,
+    pub node_sigmas: Vec<f64>,
+    pub weights: Vec<f64>,
+}
+
+impl H3PddPlan {
+    pub fn new(pdd: &H3PddContract, shift: f64) -> Result<Self, String> {
+        pdd.validate(pdd.step_indices.len() - 1)?;
+        if shift <= 0.0 || !shift.is_finite() {
+            return Err(format!("shift must be positive and finite, got {shift}"));
+        }
+        let m = pdd.grid_max_t;
+        let fine_grid: Vec<f64> = linspace_f64(m, 0.0, pdd.pdd_steps + 1)
+            .into_iter()
+            .map(|u| u.min(m))
+            .collect();
+        let weights: Vec<f64> = fine_grid
+            .windows(2)
+            .map(|w| pdd_shift_delta(w[0], w[1], shift, m))
+            .collect();
+        if weights.iter().any(|w| !w.is_finite() || *w == 0.0) {
+            return Err("h3 pdd: integration weights must be finite and non-zero".into());
+        }
+        let node_sigmas = pdd
+            .step_indices
+            .iter()
+            .map(|&i| pdd_shift(fine_grid[i], shift, m))
+            .collect();
+        Ok(Self {
+            fine_grid,
+            indices: pdd.step_indices.clone(),
+            shift,
+            node_sigmas,
+            weights,
+        })
+    }
+
+    pub fn num_steps(&self) -> usize {
+        self.indices.len() - 1
+    }
+
+    /// Half-open fine-grid block `[start, end)` of runtime step `i`.
+    pub fn block(&self, i: usize) -> (usize, usize) {
+        (self.indices[i], self.indices[i + 1])
+    }
+
+    /// `PDDReplicatedLinear._fused_params`' coefficients of step `i`:
+    /// `(w[start:end] / w[start:end].sum()).to(float32)`, the division in f64.
+    pub fn fused_weights(&self, i: usize) -> Vec<f32> {
+        let (start, end) = self.block(i);
+        let block = &self.weights[start..end];
+        let total: f64 = block.iter().sum();
+        block.iter().map(|w| (w / total) as f32).collect()
+    }
+
+    /// The scheduler's explicit sigmas: `node_sigmas.to(torch.float32)`.
+    pub fn sigmas_f32(&self) -> Vec<f32> {
+        self.node_sigmas.iter().map(|&s| s as f32).collect()
+    }
+
+    /// `scale_pdd_initial_noise`: target rows start at `float(node_sigmas[0])
+    /// · eps` (0.999), the conditioning rows untouched.
+    pub fn initial_noise_scale(&self) -> f32 {
+        self.node_sigmas[0] as f32
+    }
+}
+
+/// `einsum("n,n...->...", normalized, heads.to(float32))`: the fused head of
+/// one PDD block from `heads` grid-major `[pdd_steps * rows, cols]` (head `j`
+/// is rows `j*rows..(j+1)*rows`). `cols` 1 fuses a bias.
+pub fn pdd_fuse_heads(
+    heads: &[f32],
+    pdd_steps: usize,
+    start: usize,
+    coeffs: &[f32],
+) -> Result<Vec<f32>, String> {
+    if pdd_steps == 0 || heads.len() % pdd_steps != 0 || start + coeffs.len() > pdd_steps {
+        return Err(format!(
+            "h3 pdd: cannot fuse {} heads from {start} out of a {pdd_steps}-head tensor of {}",
+            coeffs.len(),
+            heads.len()
+        ));
+    }
+    let per = heads.len() / pdd_steps;
+    let mut out = vec![0.0f32; per];
+    for (k, &c) in coeffs.iter().enumerate() {
+        let head = &heads[(start + k) * per..(start + k + 1) * per];
+        for (o, &h) in out.iter_mut().zip(head) {
+            *o += c * h;
+        }
+    }
+    Ok(out)
 }
 
 impl H3Schedule {
@@ -268,6 +412,19 @@ impl H3JointSchedule {
                 H3Schedule::uniform(contract.num_inference_steps, contract.video_scheduler_shift)?,
                 H3Schedule::uniform(contract.num_inference_steps, contract.audio_scheduler_shift)?,
             ),
+            super::config::H3SigmaSource::Pdd => {
+                let pdd = contract
+                    .pdd
+                    .as_ref()
+                    .ok_or("h3: a PDD sigma source without pdd fields")?;
+                pdd.validate(contract.transformer_forwards)?;
+                let v = H3PddPlan::new(pdd, contract.video_scheduler_shift)?;
+                let a = H3PddPlan::new(pdd, contract.audio_scheduler_shift)?;
+                (
+                    H3Schedule::from_sigmas(contract.video_scheduler_shift, v.sigmas_f32())?,
+                    H3Schedule::from_sigmas(contract.audio_scheduler_shift, a.sigmas_f32())?,
+                )
+            }
         };
         if contract.num_inference_steps != video.sigmas.len()
             || contract.transformer_forwards != video.num_steps()
@@ -279,6 +436,19 @@ impl H3JointSchedule {
             audio,
             fresh_noise: contract.fresh_noise,
         })
+    }
+
+    /// The two PDD plans (video, audio) of a PDD contract; `None` otherwise.
+    pub fn pdd_plans(
+        contract: &H3InferenceContract,
+    ) -> Result<Option<(H3PddPlan, H3PddPlan)>, String> {
+        match &contract.pdd {
+            None => Ok(None),
+            Some(pdd) => Ok(Some((
+                H3PddPlan::new(pdd, contract.video_scheduler_shift)?,
+                H3PddPlan::new(pdd, contract.audio_scheduler_shift)?,
+            ))),
+        }
     }
 
     pub fn fasth3_8step() -> Self {
@@ -322,6 +492,56 @@ impl H3JointSchedule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FastH3 Omni's PDD plan bit for bit against FastVideo's own
+    /// `build_pdd_sampling_plan` / `_fused_params` (`scripts/gpu/h3_pdd_fixture.py`).
+    #[test]
+    fn pdd_plan_matches_fastvideo() {
+        let fx: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/h3_pdd_plan.json")).unwrap();
+        let contract = H3InferenceContract::fasth3_omni();
+        let (v, a) = H3JointSchedule::pdd_plans(&contract).unwrap().unwrap();
+        let u32s = |x: &serde_json::Value| -> Vec<u32> {
+            x.as_array().unwrap().iter().map(|b| b.as_u64().unwrap() as u32).collect()
+        };
+        for (name, plan) in [("video", &v), ("audio", &a)] {
+            let m = &fx[name];
+            let sig: Vec<u32> = plan.sigmas_f32().iter().map(|x| x.to_bits()).collect();
+            assert_eq!(sig, u32s(&m["node_sigmas_f32"]), "{name} node sigmas");
+            let w: Vec<u64> = plan.weights.iter().map(|x| x.to_bits()).collect();
+            let want: Vec<u64> = m["weights_f64"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|b| b.as_str().unwrap().parse().unwrap())
+                .collect();
+            assert_eq!(w, want, "{name} integration weights");
+            for i in 0..plan.num_steps() {
+                let f: Vec<u32> = plan.fused_weights(i).iter().map(|x| x.to_bits()).collect();
+                assert_eq!(f, u32s(&m["fused"][i]), "{name} fused weights of step {i}");
+            }
+        }
+        // The schedule the scheduler steps over is the node sigmas.
+        let joint = H3JointSchedule::from_contract(&contract).unwrap();
+        assert_eq!(joint.video.sigmas, v.sigmas_f32());
+        assert_eq!(joint.audio.sigmas, a.sigmas_f32());
+        assert_eq!(joint.num_steps(), 8);
+        assert_eq!(v.initial_noise_scale(), joint.video.sigmas[0]);
+        // One fused head (rows 3, cols 2) of a 32-head tensor.
+        let h = &fx["head"];
+        let input: Vec<f32> = u32s(&h["input_f32"]).into_iter().map(f32::from_bits).collect();
+        let step = h["step"].as_u64().unwrap() as usize;
+        let (start, _) = v.block(step);
+        let fused = pdd_fuse_heads(&input, 32, start, &v.fused_weights(step)).unwrap();
+        let want: Vec<f32> = u32s(&h["fused_f32"]).into_iter().map(f32::from_bits).collect();
+        for (g, w) in fused.iter().zip(&want) {
+            assert!((g - w).abs() <= 1e-6 * w.abs().max(1e-3), "fused head {g} vs {w}");
+        }
+        // Malformed partitions are refused.
+        let mut bad = contract.clone();
+        bad.pdd.as_mut().unwrap().step_indices = vec![0, 4, 3];
+        assert!(H3JointSchedule::from_contract(&bad).is_err());
+    }
 
     const RUNGS: [u32; 8] = [999, 874, 749, 624, 500, 375, 250, 125];
 

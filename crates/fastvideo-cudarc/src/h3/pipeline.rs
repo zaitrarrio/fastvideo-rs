@@ -534,6 +534,8 @@ fn contract_from_inference_json(path: &Path) -> Result<H3InferenceContract> {
             dense,
             sigma_source: H3SigmaSource::Dmd,
             fresh_noise: false,
+            pdd: None,
+            vsa_ref_keep_rate: None,
         }),
     }
 }
