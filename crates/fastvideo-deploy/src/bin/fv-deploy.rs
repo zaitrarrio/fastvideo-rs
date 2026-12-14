@@ -294,6 +294,10 @@ struct GcpArgs {
     /// only).
     #[arg(long)]
     tpu_zone: Option<String>,
+    /// Cloud TPU: also serve through a Cloudflare quick tunnel (an https
+    /// name the readiness probe and smoke use instead of the node's IP).
+    #[arg(long)]
+    tpu_tunnel: bool,
 }
 
 #[derive(Args, Clone)]
@@ -627,6 +631,7 @@ fn tpu_options(a: &LaunchArgs, env: &BootEnv, stamp: &str, cidrs: Vec<String>) -
             .map(str::to_owned)
             .or_else(from_key)
             .unwrap_or_default(),
+        tunnel: a.gcp.tpu_tunnel,
     }
 }
 
