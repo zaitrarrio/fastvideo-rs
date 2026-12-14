@@ -224,10 +224,23 @@ mouth mostly closed) + `eng.wav` trimmed to 10.0 s.
 
 ### Parity against upstream
 
-Placeholder for the assembler/pod run — no Rust-side numbers exist
-yet, and none are claimed. The plan: stage-wise gates against the
-oracle dump (fp16 first), then end-to-end frame diffs and the pooled
-lipsync proxy.
+No Rust-side parity number exists yet, and none is claimed. The
+2026-12-14 pod run (RTX PRO 4500 Blackwell, sm_120) proved the
+compile/fetch/load path up to three checkpoint-key corrections, each
+found by a loud missing-key error and fixed in this PR: Whisper's HF
+checkpoint keys are `model.encoder.*` (fetch strips `model.`, drops
+the decoder), the SD-VAE mid-block attention keys are the old
+diffusers `query`/`key`/`value`/`proj_attn` naming (not
+`to_q`/`to_out.0`), and the UNet attention `to_q`/`to_k`/`to_v` are
+bias-free (`bias=false` in `musetalk.json`; only `to_out.0` is
+biased). The pod was gone before the rebuilt binary could dub, and
+RunPod then refused a replacement pod (402, account balance too
+low), so the end-to-end dub, frame PSNR against the oracle, and the
+lipsync proxy for our output are still unmeasured. The plan remains:
+stage-wise gates against the oracle dump (fp16 first), then
+end-to-end frame diffs and the pooled lipsync proxy. Stage
+dump/inject hooks are not implemented, so the first parity evidence
+will be final-frame PSNR plus the host reference tests.
 
 | Stage | Tensor | Suggested tol (fp16 oracle) |
 |---|---|---|
@@ -247,10 +260,21 @@ edge audio windows, the 30 s segment boundary.
 
 ### Timing (our port)
 
-Placeholder — no pod numbers yet. The lab tier `musetalk`
-(`lab/cells/musetalk-sidecar.toml`: `wan13-lipsync`, `ours-dub`) is
-the measurement vehicle once the weights tree is on a volume; it
-cannot run before the owner approves publishing the tree.
+No dub timing or VRAM number for our port yet (blocker above). What
+the 2026-12-14 pod did measure: `cargo build --release -p
+fastvideo-gpucheck --features cuda,cudnn-ref` on the branch in
+4m51s; the pod-local fetch downloaded all nine pinned files with
+sha256 OK and converted unet (686 tensors, 1,699,979,016 B), vae
+(248, 167,335,318 B), whisper (67 encoder tensors, 100 decoder
+tensors dropped, 16,423,704 B) and bisenet (191, 26,644,904 B),
+round-trip checked; `verify-weights.sh musetalk-v15` passed. The
+loud-error gates passed on the GPU binary: dub without `--bbox`
+refuses (no detector in v1), and `wan gen --audio mmaudio --lipsync`
+is refused as mutually exclusive before any weights load. The lab
+tier `musetalk` (`lab/cells/musetalk-sidecar.toml`:
+`wan13-lipsync`, `ours-dub`) is the measurement vehicle once the
+weights tree is on a volume; it cannot run before the owner
+approves publishing the tree.
 
 ## Limitations
 
@@ -271,14 +295,19 @@ cannot run before the owner approves publishing the tree.
 
 ## Unverified
 
-- Everything Rust-side: no compile, parity, timing, or VRAM number for
-  the port exists yet (CI proves compile + host tests only; device
-  correctness is a pod gate).
+- Device correctness end to end: CI and the pod prove compile, host
+  tests, fetch/convert/verify and the loud-error gates, but no dub
+  has completed — parity, dub timing, RTF and peak VRAM for the port
+  are unmeasured (pod lost, RunPod balance 402 on replacement,
+  2026-12-14). The Wan `--lipsync` sidecar path is likewise
+  unverified end to end (hook, exclusivity and preload compile; no
+  FastWan weights were on the pod and none may be uploaded).
 - diffusers 0.30.2 attention-head default (8 heads at every level)
   and VAE `force_upcast` behaviour under fp16 — confirm on the pod;
   they move parity tolerances.
-- Exact state_dict key sets (UNet/VAE/whisper-encoder/BiSeNet) until
-  the first fetch's `keys-*.txt` listings are read against the loader.
+- Converted safetensors sha256 rows for `weights-sha256.tsv`: the
+  first fetch's `MANIFEST.json` was on the lost pod; re-fetch and
+  record them before any volume/R2 publish.
 - Mel recipe exactness vs transformers 4.39.2 and the Rust resampler's
   parity with librosa at 16 kHz.
 - Bbox tolerance numbers (inferred, not measured) and the YuNet
