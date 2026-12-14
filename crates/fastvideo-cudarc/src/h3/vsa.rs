@@ -2092,6 +2092,50 @@ mod tests {
         assert!(H3TilePlan::from_segments(&omni_segments(), 128, None).is_err());
     }
 
+    /// The plan and mask against FastVideo's own `_h3_segment_tile_geometry`
+    /// and `_build_block_mask` (`scripts/gpu/h3_vsa_regions_fixture.py`).
+    #[test]
+    fn the_segment_plan_and_mask_match_fastvideo() {
+        let fx: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/h3_vsa_regions.json")).unwrap();
+        let us = |k: &str| -> Vec<usize> {
+            fx[k].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as usize).collect()
+        };
+        let p = H3TilePlan::from_segments(&omni_segments(), 128, Some(1.0 - 0.1)).unwrap();
+        let sizes: Vec<usize> = p.block_sizes.iter().map(|&x| x as usize).collect();
+        assert_eq!(sizes, us("block_sizes"));
+        assert_eq!(p.prefix_tiles, fx["num_prefix_tiles"].as_u64().unwrap() as usize);
+        let spans: Vec<(usize, usize)> = fx["spans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| (s[0].as_u64().unwrap() as usize, s[1].as_u64().unwrap() as usize))
+            .collect();
+        assert_eq!(p.spans, spans);
+        let rows: Vec<usize> = p.slot_src.iter().filter(|&&x| x >= 0).map(|&x| x as usize).collect();
+        assert_eq!(rows, us("tile_partition_indices"));
+        assert_eq!(p.region_ks(0.5), us("topk")[..2].to_vec());
+        assert_eq!(crate::rt::vsa::topk_for(1.0 - 0.1, 37), us("topk")[2]);
+        let scores: Vec<f32> = fx["scores"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap() as f32)
+            .collect();
+        let want = us("mask");
+        let n = p.num_tiles();
+        for h in 0..2 {
+            let m = block_mask_regions(
+                &scores[h * n * n..(h + 1) * n * n],
+                p.prefix_tiles,
+                &p.spans,
+                &p.region_ks(0.5),
+            );
+            let got: Vec<usize> = m.iter().map(|&b| usize::from(b)).collect();
+            assert_eq!(got, want[h * n * n..(h + 1) * n * n].to_vec(), "head {h}");
+        }
+    }
+
     #[test]
     fn the_region_mask_keeps_a_top_k_of_each_region() {
         // prefix 1, regions [1, 3) and [3, 6); ks 1 and 2.
