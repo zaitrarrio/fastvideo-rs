@@ -3500,6 +3500,43 @@ mod tests {
         root
     }
 
+    /// FastH3 Omni's Hub files (`FastVideo/FastVideo-FastH3-Omni-8-Step-V1`,
+    /// copied verbatim): the inference JSON is the named contract, and
+    /// `transformer_ref/config.json` is H3 with 32 PDD heads.
+    #[test]
+    fn omni_hub_files_parse_into_the_omni_contract() {
+        let root = std::env::temp_dir().join(format!("h3-omni-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("fastvideo_inference.json"),
+            include_str!("fixtures/omni_fastvideo_inference.json"),
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_contract(&root, None).unwrap(),
+            H3InferenceContract::fasth3_omni()
+        );
+        assert_eq!(
+            resolve_contract(&root, Some("fasth3-omni-8step")).unwrap(),
+            H3InferenceContract::fasth3_omni()
+        );
+        let tref = snapshot(
+            "omni",
+            "transformer_ref",
+            include_str!("fixtures/omni_transformer_ref_config.json"),
+        );
+        assert_eq!(
+            transformer_config(&tref.join("transformer_ref")).unwrap(),
+            H3TransformerConfig {
+                pdd_steps: Some(32),
+                ..H3TransformerConfig::fasth3_8step()
+            }
+        );
+        for d in [root, tref] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
     /// The Hub's own config files (fixtures/*_config.json, copied verbatim):
     /// MiniMax-H3 reads as H3; FastH3 Trim as 42 blocks, rank 16, and a
     /// 26-block VAE with the same latent statistics.
