@@ -111,8 +111,8 @@ fn run(
         // No detector in v1: without boxes there is no crop, and guessing
         // one silently would produce a wrong dub. Fail loudly, naming
         // the knob (docs/ports/musetalk.md "Face boxes").
-        let bbox_spec = fastvideo_models::settings::env_var("FASTVIDEO_MUSETALK_BBOX")
-            .map_err(|_| {
+        let bbox_spec =
+            fastvideo_models::settings::env_var("FASTVIDEO_MUSETALK_BBOX").map_err(|_| {
                 FastVideoError::Message(
                     "MuseTalk v1 has no face detector: set FASTVIDEO_MUSETALK_BBOX to \
                      x1,y1,x2,y2 or a per-frame box file (docs/ports/musetalk.md)"
@@ -128,8 +128,8 @@ fn run(
             .weights
             .clone()
             .unwrap_or_else(fastvideo_cudarc::musetalk::sidecar::weights_root);
-        let pipe = MuseTalkPipeline::load(&weights)
-            .map_err(|e| FastVideoError::Message(e.to_string()))?;
+        let pipe =
+            MuseTalkPipeline::load(&weights).map_err(|e| FastVideoError::Message(e.to_string()))?;
         let request = MuseTalkRequest {
             video: video.to_path_buf(),
             audio,

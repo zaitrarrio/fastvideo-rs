@@ -46,9 +46,9 @@ mod ltx2_stage;
 mod mathprobe;
 mod metrics;
 mod mmaudio_stage;
-mod musetalk_stage;
 mod mode;
 mod model;
+mod musetalk_stage;
 #[cfg(feature = "cuda")]
 mod nvfp4_bench;
 #[cfg(feature = "cuda")]

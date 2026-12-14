@@ -165,14 +165,10 @@ impl UnetConfig {
     /// block, plus the mid block's one. 16 for v1.5 (6 down + 1 mid + 9 up;
     /// up blocks hold `layers_per_block + 1` resnets).
     pub fn transformer_blocks(&self) -> usize {
-        let down: usize = self
-            .down_cross_attention
-            .iter()
-            .filter(|&&c| c)
-            .count()
-            * self.layers_per_block;
-        let up: usize = self.up_cross_attention.iter().filter(|&&c| c).count()
-            * (self.layers_per_block + 1);
+        let down: usize =
+            self.down_cross_attention.iter().filter(|&&c| c).count() * self.layers_per_block;
+        let up: usize =
+            self.up_cross_attention.iter().filter(|&&c| c).count() * (self.layers_per_block + 1);
         down + 1 + up
     }
 }
@@ -385,8 +381,9 @@ pub fn parse_bboxes(spec: &str) -> Result<Vec<[i32; 4]>, String> {
     if let Ok(b) = parse_box(spec) {
         return Ok(vec![b]);
     }
-    let text = std::fs::read_to_string(spec)
-        .map_err(|e| format!("bbox {spec}: not an inline x1,y1,x2,y2 box and not a readable file: {e}"))?;
+    let text = std::fs::read_to_string(spec).map_err(|e| {
+        format!("bbox {spec}: not an inline x1,y1,x2,y2 box and not a readable file: {e}")
+    })?;
     parse_bboxes_text(&text)
 }
 
@@ -474,9 +471,14 @@ mod tests {
 
     #[test]
     fn bbox_specs() {
-        assert_eq!(parse_bboxes("221,276,464,524").unwrap(), vec![[221, 276, 464, 524]]);
         assert_eq!(
-            parse_bboxes_text("221,276,464,524\n221 276 464 524\n").unwrap().len(),
+            parse_bboxes("221,276,464,524").unwrap(),
+            vec![[221, 276, 464, 524]]
+        );
+        assert_eq!(
+            parse_bboxes_text("221,276,464,524\n221 276 464 524\n")
+                .unwrap()
+                .len(),
             2
         );
         assert_eq!(
