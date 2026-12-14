@@ -1,0 +1,191 @@
+name, driver_version, power.limit [W], memory.total [MiB], vbios_version
+NVIDIA RTX PRO 6000 Blackwell Server Edition, 595.112.07, 600.00 W, 97887 MiB, 98.02.AF.00.01
+256
+model name	: AMD EPYC 9554 64-Core Processor
+weights INCOMPLETE: variant:fastwan21-1.3b-taehv
+fastwan21-1.3b-taehv run 1 rc=0 wall=63.9 peak_mib=19927
+fastwan21-1.3b-taehv run 2 rc=0 wall=60.5 peak_mib=19927
+weights INCOMPLETE: variant:fastwan-qad-1.3b
+fastwan-qad-1.3b run 1 rc=2 wall=0.2 peak_mib=1
+fastwan-qad-1.3b run 2 rc=2 wall=0.2 peak_mib=3
+weights INCOMPLETE: variant:fastwan-qad-1.3b-sa2
+fastwan-qad-1.3b-sa2 run 1 rc=2 wall=0.2 peak_mib=1
+fastwan-qad-1.3b-sa2 run 2 rc=2 wall=0.2 peak_mib=0
+weights INCOMPLETE: variant:fastwan-qad-fp8-1.3b
+fastwan-qad-fp8-1.3b run 1 rc=2 wall=0.2 peak_mib=0
+fastwan-qad-fp8-1.3b run 2 rc=2 wall=0.2 peak_mib=1
+
+warning: `fastvideo-gpucheck` (bin "fv-gpucheck") generated 1 warning (run `cargo fix --bin "fv-gpucheck" -p fastvideo-gpucheck` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 11.67s
+weights ok: variant:fastwan-qad-1.3b
+fastwan-qad-1.3b run 1 rc=0 wall=63.7 peak_mib=19063
+fastwan-qad-1.3b run 2 rc=0 wall=62.2 peak_mib=19063
+weights ok: variant:fastwan-qad-1.3b-sa2
+fastwan-qad-1.3b-sa2 run 1 rc=0 wall=61.9 peak_mib=17911
+fastwan-qad-1.3b-sa2 run 2 rc=0 wall=64.3 peak_mib=17911
+weights ok: variant:fastwan-qad-fp8-1.3b
+fastwan-qad-fp8-1.3b run 1 rc=0 wall=65.3 peak_mib=19959
+fastwan-qad-fp8-1.3b run 2 rc=0 wall=59.7 peak_mib=19959
+ab-dmd rc=0  wrote 81 png frames (text 0.80s, denoise 2.23s, decode+mp4 0.47s, png 0.08s)
+ab-bf16 rc=0  wrote 81 png frames (text 0.84s, denoise 2.69s, decode+mp4 0.52s, png 0.07s)
+ab-dmdfp8 rc=0  wrote 81 png frames (text 0.87s, denoise 2.35s, decode+mp4 0.46s, png 0.08s)
+ab-dmdbf16 rc=0  wrote 81 png frames (text 0.96s, denoise 2.70s, decode+mp4 0.45s, png 0.24s)
+qad-1.3b (nvfp4+fp4) vs bf16 linears+dense: PSNR r:11.952384 g:12.351445 b:11.291286 average:11.842846 min:11.356744 max:12.078312
+qad-1.3b run1 vs run2: PSNR r:inf g:inf b:inf average:inf min:inf max:inf
+qad-1.3b unipc vs dmd (both nvfp4+fp4): PSNR r:17.405940 g:17.759247 b:17.126595 average:17.422904 min:16.036732 max:18.548429
+qad-fp8 unipc vs dmd: PSNR r:17.901118 g:17.901382 b:17.358820 average:17.712811 min:14.969593 max:19.707194
+sa2 run1 vs run2: PSNR r:inf g:inf b:inf average:inf min:inf max:inf
+fp8 run1 vs run2: PSNR r:inf g:inf b:inf average:inf min:inf max:inf
+=== fastwan21-1.3b-taehv/2
+[fastvideo] cuda device=0 sm_120 kernels=Cubin(120) gemm=Bf16 resident=true sdpa=dense sdpa_chunk=1024 oxide=[] oxide_embedded=0
+[fastvideo] taehv available for the distilled presets (/root/w/auxiliary/tae)
+[fastvideo] wan load: host peak RSS 75.7 GiB (eager dit)
+[INFO] engine/load {"pool":"ModelPool { entries: {(0, ModelId(\"fastwan21-1.3b-taehv\")): PoolEntry { executor: 0, model: ModelId(\"fastwan21-1.3b-taehv\"), warm: true, state: Resident, warmup: Off }} }","readiness":"Ready","seconds":55.05640327}
+[PASS] engine/ready {"readiness":"Ready"} (limits {"want":"Ready"})
+[fastvideo] generate preset=fast_wan_t2v_480p tiny=false 832x480 frames=81 steps=3 dmd=true rcm=false latent=1x16x21x60x104 nvfp4=off resident=true cuda=true
+[fastvideo] denoise=dmd steps=3
+[fastvideo] sdpa: fused mma B=1 H=12 Sq=32760 Sk=32760 D=128
+[fastvideo] dmd step 1/3 t=1000 done in 972ms
+[fastvideo] dmd step 2/3 t=757 done in 877ms
+[fastvideo] dmd step 3/3 t=522 done in 876ms
+[fastvideo] dmd 3 steps done in 2726ms
+[fastvideo] taehv.decode done in 294ms
+[fastvideo] video writer: 81 frames, png deferred (0 inline, 81 after the mp4 in 0.08s, 0.03 GiB, synced), ffmpeg feed blocked 0.00s, mp4 tail 0.00s, buffered peak 0.09 GiB of 85.12
+[fastvideo] generate done in 4204ms
+wrote 81 png frames (text 0.88s, denoise 2.73s, decode+mp4 0.50s, png 0.08s)
+=== fastwan-qad-1.3b/2
+[fastvideo] cuda device=0 sm_120 kernels=Cubin(120) gemm=Bf16 resident=true sdpa=dense sdpa_chunk=1024 oxide=[] oxide_embedded=0
+[fastvideo] taehv available for the distilled presets (/root/w/auxiliary/tae)
+[fastvideo] FASTVIDEO_WAN_QUANT=nvfp4: FastVideo NVFP4 QAT W4A4 (E2M1, E4M3 per 16, static activation scale 1) recipe on the attention + FFN linears of all 30 blocks
+[fastvideo] attn_fp4: kernels loaded (cubin sm_120a, 0.0s)
+[fastvideo] wan: dense self-attention on FP4 tensor cores (SageAttention3 recipe: Q, K per 16 dims, V, P per 16 keys, E4M3 scales, single-level P)
+[fastvideo] wan load: host peak RSS 75.2 GiB (eager dit)
+[INFO] engine/load {"pool":"ModelPool { entries: {(0, ModelId(\"fastwan-qad-1.3b\")): PoolEntry { executor: 0, model: ModelId(\"fastwan-qad-1.3b\"), warm: true, state: Resident, warmup: Off }} }","readiness":"Ready","seconds":57.36195128}
+[PASS] engine/ready {"readiness":"Ready"} (limits {"want":"Ready"})
+[fastvideo] generate preset=fast_wan_t2v_480p tiny=false 832x480 frames=81 steps=3 dmd=false rcm=false latent=1x16x21x60x104 nvfp4=off resident=true cuda=true
+[fastvideo] denoise=unipc steps=3 shift=3 sigmas=fastvideo
+[fastvideo] fp4 attention: grid (21, 30, 52) tiles 624 (all selected)
+[fastvideo] sdpa: fused mma B=1 H=12 Sq=32760 Sk=512 D=128
+[fastvideo] unipc step 1/3 t=999 done in 787ms
+[fastvideo] unipc step 2/3 t=857 done in 715ms
+[fastvideo] unipc step 3/3 t=599 done in 712ms
+[fastvideo] unipc 3 steps done in 2216ms
+[fastvideo] taehv.decode done in 308ms
+[fastvideo] video writer: 81 frames, png deferred (0 inline, 81 after the mp4 in 0.07s, 0.04 GiB, synced), ffmpeg feed blocked 0.00s, mp4 tail 0.00s, buffered peak 0.09 GiB of 85.10
+[fastvideo] generate done in 3570ms
+wrote 81 png frames (text 0.87s, denoise 2.22s, decode+mp4 0.40s, png 0.07s)
+=== fastwan-qad-1.3b-sa2/2
+[fastvideo] cuda device=0 sm_120 kernels=Cubin(120) gemm=Bf16 resident=true sdpa=dense sdpa_chunk=1024 oxide=[] oxide_embedded=0
+[fastvideo] taehv available for the distilled presets (/root/w/auxiliary/tae)
+[fastvideo] FASTVIDEO_WAN_QUANT=nvfp4: FastVideo NVFP4 QAT W4A4 (E2M1, E4M3 per 16, static activation scale 1) recipe on the attention + FFN linears of all 30 blocks
+[fastvideo] wan load: host peak RSS 75.2 GiB (eager dit)
+[INFO] engine/load {"pool":"ModelPool { entries: {(0, ModelId(\"fastwan-qad-1.3b-sa2\")): PoolEntry { executor: 0, model: ModelId(\"fastwan-qad-1.3b-sa2\"), warm: true, state: Resident, warmup: Off }} }","readiness":"Ready","seconds":59.934589757}
+[PASS] engine/ready {"readiness":"Ready"} (limits {"want":"Ready"})
+[fastvideo] generate preset=fast_wan_t2v_480p tiny=false 832x480 frames=81 steps=3 dmd=false rcm=false latent=1x16x21x60x104 nvfp4=off resident=true cuda=true
+[fastvideo] denoise=unipc steps=3 shift=3 sigmas=fastvideo
+[fastvideo] attn_sage: kernels loaded (cubin sm120, 0.0s, sm120)
+[fastvideo] sdpa: SageAttention2 INT8 QK / FP8 PV (attn_sage) B=1 H=12 Sq=32760 Sk=32760 D=128
+[fastvideo] sdpa: fused mma B=1 H=12 Sq=32760 Sk=512 D=128
+[fastvideo] unipc step 1/3 t=999 done in 743ms
+[fastvideo] unipc step 2/3 t=857 done in 683ms
+[fastvideo] unipc step 3/3 t=599 done in 681ms
+[fastvideo] unipc 3 steps done in 2108ms
+[fastvideo] taehv.decode done in 321ms
+[fastvideo] video writer: 81 frames, png deferred (0 inline, 81 after the mp4 in 0.05s, 0.03 GiB, synced), ffmpeg feed blocked 0.00s, mp4 tail 0.00s, buffered peak 0.09 GiB of 85.11
+[fastvideo] generate done in 3408ms
+wrote 81 png frames (text 0.81s, denoise 2.11s, decode+mp4 0.42s, png 0.05s)
+=== fastwan-qad-fp8-1.3b/2
+[fastvideo] cuda device=0 sm_120 kernels=Cubin(120) gemm=Bf16 resident=true sdpa=dense sdpa_chunk=1024 oxide=[] oxide_embedded=0
+[fastvideo] taehv available for the distilled presets (/root/w/auxiliary/tae)
+[fastvideo] FASTVIDEO_WAN_QUANT=w8a8: FastVideo tensorwise W8A8 recipe on the attention + FFN linears of all 30 blocks
+[fastvideo] wan load: host peak RSS 75.2 GiB (eager dit)
+[INFO] engine/load {"pool":"ModelPool { entries: {(0, ModelId(\"fastwan-qad-fp8-1.3b\")): PoolEntry { executor: 0, model: ModelId(\"fastwan-qad-fp8-1.3b\"), warm: true, state: Resident, warmup: Off }} }","readiness":"Ready","seconds":54.750194284}
+[PASS] engine/ready {"readiness":"Ready"} (limits {"want":"Ready"})
+[fastvideo] generate preset=fast_wan_t2v_480p tiny=false 832x480 frames=81 steps=3 dmd=false rcm=false latent=1x16x21x60x104 nvfp4=off resident=true cuda=true
+[fastvideo] denoise=unipc steps=3 shift=3 sigmas=fastvideo
+[fastvideo] attn_sage: kernels loaded (cubin sm120, 0.0s, sm120)
+[fastvideo] sdpa: SageAttention2 INT8 QK / FP8 PV (attn_sage) B=1 H=12 Sq=32760 Sk=32760 D=128
+[fastvideo] sdpa: fused mma B=1 H=12 Sq=32760 Sk=512 D=128
+[fastvideo] unipc step 1/3 t=999 done in 824ms
+[fastvideo] unipc step 2/3 t=857 done in 765ms
+[fastvideo] unipc step 3/3 t=599 done in 763ms
+[fastvideo] unipc 3 steps done in 2353ms
+[fastvideo] taehv.decode done in 329ms
+[fastvideo] video writer: 81 frames, png deferred (0 inline, 81 after the mp4 in 0.07s, 0.03 GiB, synced), ffmpeg feed blocked 0.00s, mp4 tail 0.00s, buffered peak 0.09 GiB of 85.11
+[fastvideo] generate done in 3798ms
+wrote 81 png frames (text 0.85s, denoise 2.35s, decode+mp4 0.50s, png 0.07s)
+=== ab-dmd
+[fastvideo] cuda device=0 sm_120 kernels=Cubin(120) gemm=Bf16 resident=true sdpa=dense sdpa_chunk=1024 oxide=[] oxide_embedded=0
+[fastvideo] taehv available for the distilled presets (/root/w/auxiliary/tae)
+[fastvideo] FASTVIDEO_WAN_QUANT=nvfp4: FastVideo NVFP4 QAT W4A4 (E2M1, E4M3 per 16, static activation scale 1) recipe on the attention + FFN linears of all 30 blocks
+[fastvideo] attn_fp4: kernels loaded (cubin sm_120a, 0.0s)
+[fastvideo] wan: dense self-attention on FP4 tensor cores (SageAttention3 recipe: Q, K per 16 dims, V, P per 16 keys, E4M3 scales, single-level P)
+[fastvideo] wan load: host peak RSS 75.2 GiB (eager dit)
+[INFO] engine/load {"pool":"ModelPool { entries: {(0, ModelId(\"fastwan-qad-1.3b\")): PoolEntry { executor: 0, model: ModelId(\"fastwan-qad-1.3b\"), warm: true, state: Resident, warmup: Off }} }","readiness":"Ready","seconds":54.863368196}
+[PASS] engine/ready {"readiness":"Ready"} (limits {"want":"Ready"})
+[fastvideo] generate preset=fast_wan_t2v_480p tiny=false 832x480 frames=81 steps=3 dmd=true rcm=false latent=1x16x21x60x104 nvfp4=off resident=true cuda=true
+[fastvideo] denoise=dmd steps=3
+[fastvideo] fp4 attention: grid (21, 30, 52) tiles 624 (all selected)
+[fastvideo] sdpa: fused mma B=1 H=12 Sq=32760 Sk=512 D=128
+[fastvideo] dmd step 1/3 t=1000 done in 792ms
+[fastvideo] dmd step 2/3 t=757 done in 719ms
+[fastvideo] dmd step 3/3 t=522 done in 713ms
+[fastvideo] dmd 3 steps done in 2225ms
+[fastvideo] taehv.decode done in 304ms
+[fastvideo] video writer: 81 frames, png deferred (0 inline, 81 after the mp4 in 0.08s, 0.04 GiB, synced), ffmpeg feed blocked 0.00s, mp4 tail 0.00s, buffered peak 0.09 GiB of 85.12
+[fastvideo] generate done in 3599ms
+wrote 81 png frames (text 0.80s, denoise 2.23s, decode+mp4 0.47s, png 0.08s)
+=== ab-bf16
+[fastvideo] cuda device=0 sm_120 kernels=Cubin(120) gemm=Bf16 resident=true sdpa=dense sdpa_chunk=1024 oxide=[] oxide_embedded=0
+[fastvideo] taehv available for the distilled presets (/root/w/auxiliary/tae)
+[fastvideo] wan load: host peak RSS 75.2 GiB (eager dit)
+[INFO] engine/load {"pool":"ModelPool { entries: {(0, ModelId(\"fastwan-qad-1.3b\")): PoolEntry { executor: 0, model: ModelId(\"fastwan-qad-1.3b\"), warm: true, state: Resident, warmup: Off }} }","readiness":"Ready","seconds":55.40113603}
+[PASS] engine/ready {"readiness":"Ready"} (limits {"want":"Ready"})
+[fastvideo] generate preset=fast_wan_t2v_480p tiny=false 832x480 frames=81 steps=3 dmd=false rcm=false latent=1x16x21x60x104 nvfp4=off resident=true cuda=true
+[fastvideo] denoise=unipc steps=3 shift=3 sigmas=fastvideo
+[fastvideo] sdpa: fused mma B=1 H=12 Sq=32760 Sk=32760 D=128
+[fastvideo] unipc step 1/3 t=999 done in 928ms
+[fastvideo] unipc step 2/3 t=857 done in 878ms
+[fastvideo] unipc step 3/3 t=599 done in 877ms
+[fastvideo] unipc 3 steps done in 2684ms
+[fastvideo] taehv.decode done in 314ms
+[fastvideo] video writer: 81 frames, png deferred (0 inline, 81 after the mp4 in 0.07s, 0.03 GiB, synced), ffmpeg feed blocked 0.00s, mp4 tail 0.00s, buffered peak 0.09 GiB of 85.13
+[fastvideo] generate done in 4135ms
+wrote 81 png frames (text 0.84s, denoise 2.69s, decode+mp4 0.52s, png 0.07s)
+=== ab-dmdfp8
+[fastvideo] cuda device=0 sm_120 kernels=Cubin(120) gemm=Bf16 resident=true sdpa=dense sdpa_chunk=1024 oxide=[] oxide_embedded=0
+[fastvideo] taehv available for the distilled presets (/root/w/auxiliary/tae)
+[fastvideo] FASTVIDEO_WAN_QUANT=w8a8: FastVideo tensorwise W8A8 recipe on the attention + FFN linears of all 30 blocks
+[fastvideo] wan load: host peak RSS 75.2 GiB (eager dit)
+[INFO] engine/load {"pool":"ModelPool { entries: {(0, ModelId(\"fastwan-qad-fp8-1.3b\")): PoolEntry { executor: 0, model: ModelId(\"fastwan-qad-fp8-1.3b\"), warm: true, state: Resident, warmup: Off }} }","readiness":"Ready","seconds":56.635374883}
+[PASS] engine/ready {"readiness":"Ready"} (limits {"want":"Ready"})
+[fastvideo] generate preset=fast_wan_t2v_480p tiny=false 832x480 frames=81 steps=3 dmd=true rcm=false latent=1x16x21x60x104 nvfp4=off resident=true cuda=true
+[fastvideo] denoise=dmd steps=3
+[fastvideo] attn_sage: kernels loaded (cubin sm120, 0.0s, sm120)
+[fastvideo] sdpa: SageAttention2 INT8 QK / FP8 PV (attn_sage) B=1 H=12 Sq=32760 Sk=32760 D=128
+[fastvideo] sdpa: fused mma B=1 H=12 Sq=32760 Sk=512 D=128
+[fastvideo] dmd step 1/3 t=1000 done in 822ms
+[fastvideo] dmd step 2/3 t=757 done in 765ms
+[fastvideo] dmd step 3/3 t=522 done in 763ms
+[fastvideo] dmd 3 steps done in 2351ms
+[fastvideo] taehv.decode done in 331ms
+[fastvideo] video writer: 81 frames, png deferred (0 inline, 81 after the mp4 in 0.08s, 0.03 GiB, synced), ffmpeg feed blocked 0.00s, mp4 tail 0.00s, buffered peak 0.09 GiB of 85.12
+[fastvideo] generate done in 3784ms
+wrote 81 png frames (text 0.87s, denoise 2.35s, decode+mp4 0.46s, png 0.08s)
+=== ab-dmdbf16
+[fastvideo] cuda device=0 sm_120 kernels=Cubin(120) gemm=Bf16 resident=true sdpa=dense sdpa_chunk=1024 oxide=[] oxide_embedded=0
+[fastvideo] taehv available for the distilled presets (/root/w/auxiliary/tae)
+[fastvideo] wan load: host peak RSS 75.2 GiB (eager dit)
+[INFO] engine/load {"pool":"ModelPool { entries: {(0, ModelId(\"fastwan-qad-1.3b\")): PoolEntry { executor: 0, model: ModelId(\"fastwan-qad-1.3b\"), warm: true, state: Resident, warmup: Off }} }","readiness":"Ready","seconds":60.312731176}
+[PASS] engine/ready {"readiness":"Ready"} (limits {"want":"Ready"})
+[fastvideo] generate preset=fast_wan_t2v_480p tiny=false 832x480 frames=81 steps=3 dmd=true rcm=false latent=1x16x21x60x104 nvfp4=off resident=true cuda=true
+[fastvideo] denoise=dmd steps=3
+[fastvideo] sdpa: fused mma B=1 H=12 Sq=32760 Sk=32760 D=128
+[fastvideo] dmd step 1/3 t=1000 done in 940ms
+[fastvideo] dmd step 2/3 t=757 done in 877ms
+[fastvideo] dmd step 3/3 t=522 done in 877ms
+[fastvideo] dmd 3 steps done in 2695ms
+[fastvideo] taehv.decode done in 296ms
+[fastvideo] video writer: 81 frames, png deferred (0 inline, 81 after the mp4 in 0.24s, 0.03 GiB, synced), ffmpeg feed blocked 0.00s, mp4 tail 0.00s, buffered peak 0.09 GiB of 85.13
+[fastvideo] generate done in 4361ms
+wrote 81 png frames (text 0.96s, denoise 2.70s, decode+mp4 0.45s, png 0.24s)
