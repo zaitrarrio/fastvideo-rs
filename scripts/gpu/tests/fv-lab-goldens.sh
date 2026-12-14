@@ -209,6 +209,16 @@ for FAMILY in $FAMILIES; do
     cap="$(tv wall_cap_s)"; gen="$(tv cell_timeout_s)"
     [[ "$cap" =~ ^[0-9]+$ && "$gen" =~ ^[0-9]+$ ]] || { echo "fv-lab-goldens: no wall_cap_s / cell_timeout_s for the $FAMILY tier" >&2; exit 2; }
     extra+=(FV_POD_CAP_S="$cap" FV_GEN_TIMEOUT_S="$gen")
+    # A plain volume tier's disk is the tier's too (musetalk: 180 GB for
+    # the R2-only fastwan tree its Wan arm stages, weights still
+    # "volume" until the musetalk-v15 publish is approved); only
+    # volume+r2 / r2 tiers got it above, so without this the script
+    # body defaults to 120 GB and payload_golden.rs disagrees.
+    if [[ "$(tv weights)" != volume+r2 && "$(tv weights)" != r2 ]]; then
+      disk="$(tv container_disk_gb)"
+      [[ "$disk" =~ ^[0-9]+$ ]] || { echo "fv-lab-goldens: no container_disk_gb for the $FAMILY tier" >&2; exit 2; }
+      extra+=(FV_CONTAINER_DISK_GB="$disk")
+    fi
     [[ "$(tv tae)" == false ]] && extra+=(FV_SKIP_TAE=1)
     clean RUNPOD_API_KEY=golden FV_PLAN_VOLUME="$VOLUME" FV_POD_PREFIX=fv-lab FV_FAMILY="$FAMILY" ${extra[@]+"${extra[@]}"} \
       bash "$ROOT/scripts/gpu/runpod-http.sh" plan "$SHA" "$TAG" | jq -S . >"$TMP/new/runpod-http-$FAMILY.json"

@@ -26,8 +26,10 @@ const GROUPS: usize = 32;
 const EPS: f32 = 1e-5;
 const TEMB_DIM: usize = 1280; // 320 * 4
 
-/// diffusers `Attention` (attn1 self / attn2 cross): to_q/k/v/to_out.0,
-/// all biased. K/V input dim is `cross_dim` (dim for self, 384 for cross).
+/// diffusers `Attention` (attn1 self / attn2 cross): to_q/k/v are
+/// bias-free, to_out.0 biased (bias=false in musetalk.json; verified
+/// against the checkpoint keys on the first fetch, 2026-12-13).
+/// K/V input dim is `cross_dim` (dim for self, 384 for cross).
 struct Attention {
     to_q: Linear,
     to_k: Linear,
@@ -38,9 +40,9 @@ struct Attention {
 impl Attention {
     fn load(map: &WeightMap, prefix: &str, dim: usize, cross_dim: usize) -> Result<Self> {
         Ok(Self {
-            to_q: linear(map, &format!("{prefix}.to_q"), dim, dim, true)?,
-            to_k: linear(map, &format!("{prefix}.to_k"), cross_dim, dim, true)?,
-            to_v: linear(map, &format!("{prefix}.to_v"), cross_dim, dim, true)?,
+            to_q: linear(map, &format!("{prefix}.to_q"), dim, dim, false)?,
+            to_k: linear(map, &format!("{prefix}.to_k"), cross_dim, dim, false)?,
+            to_v: linear(map, &format!("{prefix}.to_v"), cross_dim, dim, false)?,
             to_out: linear(map, &format!("{prefix}.to_out.0"), dim, dim, true)?,
         })
     }
