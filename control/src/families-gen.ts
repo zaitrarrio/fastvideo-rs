@@ -61,7 +61,8 @@ export const MANIFEST_FAMILIES: ManifestFamily[] = [
       "fasth3-omni-8step",
       "fasth3-v2-nvfp4-taeh3",
       "fasth3-4step-vsa-nvfp4-taeh3",
-      "fasth3-4step-vsa-taeh3"
+      "fasth3-4step-vsa-taeh3",
+      "fasth3-omni-8step-taeh3"
     ]
   },
   {
@@ -785,6 +786,34 @@ export const MANIFEST_VARIANTS: Record<string, ManifestVariant> = {
       ]
     }
   },
+  "fasth3-omni-8step-taeh3": {
+    "family": "h3",
+    "tier": null,
+    "served_names": [
+      "h3-omni-preview"
+    ],
+    "public_names": [],
+    "tasks": [
+      "ref2v"
+    ],
+    "resident_default": true,
+    "recipe_name": "fasth3-omni-8step-taeh3",
+    "trees": [
+      "auxiliary/tae/taeh3.safetensors",
+      "fasth3-omni-8step-v1",
+      "h3-base"
+    ],
+    "weight_trees": [
+      "fasth3-omni-8step-v1",
+      "h3-base"
+    ],
+    "main_tree": "h3-base",
+    "gpu": {
+      "min_vram_gib": 80,
+      "min_sm": 80,
+      "needs": []
+    }
+  },
   "ltx25-distill-dense": {
     "family": "ltx2",
     "tier": "max",
@@ -1327,6 +1356,10 @@ export const MODEL_NAMES: Record<string, { variant: string; kind: "tier" | "id" 
     "variant": "fasth3-omni-8step",
     "kind": "id"
   },
+  "fasth3-omni-8step-taeh3": {
+    "variant": "fasth3-omni-8step-taeh3",
+    "kind": "id"
+  },
   "fasth3-trim": {
     "variant": "fasth3-trim-8step",
     "kind": "served"
@@ -1401,6 +1434,10 @@ export const MODEL_NAMES: Record<string, { variant: string; kind: "tier" | "id" 
   },
   "h3-omni": {
     "variant": "fasth3-omni-8step",
+    "kind": "served"
+  },
+  "h3-omni-preview": {
+    "variant": "fasth3-omni-8step-taeh3",
     "kind": "served"
   },
   "h3-plug": {

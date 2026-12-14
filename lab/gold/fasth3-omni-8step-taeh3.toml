@@ -1,0 +1,101 @@
+# Gold standard of `fasth3-omni-8step-taeh3` (h3, untiered): docs/adr/0009-gold-standard-files.md.
+# Every number is copied from the [[source]] that cites it; absent numbers are listed under [[gap]].
+# `fv-lab run gold` (plan D1/D3) fills [last_validated] and replaces these with its own run record.
+# FastH3 Omni (FastVideo/FastVideo-FastH3-Omni-8-Step-V1): reference-to-video with audio, transformer_ref with
+# 32 PDD heads, eight forwards on the PDD grid (indices 0..32 step 4), VSA 0.9 at tile 128 with the reference
+# videos as regions at keep 0.1; the video decoded with TAEH3 (madebyollin taeh3.safetensors) instead of the official
+# ViT decoder, the reference media still encoded by the official VAE encoder. Served as h3-omni-preview; untiered.
+
+schema = 1
+
+[model]
+variant = "fasth3-omni-8step-taeh3"
+family = "h3"
+
+[tier]
+gpu = "RTX PRO 6000 Blackwell"
+sm = 120
+vram_gib = 96
+offer = "runpod: NVIDIA RTX PRO 6000 Blackwell Server Edition (plan §1: the gold-standard GPU)"
+
+[workload]
+width = 1344
+height = 768
+frames = 124
+fps = 24
+prompt_set = "one prompt with a reference image (no run of this variant yet)"
+seeds = [1024]
+steps = 8
+
+[latency]
+
+[quality]
+
+[cost]
+usd_per_hr = 2.49
+
+[last_validated]
+# empty: never validated by fv-lab (plan D1); commit, run and date land here.
+
+[[source]]
+fields = ["cost.usd_per_hr"]
+path = "docs/perf/h3-nvfp4-tier-options.md"
+heading = "H3 NVFP4 tier: three speed / quality options (2026-10-14)"
+date = "2026-10-14"
+note = "RTX PRO 6000 at $2.49/hr in EU-RO-1, the most recent dated price of the class. usd_per_clip = usd_per_hr x latency.p50_s / 3600, derived."
+
+[[gap]]
+field = "latency.p50_s"
+why = "no run of this variant yet"
+
+[[gap]]
+field = "latency.min_s"
+why = "no run of this variant yet"
+
+[[gap]]
+field = "latency.max_s"
+why = "no run of this variant yet"
+
+[[gap]]
+field = "latency.denoise_s"
+why = "no run of this variant yet"
+
+[[gap]]
+field = "latency.decode_s"
+why = "no run of this variant yet"
+
+[[gap]]
+field = "latency.load_s"
+why = "no run of this variant yet"
+
+[[gap]]
+field = "latency.peak_gib"
+why = "no run of this variant yet"
+
+[[gap]]
+field = "quality.psnr_vs_upstream_min_db"
+why = "no comparison against FastVideo's own Omni pipeline on the same noise"
+
+[[gap]]
+field = "quality.lpips_vs_upstream_max"
+why = "no comparison against FastVideo's own Omni pipeline on the same noise"
+
+[[gap]]
+field = "quality.sharpness_ratio"
+why = "no run of this variant yet"
+
+[[gap]]
+field = "quality.jitter_ratio"
+why = "no run of this variant yet"
+
+[[gap]]
+field = "latency.fps"
+why = "a clip, not a stream"
+
+[[gap]]
+field = "latency.ttff_s"
+why = "a clip, not a stream"
+
+[[gap]]
+field = "cost.usd_per_clip"
+why = "derived from latency.p50_s, which has no measurement here"

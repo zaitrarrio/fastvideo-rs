@@ -222,14 +222,18 @@ fn gold_plan(lab: &Lab) -> (TreeSources, WeightsPlan) {
 /// Derived trees recorded in `weights-sha256.tsv` (and converted on a CPU
 /// box) that the owner has not published to R2 yet: the one gold arm that
 /// reads each is gated on it and skips (`weights incomplete`) until the
-/// `weights-r2.tsv` row lands, when this list empties again.
-const PENDING_R2: &[(&str, &str)] = &[
+/// `weights-r2.tsv` row lands, when this list empties again. The number is
+/// how many gold arms read the tree (FastH3 Omni and its TAEH3 twin share
+/// theirs).
+const PENDING_R2: &[(&str, usize, &str)] = &[
     (
         "history-forcing-1.3b-safetensors",
+        1,
         "scripts/gpu/convert-history-forcing.py's output (docs/ports/wan.md \"History Forcing\"), hashes recorded 2026-11-18; the owner publishes it with r2-weights.py publish-dir",
     ),
     (
         "fasth3-omni-8step-v1",
+        2,
         "FastH3 Omni's Hub tree (weights-manifest.tsv, hashes in weights-sha256.tsv, 2026-12-14): on the EU volume outside FV_EU_VOLUME_TREES (uncompared), not yet in R2; the owner publishes it with r2-weights.py publish-hub",
     ),
 ];
@@ -246,7 +250,7 @@ fn every_gold_arm_reads_trees_on_the_volume_or_in_r2() {
     for a in cells.iter().flat_map(|c| &c.arms) {
         for t in &a.trees {
             match sources.source(t) {
-                Source::Missing if PENDING_R2.iter().any(|(p, _)| p == t) => {
+                Source::Missing if PENDING_R2.iter().any(|(p, _, _)| p == t) => {
                     pending.push((a.name.as_str(), t.as_str()));
                 }
                 Source::Missing => panic!("{}: {t} is neither on the EU volume nor in R2", a.name),
@@ -256,12 +260,12 @@ fn every_gold_arm_reads_trees_on_the_volume_or_in_r2() {
         }
     }
     assert!(from_r2 > 0);
-    // Each pending tree is read by exactly its own variant's arm, and a tree
-    // published since must leave the list.
-    for (t, why) in PENDING_R2 {
+    // Each pending tree is read by exactly its own variants' arms, and a
+    // tree published since must leave the list.
+    for (t, readers, why) in PENDING_R2 {
         assert_eq!(
             pending.iter().filter(|(_, p)| p == t).count(),
-            1,
+            *readers,
             "{t}: pending ({why}) but read by {pending:?}"
         );
         assert!(
@@ -269,8 +273,12 @@ fn every_gold_arm_reads_trees_on_the_volume_or_in_r2() {
             "{t} is published: remove it from PENDING_R2"
         );
     }
-    assert_eq!(pending.len(), PENDING_R2.len(), "{pending:?}");
-    assert_eq!(plan.arms.len(), 40, "every gold variant runs (one of them, history-forcing-1.3b, skipped at its gate until its tree is published)");
+    assert_eq!(
+        pending.len(),
+        PENDING_R2.iter().map(|(_, n, _)| n).sum::<usize>(),
+        "{pending:?}"
+    );
+    assert_eq!(plan.arms.len(), 41, "every gold variant runs (one of them, history-forcing-1.3b, skipped at its gate until its tree is published)");
     // The R2-only arms the volume tier skipped now fetch (ADR-0023 §3). Since
     // the 2026-11-24 fill (docs/ops/runpod-volumes.md §0b) the H3 arms
     // (fasth3-8step-dense, vdn-h3, h3-larry-turbo, fasth3-trim-nvfp4) read
