@@ -94,3 +94,16 @@ avatar-rs/wan22-s2v-14b	dab4e9c55bbe4c8c4d03db1c2c98c7f0ac9c454b	21	45744709478	
 avatar-rs/wav2vec2-base-960h	22aad52d435eb6dbaf354bdad9b0da84ce7d6156	8	377614784	b04d0cb87dbf44aa01b5a16222c8ad7a9a3a6727dd5c4db8f91b48dbba11d217	hub
 avatar-rs/whisper-large-v3	06f233fe06e710322aca913c1bc4249a0d71fce1	12	3091541593	35c5829faff96cafca67a6a1eee3a0ab0ffa6d3868a7b06771c831900893e9dc	hub
 avatar-rs/avtr-1	4c9bd5550f2617d0409ac602f75378502f675731	35	1936028761	32f4c0f0cb0d6165b86f1882199515ea32013b2645d936b903f346d1a25eb041	hub
+# 2026-12-14 (owner request "make sure all weights are published"; h3-rs docs/runs/2026-12-14-runpod-pro6000-adaln-tables):
+# fasth3-omni-8step-v1@main-20261112 was published on 2026-12-05 with publish-dir from the EU volume copy (h3-rs's
+# 2026-11-12 fill); its 21 glob files equal the Hub's 53e0d26 by SHA-256 (weights-sha256.tsv), verify --deep passed
+# 2026-12-14. The four quantized FastH3 releases were uploaded by h3-rs's 2026-12-14 quant-releases pod through presigned
+# PUTs; `r2-weights.py adopt-r2` read every object back and checked it against the tree's sha256.txt (the Hub's LFS
+# SHA-256) before writing its manifest. history-forcing-1.3b-safetensors: convert-history-forcing.py's output, identical
+# to the 2026-11-18 hashes (weights-sha256.tsv), publish-dir + verify --deep; no stated licence (evaluation only).
+fasth3-omni-8step-v1	main-20261112	24	70142346658	40bb4fc49c11d491064f04cb9d1c8769c62e294cb801b936911caaa89e54a46f	dir
+fasth3-omni-fp8	aa4da103b67bced87d08ae917fc92559eff9c818	18	50886996952	25de9edbb1bc2c69f2074411298477398fca72ac1d4f136cd0a0bb04a817891e	r2-adopted
+fasth3-omni-nvfp4-qad	f01e6a23ac6066aa9eb622cf94b6259442e70ec2	12	39675559289	c2a42bf3c643057a5f83cb00df29b7ceecfbf7b292aecf5637b9060e18e5ba3b	r2-adopted
+fasth3-qad-v2	a0dc05a76acdba7733c196b67b424889b6a2272b	13	43858493332	433e0362ee15355f28326fa9885436649484875d6390ef56abe1170f5ed1b92b	r2-adopted
+fasth3-trim-8step-fp8	0a358bc0b5c38fd9f97f2fdcbe11c086df25b754	14	25566928225	0dc4752bad09fc647b15db3c68d423c8517a453acaa35c85eca41073ca137ac8	r2-adopted
+history-forcing-1.3b-safetensors	8604aaf-20261214	3	5676104548	98fdf4a63dd28c50061c1e685d162bf34b32c70762afacdf672760cad97a44aa	dir

@@ -1,0 +1,241 @@
+{
+  "checks": [
+    {
+      "limits": {},
+      "name": "text_encoder",
+      "ok": true,
+      "values": {
+        "chosen": "resident-fp8",
+        "device_gib": 22.72038459777832,
+        "free_gib_before_load": 94.35894775390625,
+        "load_seconds": 10.456550912,
+        "requested": "Auto"
+      }
+    },
+    {
+      "limits": {},
+      "name": "load",
+      "ok": true,
+      "values": {
+        "audio_vae_s": 0.169394425,
+        "dit_residency": "resident",
+        "dit_s": 4.03037333,
+        "refiner_s": 0.077055015,
+        "seconds": 20.963130444,
+        "text_encoder_s": 10.456550912,
+        "video_vae_s": 2.716976871
+      }
+    },
+    {
+      "limits": {},
+      "name": "timings",
+      "ok": true,
+      "values": {
+        "audio_decode_s": 0.239746311,
+        "decode_s": 5.026291534,
+        "denoise_s": 101.867715963,
+        "load_s": 20.963130444,
+        "peak_mib": 76854,
+        "refine_s": 0.002928916,
+        "step_s": [
+          12.642304687500001,
+          12.6959287109375,
+          12.708150390625,
+          12.74024609375,
+          12.758013671875,
+          12.7630966796875,
+          12.777982421875,
+          12.781392578125
+        ],
+        "text_cache": "disabled",
+        "text_encoder": "resident-fp8-multimodal",
+        "text_s": 26.328815378,
+        "total_s": 137.261381941,
+        "video_decode_s": 4.786545223,
+        "video_encode_s": 0.066645712,
+        "video_push_s": 0.00003117,
+        "video_rgb_s": 0.11490886998757639,
+        "video_vae_s": 4.699169589459896,
+        "video_wait_s": 0.136524169,
+        "warm": false,
+        "write_s": 0.095398205
+      }
+    },
+    {
+      "limits": {
+        "expected": 124
+      },
+      "name": "frames",
+      "ok": true,
+      "values": {
+        "decoded": 124
+      }
+    },
+    {
+      "limits": {
+        "std_min": 0.02
+      },
+      "name": "middle_frame_not_flat",
+      "ok": true,
+      "values": {
+        "frame": "/root/fvout/official/clip/frame-062.png",
+        "mean": 0.29214419107785905,
+        "std": 0.22662867411946003
+      }
+    },
+    {
+      "limits": {
+        "expected": "output.mp4 with an audio track"
+      },
+      "name": "mp4_written",
+      "ok": true,
+      "values": {
+        "mp4": "/root/fvout/official/clip/output.mp4"
+      }
+    }
+  ],
+  "context": {
+    "benchmark_json": "/root/fvout/official/benchmark.json",
+    "cuda_feature": true,
+    "device": {
+      "compute_capability": [
+        12,
+        0
+      ],
+      "free_mib": 96623,
+      "name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+      "spec": "cuda",
+      "total_mib": 97251
+    },
+    "device_budget_gib": null,
+    "memory_plan": {
+      "resident": {
+        "peak_gib": 62.32392379641533,
+        "stages": [
+          {
+            "gib": 51.905614107847214,
+            "stage": "text"
+          },
+          {
+            "gib": 48.275975435972214,
+            "stage": "refine"
+          },
+          {
+            "gib": 62.32392379641533,
+            "stage": "denoise"
+          },
+          {
+            "gib": 46.55480119585991,
+            "stage": "audio_decode"
+          },
+          {
+            "gib": 50.177193850278854,
+            "stage": "video_decode"
+          }
+        ]
+      },
+      "streamed": {
+        "peak_gib": 19.357105255126953,
+        "stages": [
+          {
+            "gib": 7.503166675567627,
+            "stage": "text"
+          },
+          {
+            "gib": 5.309156894683838,
+            "stage": "refine"
+          },
+          {
+            "gib": 19.357105255126953,
+            "stage": "denoise"
+          },
+          {
+            "gib": 2.393716812133789,
+            "stage": "audio_decode"
+          },
+          {
+            "gib": 12.611612051725388,
+            "stage": "video_decode"
+          }
+        ]
+      }
+    },
+    "mode": "fast",
+    "output": {
+      "audio_samples_per_channel": 165600,
+      "frames": 124,
+      "mp4": "/root/fvout/official/clip/output.mp4",
+      "sequence_length": 52130,
+      "text_tokens": 7252,
+      "wav": "/root/fvout/official/clip/audio.wav"
+    },
+    "request": {
+      "attention": "vsa-h3 + to_gate_compress",
+      "height": 768,
+      "num_frames": 124,
+      "prompt": "<Picture 1> The green frog sits cross-legged on a yoga mat in the sunlit wooden studio, slowly breathing in and out with its eyes half closed while incense smoke curls up beside it. It opens its eyes, looks at the camera and says: <d>Breathe in, and let it go.</d> Soft ambient room tone, a gentle wind outside.",
+      "prompt_set": null,
+      "seconds": 5,
+      "seed": 1024,
+      "techniques": {
+        "plan": [
+          "vsa (sparsity recipe, group default)"
+        ],
+        "profile": null,
+        "settings": [],
+        "sources": [
+          {
+            "from": "recipe",
+            "seam": "attention_backend"
+          }
+        ]
+      },
+      "text_cache": "/root/fvout/text-cache",
+      "text_weights": null,
+      "video_vae": "official",
+      "warm": false,
+      "width": 1344
+    },
+    "stage_memory": {
+      "dit_residency": "resident",
+      "stages": [
+        {
+          "end_used_gib": 56.42217967659235,
+          "peak_reserved_gib": 60.875,
+          "peak_used_gib": 59.46728805452585,
+          "stage": "text"
+        },
+        {
+          "end_used_gib": 56.49479816108942,
+          "peak_reserved_gib": 60.875,
+          "peak_used_gib": 57.293601490557194,
+          "stage": "refine"
+        },
+        {
+          "end_used_gib": 56.43556711822748,
+          "peak_reserved_gib": 74.4375,
+          "peak_used_gib": 71.81502782553434,
+          "stage": "denoise"
+        },
+        {
+          "end_used_gib": 56.43556711822748,
+          "peak_reserved_gib": 56.71875,
+          "peak_used_gib": 56.567219473421574,
+          "stage": "audio_decode"
+        },
+        {
+          "end_used_gib": 56.44890520721674,
+          "peak_reserved_gib": 58.625,
+          "peak_used_gib": 57.8234493508935,
+          "stage": "video_decode"
+        }
+      ]
+    }
+  },
+  "elapsed_s": 158.565435181,
+  "env": {},
+  "error": null,
+  "git_sha": null,
+  "stage": "h3",
+  "status": "pass"
+}

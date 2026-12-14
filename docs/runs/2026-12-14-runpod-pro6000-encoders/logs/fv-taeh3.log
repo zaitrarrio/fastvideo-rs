@@ -1,0 +1,194 @@
+[fastvideo] cuda device=0 sm_120 kernels=Cubin(120) gemm=Bf16 resident=true sdpa=dense sdpa_chunk=1024 oxide=[] oxide_embedded=0
+h3 gen 1344x768x124: planned peak 62.32 GiB resident, 19.36 GiB streamed
+[fastvideo] h3 techniques: vsa (sparsity recipe, group default) [attention_backend from recipe]
+[fastvideo] h3 text encoder: auto -> resident-fp8: 94.4 GiB free before load >= need 89.3 GiB = fp8 encoder 22.7 + max(resident weights 32.1 [dit mxfp8 resident, vae bf16, extra 2.0] + denoise reserve 27.6 for 1344x768x124 (38734 rows) + runtime 2.0; plan peak 51.0; the DiT placement's 64.6 + extra)
+[fastvideo] h3 recipe=fasth3-omni-8step steps=8 video_shift=12 vsa=0.9 dense=false
+[fastvideo] h3 dit=transformer_ref
+[fastvideo] llm resident layer 1/50
+[fastvideo] llm resident layer 2/50
+[fastvideo] llm resident layer 3/50
+[fastvideo] llm resident layer 4/50
+[fastvideo] llm resident layer 5/50
+[fastvideo] llm resident layer 6/50
+[fastvideo] llm resident layer 7/50
+[fastvideo] llm resident layer 8/50
+[fastvideo] llm resident layer 9/50
+[fastvideo] llm resident layer 10/50
+[fastvideo] llm resident layer 11/50
+[fastvideo] llm resident layer 12/50
+[fastvideo] llm resident layer 13/50
+[fastvideo] llm resident layer 14/50
+[fastvideo] llm resident layer 15/50
+[fastvideo] llm resident layer 16/50
+[fastvideo] llm resident layer 17/50
+[fastvideo] llm resident layer 18/50
+[fastvideo] llm resident layer 19/50
+[fastvideo] llm resident layer 20/50
+[fastvideo] llm resident layer 21/50
+[fastvideo] llm resident layer 22/50
+[fastvideo] llm resident layer 23/50
+[fastvideo] llm resident layer 24/50
+[fastvideo] llm resident layer 25/50
+[fastvideo] llm resident layer 26/50
+[fastvideo] llm resident layer 27/50
+[fastvideo] llm resident layer 28/50
+[fastvideo] llm resident layer 29/50
+[fastvideo] llm resident layer 30/50
+[fastvideo] llm resident layer 31/50
+[fastvideo] llm resident layer 32/50
+[fastvideo] llm resident layer 33/50
+[fastvideo] llm resident layer 34/50
+[fastvideo] llm resident layer 35/50
+[fastvideo] llm resident layer 36/50
+[fastvideo] llm resident layer 37/50
+[fastvideo] llm resident layer 38/50
+[fastvideo] llm resident layer 39/50
+[fastvideo] llm resident layer 40/50
+[fastvideo] llm resident layer 41/50
+[fastvideo] llm resident layer 42/50
+[fastvideo] llm resident layer 43/50
+[fastvideo] llm resident layer 44/50
+[fastvideo] llm resident layer 45/50
+[fastvideo] llm resident layer 46/50
+[fastvideo] llm resident layer 47/50
+[fastvideo] llm resident layer 48/50
+[fastvideo] llm resident layer 49/50
+[fastvideo] llm resident layer 50/50
+[fastvideo] load/io h3 text_encoder {"wall_s":19.17,"viewed_gb":50.32,"prefetch_read_gb":94.45,"prefetch_skipped_gb":0.00,"prefetch_busy_s":311.8,"viewed_gbps":2.62,"window_wait_s":0.0,"fill_s":1.2,"h2d_wait_s":0.4,"h2d_pageable_s":0.0,"convert_s":0.0,"lora_s":0.0,"read_wait_s":9.9,"fetch_wait_s":0.0,"mem_mode":true,"prefetch":true}
+[fastvideo] h3 i2v encoder: resident (71.0 GiB free covers the vision tower (2.0 GiB) and the resident plan (64.6 GiB)): vision tower 0.50 GiB loaded in 2.8 s; the language model is the resident text encoder (ResidentFp8), 70.5 GiB free now
+[fastvideo] h3 dit offload: auto -> resident (resident plan 64.6 GiB, 70.5 GiB free before load)
+[fastvideo] h3 adaln table: block 1/50
+[fastvideo] h3 adaln table: block 2/50
+[fastvideo] h3 adaln table: block 3/50
+[fastvideo] h3 adaln table: block 4/50
+[fastvideo] h3 adaln table: block 5/50
+[fastvideo] h3 adaln table: block 6/50
+[fastvideo] h3 adaln table: block 7/50
+[fastvideo] h3 adaln table: block 8/50
+[fastvideo] h3 adaln table: block 9/50
+[fastvideo] h3 adaln table: block 10/50
+[fastvideo] h3 adaln table: block 11/50
+[fastvideo] h3 adaln table: block 12/50
+[fastvideo] h3 adaln table: block 13/50
+[fastvideo] h3 adaln table: block 14/50
+[fastvideo] h3 adaln table: block 15/50
+[fastvideo] h3 adaln table: block 16/50
+[fastvideo] h3 adaln table: block 17/50
+[fastvideo] h3 adaln table: block 18/50
+[fastvideo] h3 adaln table: block 19/50
+[fastvideo] h3 adaln table: block 20/50
+[fastvideo] h3 adaln table: block 21/50
+[fastvideo] h3 adaln table: block 22/50
+[fastvideo] h3 adaln table: block 23/50
+[fastvideo] h3 adaln table: block 24/50
+[fastvideo] h3 adaln table: block 25/50
+[fastvideo] h3 adaln table: block 26/50
+[fastvideo] h3 adaln table: block 27/50
+[fastvideo] h3 adaln table: block 28/50
+[fastvideo] h3 adaln table: block 29/50
+[fastvideo] h3 adaln table: block 30/50
+[fastvideo] h3 adaln table: block 31/50
+[fastvideo] h3 adaln table: block 32/50
+[fastvideo] h3 adaln table: block 33/50
+[fastvideo] h3 adaln table: block 34/50
+[fastvideo] h3 adaln table: block 35/50
+[fastvideo] h3 adaln table: block 36/50
+[fastvideo] h3 adaln table: block 37/50
+[fastvideo] h3 adaln table: block 38/50
+[fastvideo] h3 adaln table: block 39/50
+[fastvideo] h3 adaln table: block 40/50
+[fastvideo] h3 adaln table: block 41/50
+[fastvideo] h3 adaln table: block 42/50
+[fastvideo] h3 adaln table: block 43/50
+[fastvideo] h3 adaln table: block 44/50
+[fastvideo] h3 adaln table: block 45/50
+[fastvideo] h3 adaln table: block 46/50
+[fastvideo] h3 adaln table: block 47/50
+[fastvideo] h3 adaln table: block 48/50
+[fastvideo] h3 adaln table: block 49/50
+[fastvideo] h3 adaln table: block 50/50
+[fastvideo] h3 quant: mxfp8 (180 reference linears incl. refiner; Sol-H3 MXFP8, blocks 2..=46 (pruned stacks: the last 3 stay bf16)), bf16 activations
+[fastvideo] h3 dit: block 1/50 resident
+[fastvideo] h3 dit: block 2/50 resident
+[fastvideo] h3 dit: block 3/50 resident
+[fastvideo] h3 dit: block 4/50 resident
+[fastvideo] h3 dit: block 5/50 resident
+[fastvideo] h3 dit: block 6/50 resident
+[fastvideo] h3 dit: block 7/50 resident
+[fastvideo] h3 dit: block 8/50 resident
+[fastvideo] h3 dit: block 9/50 resident
+[fastvideo] h3 dit: block 10/50 resident
+[fastvideo] h3 dit: block 11/50 resident
+[fastvideo] h3 dit: block 12/50 resident
+[fastvideo] h3 dit: block 13/50 resident
+[fastvideo] h3 dit: block 14/50 resident
+[fastvideo] h3 dit: block 15/50 resident
+[fastvideo] h3 dit: block 16/50 resident
+[fastvideo] h3 dit: block 17/50 resident
+[fastvideo] h3 dit: block 18/50 resident
+[fastvideo] h3 dit: block 19/50 resident
+[fastvideo] h3 dit: block 20/50 resident
+[fastvideo] h3 dit: block 21/50 resident
+[fastvideo] h3 dit: block 22/50 resident
+[fastvideo] h3 dit: block 23/50 resident
+[fastvideo] h3 dit: block 24/50 resident
+[fastvideo] h3 dit: block 25/50 resident
+[fastvideo] h3 dit: block 26/50 resident
+[fastvideo] h3 dit: block 27/50 resident
+[fastvideo] h3 dit: block 28/50 resident
+[fastvideo] h3 dit: block 29/50 resident
+[fastvideo] h3 dit: block 30/50 resident
+[fastvideo] h3 dit: block 31/50 resident
+[fastvideo] h3 dit: block 32/50 resident
+[fastvideo] h3 dit: block 33/50 resident
+[fastvideo] h3 dit: block 34/50 resident
+[fastvideo] h3 dit: block 35/50 resident
+[fastvideo] h3 dit: block 36/50 resident
+[fastvideo] h3 dit: block 37/50 resident
+[fastvideo] h3 dit: block 38/50 resident
+[fastvideo] h3 dit: block 39/50 resident
+[fastvideo] h3 dit: block 40/50 resident
+[fastvideo] h3 dit: block 41/50 resident
+[fastvideo] h3 dit: block 42/50 resident
+[fastvideo] h3 dit: block 43/50 resident
+[fastvideo] h3 dit: block 44/50 resident
+[fastvideo] h3 dit: block 45/50 resident
+[fastvideo] h3 dit: block 46/50 resident
+[fastvideo] h3 dit: block 47/50 resident
+[fastvideo] h3 dit: block 48/50 resident
+[fastvideo] h3 dit: block 49/50 resident
+[fastvideo] h3 dit: block 50/50 resident
+[fastvideo] h3 dit: 50 blocks resident
+[fastvideo] h3 dit: 32 PDD heads per modality (fused per step at install)
+[fastvideo] load/io h3 dit {"wall_s":30.96,"viewed_gb":121.65,"prefetch_read_gb":120.77,"prefetch_skipped_gb":0.00,"prefetch_busy_s":421.9,"viewed_gbps":3.93,"window_wait_s":0.0,"fill_s":6.4,"h2d_wait_s":0.8,"h2d_pageable_s":0.0,"convert_s":0.0,"lora_s":0.0,"read_wait_s":9.9,"fetch_wait_s":0.0,"mem_mode":true,"prefetch":true}
+[fastvideo] h3 vae=taeh3 (/w/auxiliary/tae/taeh3.safetensors)
+[fastvideo] load/io h3 total {"wall_s":31.11,"viewed_gb":121.93,"prefetch_read_gb":120.77,"prefetch_skipped_gb":0.00,"prefetch_busy_s":421.9,"viewed_gbps":3.92,"window_wait_s":0.0,"fill_s":6.4,"h2d_wait_s":0.8,"h2d_pageable_s":0.0,"convert_s":0.0,"lora_s":0.0,"read_wait_s":9.9,"fetch_wait_s":0.0,"mem_mode":false,"prefetch":true}
+[INFO] h3/text_encoder {"chosen":"resident-fp8","device_gib":22.72038459777832,"free_gib_before_load":94.35894775390625,"load_seconds":19.157906773,"requested":"Auto"}
+[INFO] h3/load {"audio_vae_s":0.13557359,"dit_residency":"resident","dit_s":5.39216923,"refiner_s":0.075816857,"seconds":31.106801664,"text_encoder_s":19.157906773,"video_vae_s":0.008590326}
+[fastvideo] h3 ref2va: Qwen-VL multimodal (1 images, 0 videos, resident)
+[fastvideo] sdpa: device dense B=1 H=16 Sq=28672 Sk=28672 D=72 query_chunk=585
+[fastvideo] h3 memory text: peak 52.67 GiB used, 55.12 GiB reserved; 49.62 GiB live after; ledger: text_encoder 22.72 | text_refiner 1.49 | dit_nonlinear 23.87 | vae 0.04 | audio_vae 0.24 | activations 4.31 | pool_reserved 2.46 | non_pool 0.62 | total 53.28 GiB
+[fastvideo] sdpa: fused mma B=1 H=56 Sq=7252 Sk=7252 D=128
+[fastvideo] h3 memory refine: peak 50.49 GiB used, 55.12 GiB reserved; 49.69 GiB live after; ledger: text_encoder 22.72 | text_refiner 1.49 | dit_nonlinear 23.87 | vae 0.04 | audio_vae 0.24 | activations 2.14 | pool_reserved 4.63 | non_pool 0.62 | total 51.11 GiB
+[fastvideo] h3 ref2va: encode image 1 896x512 → 3584x2048 (/root/fv/artifacts/serve/e2e/gpu-check-2026-10-13/director-turbo-image/opening-image.jpg)
+[fastvideo] vsa-h3: 117 prefix + 360 video tiles of 128 (1 region(s), keep [36]), k_vid 36, 14834 of 52130 rows dense
+[fastvideo] vsa fine kernel: Tma ring (3 slots) (sm12, 128B swizzle)
+[fastvideo] h3 step 1/8: 12.6s
+[fastvideo] h3 step 2/8: 12.7s
+[fastvideo] h3 step 3/8: 12.7s
+[fastvideo] h3 step 4/8: 12.7s
+[fastvideo] h3 step 5/8: 12.7s
+[fastvideo] h3 step 6/8: 12.8s
+[fastvideo] h3 step 7/8: 12.8s
+[fastvideo] h3 step 8/8: 12.8s
+[fastvideo] h3 memory denoise: peak 65.01 GiB used, 67.41 GiB reserved; 49.64 GiB live after; ledger: text_encoder 22.72 | text_refiner 1.49 | dit_nonlinear 23.87 | vae 0.04 | audio_vae 0.24 | activations 16.66 | pool_reserved 2.39 | non_pool 0.62 | total 65.63 GiB
+[fastvideo] h3 memory audio_decode: peak 49.77 GiB used, 50.78 GiB reserved; 49.64 GiB live after; ledger: text_encoder 22.72 | text_refiner 1.49 | dit_nonlinear 23.87 | vae 0.04 | audio_vae 0.24 | activations 1.41 | pool_reserved 1.01 | non_pool 0.62 | total 50.38 GiB
+[fastvideo] h3 video decode + mp4 0.65s: vae 0.36s, rgb+copy 0.14s, writer push 0.09s, decode waited 0.15s, mp4 tail 0.12s
+[fastvideo] h3 memory video_decode: peak 57.99 GiB used, 59.31 GiB reserved; 49.65 GiB live after; ledger: text_encoder 22.72 | text_refiner 1.49 | dit_nonlinear 23.87 | vae 0.04 | audio_vae 0.24 | activations 9.63 | pool_reserved 1.32 | non_pool 0.62 | total 58.60 GiB
+[fastvideo] video writer: 124 frames, png deferred (0 inline, 124 after the mp4 in 0.09s, 0.14 GiB, synced), ffmpeg feed blocked 0.26s, mp4 tail 0.12s, buffered peak 0.36 GiB of 115.69
+[INFO] h3/timings {"audio_decode_s":0.238068874,"decode_s":0.8875964709999999,"denoise_s":101.778722917,"load_s":31.106801664,"peak_mib":69654,"refine_s":0.003775634,"step_s":[12.6129541015625,12.6754736328125,12.692963867187501,12.727296875,12.748723632812501,12.7762685546875,12.7724091796875,12.7720234375],"text_cache":"disabled","text_encoder":"resident-fp8-multimodal","text_s":26.679436318,"total_s":133.381960365,"video_decode_s":0.649527597,"video_encode_s":0.124878568,"video_push_s":0.08790707699999999,"video_rgb_s":0.13735037555902815,"video_vae_s":0.357934299916029,"video_wait_s":0.147022492,"warm":false,"write_s":0.086701269}
+[PASS] h3/frames {"decoded":124} (limits {"expected":124})
+[PASS] h3/middle_frame_not_flat {"frame":"/root/fvout/taeh3/clip/frame-062.png","mean":0.2915549457462225,"std":0.22030102737710425} (limits {"std_min":0.02})
+[PASS] h3/mp4_written {"mp4":"/root/fvout/taeh3/clip/output.mp4"} (limits {"expected":"output.mp4 with an audio track"})
+benchmark.json → /root/fvout/taeh3/benchmark.json
+[PASS] stage h3 → /root/fvout/taeh3/gc/h3.json (164.9s)

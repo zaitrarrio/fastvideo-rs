@@ -15,7 +15,7 @@
 
 # EU (owner decision 2026-10-13, "eu volume - reduce to 500 gb plan"): fv-weights-h3-ltx-500 in EU-RO-1, H3 + LTX
 # trees (FV_EU_VOLUME_TREES); everything else comes from R2 (weights_source r2). Grown to 1000 GB by 2026-11-24
-# (the Runpod name kept its "500"). It replaced jg48s6o1w0 (fv-weights-h3-ltx-hy, 2000 GB, EUR-IS-1; Runpod no
+# and 1800 GB by 2026-12-14 (Runpod API; 1.4 TB used that day; the Runpod name kept its "500"). It replaced jg48s6o1w0 (fv-weights-h3-ltx-hy, 2000 GB, EUR-IS-1; Runpod no
 # longer creates volumes there), deleted 2026-10-13 (docs/ops/runpod-volumes.md §0).
 FV_EU_VOLUME_ID=bz0ofkfx45
 FV_EU_VOLUME_NAME=fv-weights-h3-ltx-500
@@ -29,13 +29,17 @@ FV_EU_GPUS="NVIDIA RTX PRO 6000 Blackwell Server Edition"
 # with both"): written by the pod that made them (temporary name, sha256sum -c of their sha256.txt, rename), the
 # same bytes as their R2 revision 7f997a5-20261211. The volume also carries trees outside this list
 # (h3-8step-mxfp8, fasth3-omni-8step-v1, open-h3-regenerate-2k, pika-h3-flex, inventoried 2026-11-24), which
-# have no R2 manifest to compare with.
+# have no R2 manifest to compare with. 2026-12-14 (owner request "make sure all weights are published"; h3-rs
+# docs/runs/2026-12-14-runpod-pro6000-adaln-tables): fasth3-omni-8step-v1's 21 files checked against the Hub's
+# SHA-256 (weights-sha256.tsv), and the four quantized FastH3 releases written from R2 (temporary name, every
+# file against its sha256.txt read back from the volume, rename).
 FV_EU_VOLUME_TREES="h3-base h3-base/text_encoder_fp8 h3-base/transformer_prequant_4step-vsa_mxfp8 \
 h3-base/transformer_prequant_sol-h3_mxfp8 FastH3-4-step-Preview-v1-LoRA h3-ref2va ltx25 ltx25-dev \
 ltx25-ic-lora-ingredients upscaler h3-to-ltx auxiliary/tae auxiliary/lpips \
 fasth3-4step-vsa-nvfp4 fasth3-v2-nvfp4 fasth3-trim-8step vdn-h3-stage-b-2000 vdn-h3-dmd-250-turbo \
 h3-turbo-loras/larry h3-turbo-loras/lightx2v h3-turbo-loras/lightx2v-v0.1 fasth3-trim-8step-nvfp4 h3-8step \
-ltx25-int8 ltx25-int4"
+ltx25-int8 ltx25-int4 fasth3-omni-8step-v1 fasth3-trim-8step-fp8 fasth3-qad-v2 fasth3-omni-fp8 \
+fasth3-omni-nvfp4-qad"
 
 # avatar-rs (zaitrarrio/avatar-rs; owner decision 2026-12-08, "store to R2 and shared runpod volume"): the 13
 # avatar trees published in R2 (weights-r2.tsv) that the EU volume is to carry under weights/avatar-rs/. Not yet
