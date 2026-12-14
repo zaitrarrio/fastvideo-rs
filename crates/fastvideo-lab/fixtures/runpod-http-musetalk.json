@@ -8,7 +8,7 @@
   "dataCenterIds": [
     "EU-RO-1"
   ],
-  "disk": 120,
+  "disk": 180,
   "gpu": {
     "count": 1,
     "id": "NVIDIA RTX PRO 6000 Blackwell Server Edition"
