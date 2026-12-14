@@ -91,4 +91,10 @@ export const R2_TREES: Record<string, R2Tree> = {
   "avatar-rs/wav2vec2-base-960h": { rev: "22aad52d435eb6dbaf354bdad9b0da84ce7d6156", files: 8, bytes: 377614784, manifest_sha256: "b04d0cb87dbf44aa01b5a16222c8ad7a9a3a6727dd5c4db8f91b48dbba11d217", source: "hub" },
   "avatar-rs/whisper-large-v3": { rev: "06f233fe06e710322aca913c1bc4249a0d71fce1", files: 12, bytes: 3091541593, manifest_sha256: "35c5829faff96cafca67a6a1eee3a0ab0ffa6d3868a7b06771c831900893e9dc", source: "hub" },
   "avatar-rs/avtr-1": { rev: "4c9bd5550f2617d0409ac602f75378502f675731", files: 35, bytes: 1936028761, manifest_sha256: "32f4c0f0cb0d6165b86f1882199515ea32013b2645d936b903f346d1a25eb041", source: "hub" },
+  "fasth3-omni-8step-v1": { rev: "main-20261112", files: 24, bytes: 70142346658, manifest_sha256: "40bb4fc49c11d491064f04cb9d1c8769c62e294cb801b936911caaa89e54a46f", source: "dir" },
+  "fasth3-omni-fp8": { rev: "aa4da103b67bced87d08ae917fc92559eff9c818", files: 18, bytes: 50886996952, manifest_sha256: "25de9edbb1bc2c69f2074411298477398fca72ac1d4f136cd0a0bb04a817891e", source: "r2-adopted" },
+  "fasth3-omni-nvfp4-qad": { rev: "f01e6a23ac6066aa9eb622cf94b6259442e70ec2", files: 12, bytes: 39675559289, manifest_sha256: "c2a42bf3c643057a5f83cb00df29b7ceecfbf7b292aecf5637b9060e18e5ba3b", source: "r2-adopted" },
+  "fasth3-qad-v2": { rev: "a0dc05a76acdba7733c196b67b424889b6a2272b", files: 13, bytes: 43858493332, manifest_sha256: "433e0362ee15355f28326fa9885436649484875d6390ef56abe1170f5ed1b92b", source: "r2-adopted" },
+  "fasth3-trim-8step-fp8": { rev: "0a358bc0b5c38fd9f97f2fdcbe11c086df25b754", files: 14, bytes: 25566928225, manifest_sha256: "0dc4752bad09fc647b15db3c68d423c8517a453acaa35c85eca41073ca137ac8", source: "r2-adopted" },
+  "history-forcing-1.3b-safetensors": { rev: "8604aaf-20261214", files: 3, bytes: 5676104548, manifest_sha256: "98fdf4a63dd28c50061c1e685d162bf34b32c70762afacdf672760cad97a44aa", source: "dir" },
 };
