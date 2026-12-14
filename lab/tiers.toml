@@ -336,6 +336,7 @@ cells = [
   "gold-fasth3-4step-vsa-taeh3",
   "gold-fasth3-4step-vsa",
   "gold-fasth3-8step-dense",
+  "gold-fasth3-omni-8step",
   "gold-fasth3-trim-8step",
   "gold-fasth3-trim-nvfp4-fast",
   "gold-fasth3-trim-nvfp4",

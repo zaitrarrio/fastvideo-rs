@@ -482,6 +482,9 @@ fn contract_from_inference_json(path: &Path) -> Result<H3InferenceContract> {
         std::fs::read_to_string(path).map_err(|e| msg(format!("{}: {e}", path.display())))?;
     let v: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| msg(format!("{}: {e}", path.display())))?;
+    if v.get("pdd_steps").is_some() {
+        return pdd_contract_from_json(&v).map_err(|e| msg(format!("{}: {e}", path.display())));
+    }
     let rungs = v
         .get("dmd_denoising_steps")
         .and_then(|x| x.as_array())
@@ -534,8 +537,154 @@ fn contract_from_inference_json(path: &Path) -> Result<H3InferenceContract> {
             dense,
             sigma_source: H3SigmaSource::Dmd,
             fresh_noise: false,
+            pdd: None,
+            vsa_ref_keep_rate: None,
         }),
     }
+}
+
+/// `_h3_vsa_single_region_segments`: `[text, condition video, audio,
+/// video grid]` of a contiguous layout.
+fn single_region_vsa_segments(layout: &H3PackedLayout) -> Result<Vec<super::vsa::VsaSegment>> {
+    use super::vsa::VsaSegment;
+    let contiguous = layout.text.start == 0
+        && layout.cond.start == layout.text.end()
+        && layout.audio.start == layout.cond.end()
+        && layout.video.start == layout.audio.end();
+    if !contiguous {
+        return Err(msg(
+            "vsa-h3: the single-region plan needs the [text | cond | audio | video] packing",
+        ));
+    }
+    Ok(vec![
+        VsaSegment::Dense(layout.text.len),
+        VsaSegment::Dense(layout.cond.len),
+        VsaSegment::Dense(layout.audio.len),
+        VsaSegment::Region(layout.token_grid),
+    ])
+}
+
+/// `_h3_vsa_ref2va_segments`: `[text | each reference (image and audio rows
+/// dense, a video's grid a region) | target audio | target video]`, in packed
+/// order, checked to tile the sequence.
+pub(crate) fn ref2va_vsa_segments(
+    layout: &H3PackedLayout,
+    refs: &[fastvideo_models::h3::reference::PreparedReference],
+    patch: [usize; 3],
+) -> std::result::Result<Vec<super::vsa::VsaSegment>, String> {
+    use super::vsa::VsaSegment;
+    use fastvideo_models::h3::reference::PreparedReference;
+    let mut segs = vec![VsaSegment::Dense(layout.text.len)];
+    let mut rows = layout.text.len;
+    for r in refs {
+        match r {
+            PreparedReference::Image(_) => {
+                let n = r.video_rows(patch)?;
+                segs.push(VsaSegment::Dense(n));
+                rows += n;
+            }
+            PreparedReference::Audio { .. } => {
+                segs.push(VsaSegment::Dense(r.audio_rows()));
+                rows += r.audio_rows();
+            }
+            PreparedReference::Video {
+                num_latent_frames,
+                latent_height,
+                latent_width,
+                ..
+            } => {
+                if r.audio_rows() > 0 {
+                    segs.push(VsaSegment::Dense(r.audio_rows()));
+                    rows += r.audio_rows();
+                }
+                let grid = (
+                    num_latent_frames / patch[0],
+                    latent_height / patch[1],
+                    latent_width / patch[2],
+                );
+                segs.push(VsaSegment::Region(grid));
+                rows += r.video_rows(patch)?;
+            }
+        }
+    }
+    let target_audio = layout.audio.len;
+    segs.push(VsaSegment::Dense(target_audio));
+    rows += target_audio;
+    segs.push(VsaSegment::Region(layout.token_grid));
+    rows += layout.video.len;
+    if rows != layout.sequence_length() || layout.audio.start + target_audio != layout.video.start {
+        return Err(format!(
+            "vsa-h3: reference segments reach {rows} rows of a {}-row layout",
+            layout.sequence_length()
+        ));
+    }
+    Ok(segs)
+}
+
+/// A PDD checkpoint's `fastvideo_inference.json` (FastH3 Omni): every field
+/// the contract needs, read and checked against itself.
+fn pdd_contract_from_json(
+    v: &serde_json::Value,
+) -> std::result::Result<H3InferenceContract, String> {
+    let f = |k: &str| v.get(k).and_then(|x| x.as_f64());
+    let u = |k: &str| v.get(k).and_then(|x| x.as_u64()).map(|n| n as usize);
+    let pdd_steps = u("pdd_steps").ok_or("pdd_steps is not an integer")?;
+    let step_indices: Vec<usize> = v
+        .get("pdd_step_indices")
+        .and_then(|x| x.as_array())
+        .ok_or("missing pdd_step_indices")?
+        .iter()
+        .map(|x| {
+            x.as_u64()
+                .map(|n| n as usize)
+                .ok_or("non-integer pdd step index")
+        })
+        .collect::<std::result::Result<_, _>>()?;
+    let forwards = step_indices.len().saturating_sub(1);
+    if let Some(n) = u("transformer_forwards") {
+        if n != forwards {
+            return Err(format!(
+                "transformer_forwards {n} for {forwards} PDD blocks"
+            ));
+        }
+    }
+    let pdd = fastvideo_models::h3::config::H3PddContract {
+        step_indices,
+        pdd_steps,
+        grid_max_t: f("grid_max_t").unwrap_or(0.999),
+    };
+    pdd.validate(forwards)?;
+    let vsa = f("vsa_sparsity").unwrap_or(0.0);
+    let tile = u("vsa_tile_size").unwrap_or(64);
+    if ![64, 128].contains(&tile) {
+        return Err(format!("vsa_tile_size {tile} (64 or 128 are served)"));
+    }
+    if let Some(policy) = v.get("vsa_ref_policy").and_then(|x| x.as_str()) {
+        if policy != "p2_multi_region" {
+            return Err(format!(
+                "vsa_ref_policy {policy} (p2_multi_region is served)"
+            ));
+        }
+    }
+    Ok(H3InferenceContract {
+        dmd_denoising_steps: Vec::new(),
+        num_inference_steps: forwards + 1,
+        transformer_forwards: forwards,
+        video_scheduler_shift: f("video_scheduler_shift")
+            .or(f("flow_shift"))
+            .unwrap_or(12.0),
+        audio_scheduler_shift: f("audio_scheduler_shift")
+            .or(f("audio_flow_shift"))
+            .unwrap_or(3.0),
+        guidance_scale: f("guidance_scale").unwrap_or(1.0),
+        vsa_sparsity: vsa,
+        vsa_tile_size: tile,
+        dense: vsa <= 0.0,
+        sigma_source: H3SigmaSource::Pdd,
+        fresh_noise: false,
+        pdd: Some(pdd),
+        vsa_ref_keep_rate: f("vsa_ref_keep_rate"),
+    })
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1814,6 +1963,10 @@ impl H3Pipeline {
         }
 
         let anchors = request.keyframe_anchors();
+        // VSA-H3 segments of a Ref2VA layout (FastVideo
+        // `_h3_vsa_ref2va_segments`), for a contract with a reference keep
+        // rate: every reference video a region of its own.
+        let mut ref_segments: Option<Vec<super::vsa::VsaSegment>> = None;
         let (mut layout, cond_rows, cond_audio_rows) = if request.is_ref2va() {
             let encoded = encode_ref2va_conditions(
                 &self.vae_source,
@@ -1836,6 +1989,8 @@ impl H3Pipeline {
                 &encoded.prepared,
             )
             .map_err(msg)?;
+            ref_segments =
+                Some(ref2va_vsa_segments(&layout, &encoded.prepared, cfg.patch_size).map_err(msg)?);
             (layout, Some(encoded.video_rows), encoded.audio_rows)
         } else if anchors.is_empty() {
             (
@@ -1854,8 +2009,12 @@ impl H3Pipeline {
             layout.set_text_token_tags(&text.token_tags).map_err(msg)?;
         }
         let sequence_length = layout.sequence_length();
-        // Interleaved Ref2VA condition audio breaks VSA's contiguous-prefix tiles.
-        let force_dense = layout.num_condition_audio_rows > 0;
+        // The segment plan (FastH3 Omni: tile 128, reference-video regions)
+        // tiles any packing; the contiguous plan cannot tile interleaved
+        // Ref2VA condition audio.
+        let segment_plan =
+            self.contract.vsa_ref_keep_rate.is_some() || self.contract.vsa_tile_size != 64;
+        let force_dense = layout.num_condition_audio_rows > 0 && !segment_plan;
         let sol_kind = self.techniques.sol_policy;
         // A Sol route with `dense_backend = "vsa"` runs its dense calls on VSA.
         let sol_dense_vsa = self.techniques.sol().is_some_and(|s| s.dense_vsa)
@@ -1887,16 +2046,32 @@ impl H3Pipeline {
             let Some(vsa_cfg) = vsa_cfg else {
                 return Ok(None);
             };
-            Ok(Some(
+            let base = if segment_plan {
+                // Upstream: reference regions only with a keep rate and
+                // references; otherwise `[text, cond, audio, video]`.
+                let segments = match (&ref_segments, self.contract.vsa_ref_keep_rate) {
+                    (Some(segs), Some(_)) => segs.clone(),
+                    _ => single_region_vsa_segments(layout)?,
+                };
+                H3Vsa::with_segments(
+                    &segments,
+                    cfg.num_attention_heads,
+                    cfg.attention_head_dim,
+                    vsa_cfg,
+                    self.contract.vsa_ref_keep_rate,
+                )?
+            } else {
                 H3Vsa::new(
                     layout,
                     cfg.num_attention_heads,
                     cfg.attention_head_dim,
                     vsa_cfg,
                 )?
-                .with_schedule(vsa_cfg.sparsity, self.techniques.vsa_schedule.clone())
-                .with_fp8(self.techniques.fp8_attention.vsa)
-                .with_fp4(self.vsa_fp4),
+            };
+            Ok(Some(
+                base.with_schedule(vsa_cfg.sparsity, self.techniques.vsa_schedule.clone())
+                    .with_fp8(self.techniques.fp8_attention.vsa)
+                    .with_fp4(self.vsa_fp4),
             ))
         };
         let vsa = make_vsa(&layout)?;
@@ -1935,6 +2110,14 @@ impl H3Pipeline {
         };
         let (mut video_noise, mut audio_noise) =
             seeded_noise(cfg, &geometry, request.seed).map_err(msg)?;
+        // FastH3 Omni (`scale_pdd_initial_noise`): the target rows start at
+        // the first node's noise level, `float(node_sigmas[0]) * eps` (0.999),
+        // as the PDD students were trained; condition rows are untouched.
+        if let Some((v, a)) = H3JointSchedule::pdd_plans(&self.contract).map_err(msg)? {
+            let (sv, sa) = (v.initial_noise_scale(), a.initial_noise_scale());
+            video_noise.iter_mut().for_each(|x| *x *= sv);
+            audio_noise.iter_mut().for_each(|x| *x *= sa);
+        }
         // FASTVIDEO_INJECT_DIR: the reference's packed starting rows (torch's
         // draws, patchified by the reference), in place of our seeded noise.
         // With condition rows (FL2VA / Ref2VA) the reference's rows are
@@ -2725,12 +2908,19 @@ pub fn transformer_config(dir: &Path) -> Result<H3TransformerConfig> {
             }
         }
     }
-    if v.get("pdd_steps").is_some_and(|x| !x.is_null()) {
-        return Err(msg(format!(
-            "{}: a PDD (pdd_steps) transformer is not supported",
-            path.display()
-        )));
-    }
+    // FastH3 Omni's `transformer_ref`: `pdd_steps` output heads per modality.
+    let pdd_steps = match v.get("pdd_steps") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(x) => match x.as_u64() {
+            Some(n) if n >= 2 => Some(n as usize),
+            _ => {
+                return Err(msg(format!(
+                    "{}: pdd_steps {x} (an int >= 2, as FastVideo's validate_pdd_steps)",
+                    path.display()
+                )))
+            }
+        },
+    };
     let kept = match v.get("kept_block_indices") {
         Some(serde_json::Value::Array(a)) => Some(
             a.iter()
@@ -2748,6 +2938,7 @@ pub fn transformer_config(dir: &Path) -> Result<H3TransformerConfig> {
             uint("adaln_rank"),
         )
         .map_err(|e| msg(format!("{}: {e}", path.display())))?;
+    let cfg = H3TransformerConfig { pdd_steps, ..cfg };
     if cfg.is_pruned() || cfg.adaln_rank.is_some() {
         crate::rt::log::info(format_args!(
             "h3 dit: {} of {} source blocks (kept {:?}), adaln_rank {:?}",
@@ -3319,6 +3510,43 @@ mod tests {
         root
     }
 
+    /// FastH3 Omni's Hub files (`FastVideo/FastVideo-FastH3-Omni-8-Step-V1`,
+    /// copied verbatim): the inference JSON is the named contract, and
+    /// `transformer_ref/config.json` is H3 with 32 PDD heads.
+    #[test]
+    fn omni_hub_files_parse_into_the_omni_contract() {
+        let root = std::env::temp_dir().join(format!("h3-omni-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("fastvideo_inference.json"),
+            include_str!("fixtures/omni_fastvideo_inference.json"),
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_contract(&root, None).unwrap(),
+            H3InferenceContract::fasth3_omni()
+        );
+        assert_eq!(
+            resolve_contract(&root, Some("fasth3-omni-8step")).unwrap(),
+            H3InferenceContract::fasth3_omni()
+        );
+        let tref = snapshot(
+            "omni",
+            "transformer_ref",
+            include_str!("fixtures/omni_transformer_ref_config.json"),
+        );
+        assert_eq!(
+            transformer_config(&tref.join("transformer_ref")).unwrap(),
+            H3TransformerConfig {
+                pdd_steps: Some(32),
+                ..H3TransformerConfig::fasth3_8step()
+            }
+        );
+        for d in [root, tref] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
     /// The Hub's own config files (fixtures/*_config.json, copied verbatim):
     /// MiniMax-H3 reads as H3; FastH3 Trim as 42 blocks, rank 16, and a
     /// 26-block VAE with the same latent statistics.
@@ -3389,12 +3617,21 @@ mod tests {
             r#"{"num_layers": 2, "source_num_layers": 50, "kept_block_indices": [3, 1], "adaln_rank": 16}"#,
         );
         assert!(transformer_config(&bad_keep.join("transformer")).is_err());
+        // FastH3 Omni's transformer_ref: 32 PDD heads are read; 1 is refused.
         let pdd = snapshot(
             "pdd",
             "transformer",
-            r#"{"num_layers": 50, "pdd_steps": 16}"#,
+            r#"{"num_layers": 50, "pdd_steps": 32}"#,
         );
-        assert!(transformer_config(&pdd.join("transformer")).is_err());
+        let cfg = transformer_config(&pdd.join("transformer")).unwrap();
+        assert_eq!(cfg.pdd_steps, Some(32));
+        let pdd1 = snapshot(
+            "pdd1",
+            "transformer",
+            r#"{"num_layers": 50, "pdd_steps": 1}"#,
+        );
+        assert!(transformer_config(&pdd1.join("transformer")).is_err());
+        let _ = std::fs::remove_dir_all(pdd1);
         let vae = snapshot(
             "vae-stats",
             "vae",

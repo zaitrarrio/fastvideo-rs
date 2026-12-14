@@ -223,10 +223,16 @@ fn gold_plan(lab: &Lab) -> (TreeSources, WeightsPlan) {
 /// box) that the owner has not published to R2 yet: the one gold arm that
 /// reads each is gated on it and skips (`weights incomplete`) until the
 /// `weights-r2.tsv` row lands, when this list empties again.
-const PENDING_R2: &[(&str, &str)] = &[(
-    "history-forcing-1.3b-safetensors",
-    "scripts/gpu/convert-history-forcing.py's output (docs/ports/wan.md \"History Forcing\"), hashes recorded 2026-11-18; the owner publishes it with r2-weights.py publish-dir",
-)];
+const PENDING_R2: &[(&str, &str)] = &[
+    (
+        "history-forcing-1.3b-safetensors",
+        "scripts/gpu/convert-history-forcing.py's output (docs/ports/wan.md \"History Forcing\"), hashes recorded 2026-11-18; the owner publishes it with r2-weights.py publish-dir",
+    ),
+    (
+        "fasth3-omni-8step-v1",
+        "FastH3 Omni's Hub tree (weights-manifest.tsv, hashes in weights-sha256.tsv, 2026-12-14): on the EU volume outside FV_EU_VOLUME_TREES (uncompared), not yet in R2; the owner publishes it with r2-weights.py publish-hub",
+    ),
+];
 
 #[test]
 fn every_gold_arm_reads_trees_on_the_volume_or_in_r2() {
@@ -264,7 +270,7 @@ fn every_gold_arm_reads_trees_on_the_volume_or_in_r2() {
         );
     }
     assert_eq!(pending.len(), PENDING_R2.len(), "{pending:?}");
-    assert_eq!(plan.arms.len(), 39, "every gold variant runs (one of them, history-forcing-1.3b, skipped at its gate until its tree is published)");
+    assert_eq!(plan.arms.len(), 40, "every gold variant runs (one of them, history-forcing-1.3b, skipped at its gate until its tree is published)");
     // The R2-only arms the volume tier skipped now fetch (ADR-0023 §3). Since
     // the 2026-11-24 fill (docs/ops/runpod-volumes.md §0b) the H3 arms
     // (fasth3-8step-dense, vdn-h3, h3-larry-turbo, fasth3-trim-nvfp4) read

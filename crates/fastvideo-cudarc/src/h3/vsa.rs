@@ -72,7 +72,7 @@ impl H3VsaConfig {
 
 /// Tiles over the packed sequence: `prefix_tiles` segment-pure 1-D tiles, then
 /// the video cubes. Tile `i` owns slots `[64 i, 64 i + block_sizes[i])`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct H3TilePlan {
     pub seq: usize,
     /// Text + audio rows; they are the first rows of the packed sequence.
@@ -84,6 +84,74 @@ pub struct H3TilePlan {
     pub block_sizes: Vec<u32>,
     /// Tile of each prefix row.
     pub prefix_row_tile: Vec<u32>,
+    /// Slots per tile: 64 (`(4, 4, 4)`) or 128 (`(4, 4, 8)`).
+    pub tile_elems: usize,
+    /// Packed row of each dense (prefix) query row, in prefix-tile order;
+    /// `0..prefix_rows` for the contiguous single-region plan.
+    pub dense_rows: Vec<u32>,
+    /// One `[start, end)` tile range per sparse video region, packed order,
+    /// the generated video last, and each region's own sparsity (`None`:
+    /// the run's, i.e. the generated video's).
+    pub spans: Vec<(usize, usize)>,
+    pub span_sparsity: Vec<Option<f64>>,
+}
+
+/// One segment of the packed sequence for VSA-H3's tiling, in packed order
+/// (FastVideo `_h3_segment_tile_geometry`): dense rows, or a video region's
+/// token grid `(t, h, w)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VsaSegment {
+    Dense(usize),
+    Region((usize, usize, usize)),
+}
+
+/// `VSA_H3_TILE_SHAPES`: 64 → `(4, 4, 4)`, 128 → `(4, 4, 8)`.
+pub fn tile_shape(tile_elems: usize) -> Result<(usize, usize, usize)> {
+    match tile_elems {
+        64 => Ok((4, 4, 4)),
+        128 => Ok((4, 4, 8)),
+        other => Err(msg(format!(
+            "vsa-h3: tile size {other} is not implemented (64 or 128)"
+        ))),
+    }
+}
+
+/// One region's 3-D tiles (`get_tile_partition_indices` /
+/// `construct_variable_block_sizes`): tiles in `(t, h, w)` order, tokens in a
+/// tile in the sub-box's row-major order, partial tiles last on each axis and
+/// filling their first slots. Returns the grid-relative token of each padded
+/// slot (`-1` padding) and each tile's size.
+fn region_tiles(
+    grid: (usize, usize, usize),
+    shape: (usize, usize, usize),
+) -> Result<(Vec<i32>, Vec<u32>)> {
+    let (t, h, w) = grid;
+    if t == 0 || h == 0 || w == 0 {
+        return Err(msg(format!("vsa-h3: empty region grid {grid:?}")));
+    }
+    let (ts, hs, ws) = shape;
+    let te = ts * hs * ws;
+    let tiles = (t.div_ceil(ts), h.div_ceil(hs), w.div_ceil(ws));
+    let mut slot_src = Vec::with_capacity(tiles.0 * tiles.1 * tiles.2 * te);
+    let mut sizes = Vec::with_capacity(tiles.0 * tiles.1 * tiles.2);
+    for tt in 0..tiles.0 {
+        for hh in 0..tiles.1 {
+            for ww in 0..tiles.2 {
+                let start = slot_src.len();
+                for z in tt * ts..((tt + 1) * ts).min(t) {
+                    for y in hh * hs..((hh + 1) * hs).min(h) {
+                        for x in ww * ws..((ww + 1) * ws).min(w) {
+                            slot_src.push(((z * h + y) * w + x) as i32);
+                        }
+                    }
+                }
+                let size = slot_src.len() - start;
+                sizes.push(size as u32);
+                slot_src.extend(std::iter::repeat_n(-1, te - size));
+            }
+        }
+    }
+    Ok((slot_src, sizes))
 }
 
 impl H3TilePlan {
@@ -138,16 +206,144 @@ impl H3TilePlan {
             slot_src,
             block_sizes,
             prefix_row_tile,
+            tile_elems: TILE_ELEMS,
+            dense_rows: (0..layout.video.start as u32).collect(),
+            spans: vec![(prefix_tiles, prefix_tiles + video.num_tiles())],
+            span_sparsity: vec![None],
         })
+    }
+
+    /// The general plan (FastVideo `_h3_segment_tile_geometry`): dense
+    /// segments, each cut into `tile_elems`-row chunks that never straddle a
+    /// segment, become the leading prefix tiles wherever they sit; each video
+    /// region then contributes its 3-D tiles, in packed order. Every region
+    /// but the last (the generated video) is a reference video kept at
+    /// `ref_sparsity` (`1 - vsa_ref_keep_rate`).
+    pub fn from_segments(
+        segments: &[VsaSegment],
+        tile_elems: usize,
+        ref_sparsity: Option<f64>,
+    ) -> Result<Self> {
+        let shape = tile_shape(tile_elems)?;
+        let mut slot_src: Vec<i32> = Vec::new();
+        let mut block_sizes: Vec<u32> = Vec::new();
+        let mut dense_rows: Vec<u32> = Vec::new();
+        let mut prefix_row_tile: Vec<u32> = Vec::new();
+        let mut regions: Vec<(usize, (usize, usize, usize))> = Vec::new();
+        let mut cursor = 0usize;
+        for seg in segments {
+            match *seg {
+                VsaSegment::Dense(rows) => {
+                    let end = cursor + rows;
+                    let mut row = cursor;
+                    while row < end {
+                        let size = tile_elems.min(end - row);
+                        let tile = block_sizes.len() as u32;
+                        slot_src.extend((row..row + size).map(|r| r as i32));
+                        slot_src.extend(std::iter::repeat_n(-1, tile_elems - size));
+                        dense_rows.extend((row..row + size).map(|r| r as u32));
+                        prefix_row_tile.extend(std::iter::repeat_n(tile, size));
+                        block_sizes.push(size as u32);
+                        row += size;
+                    }
+                    cursor = end;
+                }
+                VsaSegment::Region(grid) => {
+                    regions.push((cursor, grid));
+                    cursor += grid.0 * grid.1 * grid.2;
+                }
+            }
+        }
+        let prefix_tiles = block_sizes.len();
+        if regions.is_empty() {
+            return Err(msg("vsa-h3: needs at least one video region"));
+        }
+        if regions.len() > 1 && ref_sparsity.is_none() {
+            return Err(msg(
+                "vsa-h3: reference-video regions need a reference keep rate",
+            ));
+        }
+        let mut spans = Vec::with_capacity(regions.len());
+        let mut span_sparsity = Vec::with_capacity(regions.len());
+        for (i, &(start, grid)) in regions.iter().enumerate() {
+            let (slots, sizes) = region_tiles(grid, shape)?;
+            let first = block_sizes.len();
+            slot_src.extend(
+                slots
+                    .iter()
+                    .map(|&s| if s < 0 { -1 } else { s + start as i32 }),
+            );
+            block_sizes.extend_from_slice(&sizes);
+            spans.push((first, block_sizes.len()));
+            span_sparsity.push(if i + 1 == regions.len() {
+                None
+            } else {
+                ref_sparsity
+            });
+        }
+        let video_tiles = block_sizes.len() - prefix_tiles;
+        let (target_start, target_end) = *spans.last().unwrap();
+        let _ = target_start;
+        debug_assert_eq!(target_end, block_sizes.len());
+        Ok(Self {
+            seq: cursor,
+            prefix_rows: dense_rows.len(),
+            prefix_tiles,
+            video_tiles,
+            slot_src,
+            block_sizes,
+            prefix_row_tile,
+            tile_elems,
+            dense_rows,
+            spans,
+            span_sparsity,
+        })
+    }
+
+    /// Whether this plan needs the general device path: tiles of 128, more
+    /// than one region, or dense rows that are not the leading rows.
+    pub fn is_general(&self) -> bool {
+        self.tile_elems != TILE_ELEMS
+            || self.spans.len() != 1
+            || self
+                .dense_rows
+                .iter()
+                .enumerate()
+                .any(|(i, &r)| r as usize != i)
+    }
+
+    /// Key tiles kept per region for the run's sparsity
+    /// (`_build_block_mask`): `compute_topk` of each region's own sparsity;
+    /// a run sparsity `<= 0` keeps every region whole.
+    pub fn region_ks(&self, sparsity: f64) -> Vec<usize> {
+        self.spans
+            .iter()
+            .zip(&self.span_sparsity)
+            .map(|(&(a, b), s)| {
+                let s = if sparsity <= 0.0 {
+                    sparsity
+                } else {
+                    s.unwrap_or(sparsity)
+                };
+                crate::rt::vsa::topk_for(s, b - a)
+            })
+            .collect()
+    }
+
+    /// The generated video's tile count.
+    pub fn target_tiles(&self) -> usize {
+        let (a, b) = *self.spans.last().unwrap();
+        b - a
     }
 
     pub fn num_tiles(&self) -> usize {
         self.block_sizes.len()
     }
 
-    /// `clamp(ceil((1 - sparsity) * video_tiles), 1, video_tiles)`.
+    /// `clamp(ceil((1 - sparsity) * video_tiles), 1, video_tiles)` (of the
+    /// generated video's tiles on a general plan).
     pub fn k_vid(&self, sparsity: f64) -> usize {
-        crate::rt::vsa::topk_for(sparsity, self.video_tiles)
+        crate::rt::vsa::topk_for(sparsity, self.target_tiles())
     }
 }
 
@@ -184,6 +380,39 @@ pub fn block_mask(scores: &[f32], prefix_tiles: usize, k_vid: usize) -> Vec<bool
     mask
 }
 
+/// `_build_block_mask` (exempt mode) on one head's `[n, n]` pooled scores:
+/// prefix query rows dense; every other row keeps every prefix column and
+/// the top `ks[r]` columns of each region `spans[r]` (ties to the lower
+/// tile); all `true` when every region keeps all its tiles.
+pub fn block_mask_regions(
+    scores: &[f32],
+    prefix_tiles: usize,
+    spans: &[(usize, usize)],
+    ks: &[usize],
+) -> Vec<bool> {
+    let n = (scores.len() as f64).sqrt() as usize;
+    if spans.iter().zip(ks).all(|(&(a, b), &k)| k >= b - a) {
+        return vec![true; n * n];
+    }
+    let mut mask = vec![false; n * n];
+    for i in 0..n {
+        if i < prefix_tiles {
+            mask[i * n..(i + 1) * n].fill(true);
+            continue;
+        }
+        let row = &scores[i * n..(i + 1) * n];
+        mask[i * n..i * n + prefix_tiles].fill(true);
+        for (&(a, b), &k) in spans.iter().zip(ks) {
+            let mut order: Vec<usize> = (a..b).collect();
+            order.sort_by(|&x, &y| row[y].total_cmp(&row[x]).then(x.cmp(&y)));
+            for &j in &order[..k.min(b - a)] {
+                mask[i * n + j] = true;
+            }
+        }
+    }
+    mask
+}
+
 fn bf16r(v: f32) -> f32 {
     half::bf16::from_f32(v).to_f32()
 }
@@ -202,7 +431,40 @@ pub fn attention_host(
     heads: usize,
     dim: usize,
 ) -> Result<Vec<f32>> {
+    let mask = |scores: &[f32]| block_mask(scores, plan.prefix_tiles, k_vid);
+    attention_host_masked(q, k, v, gate, plan, &mask, heads, dim)
+}
+
+/// [`attention_host`] on a general plan ([`H3TilePlan::from_segments`]):
+/// the region masks of [`block_mask_regions`] with `ks` tiles per region.
+#[allow(clippy::too_many_arguments)]
+pub fn attention_host_regions(
+    q: &[f32],
+    k: &[f32],
+    v: &[f32],
+    gate: Option<&[f32]>,
+    plan: &H3TilePlan,
+    ks: &[usize],
+    heads: usize,
+    dim: usize,
+) -> Result<Vec<f32>> {
+    let mask = |scores: &[f32]| block_mask_regions(scores, plan.prefix_tiles, &plan.spans, ks);
+    attention_host_masked(q, k, v, gate, plan, &mask, heads, dim)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn attention_host_masked(
+    q: &[f32],
+    k: &[f32],
+    v: &[f32],
+    gate: Option<&[f32]>,
+    plan: &H3TilePlan,
+    mask_of: &(dyn Fn(&[f32]) -> Vec<bool> + Sync),
+    heads: usize,
+    dim: usize,
+) -> Result<Vec<f32>> {
     let (seq, n) = (plan.seq, plan.num_tiles());
+    let te = plan.tile_elems;
     let want = heads * seq * dim;
     if [q, k, v].iter().any(|b| b.len() != want) || gate.is_some_and(|g| g.len() != want) {
         return Err(msg(format!(
@@ -211,7 +473,7 @@ pub fn attention_host(
     }
     let scale = 1.0 / (dim as f64).sqrt();
     let tile_rows = |t: usize| {
-        plan.slot_src[t * TILE_ELEMS..t * TILE_ELEMS + plan.block_sizes[t] as usize]
+        plan.slot_src[t * te..t * te + plan.block_sizes[t] as usize]
             .iter()
             .map(|&s| s as usize)
     };
@@ -246,7 +508,7 @@ pub fn attention_host(
                         * scale) as f32
                 })
                 .collect();
-            let mask = block_mask(&scores, plan.prefix_tiles, k_vid);
+            let mask = mask_of(&scores);
             for i in 0..n {
                 // Compression branch: softmax over ALL tiles, no mask.
                 let mx = scores[i * n..(i + 1) * n]
@@ -307,6 +569,9 @@ pub struct H3Vsa {
     schedule: Option<(f64, fastvideo_models::techniques::VsaSchedule)>,
     /// k_vid of the block about to run ([`Self::select`]).
     current: std::sync::atomic::AtomicUsize,
+    /// The sparsity of the block about to run (f64 bits): a general plan
+    /// derives every region's budget from it ([`H3TilePlan::region_ks`]).
+    current_sparsity: std::sync::atomic::AtomicU64,
     /// The fine stage on the FP8 kernel (`fp8_attention` with `vsa`).
     fp8: bool,
     /// The fine stage on the sparse FP4 kernel ([`crate::rt::attn_fp4`],
@@ -330,6 +595,25 @@ struct DevicePlan {
     /// nothing per block (a pageable copy per block both paced the host and
     /// kept the step out of a CUDA graph, docs/perf/h3-denoise-graphs.md).
     prefix_branch_idx: cudarc::driver::CudaSlice<u32>,
+    /// A general plan's extra state ([`H3TilePlan::is_general`]).
+    general: Option<GeneralDev>,
+}
+
+/// The general plan on the device: `DevicePlan::plan` holds the logical
+/// tiles (64 or 128 slots) for pooling, scores, selection and the
+/// compression branch; `phys` cuts each logical tile into `ratio`
+/// contiguous 64-slot tiles for the tensor-core fine stage (upstream's
+/// tile-128 fallback: two 64-token halves, the mask repeated over both).
+#[cfg(feature = "cuda")]
+struct GeneralDev {
+    phys: crate::rt::ops::VsaPlanDev,
+    ratio: usize,
+    /// One `[n]` bias per region: 0 on its tiles, `-REGION_BIAS` elsewhere.
+    region_bias: Vec<CudaTensor>,
+    /// `[heads * n_phys]`: the logical coarse row of each physical tile.
+    coarse_phys_idx: cudarc::driver::CudaSlice<u32>,
+    /// `[heads * dense rows]`: `h * seq + row` of each dense query row.
+    dense_idx: cudarc::driver::CudaSlice<u32>,
 }
 
 #[cfg(feature = "cuda")]
@@ -353,6 +637,10 @@ impl DevicePlan {
 /// Larger than any pooled score, small enough that `score + BIAS` is finite.
 #[cfg(feature = "cuda")]
 const PREFIX_BIAS: f32 = 1.0e30;
+/// Pushes a column out of a region's top-k (never chosen while the region
+/// has `k` tiles of its own).
+#[cfg(feature = "cuda")]
+const REGION_BIAS: f32 = 1.0e30;
 
 impl H3Vsa {
     pub fn new(
@@ -361,23 +649,54 @@ impl H3Vsa {
         head_dim: usize,
         cfg: H3VsaConfig,
     ) -> Result<Self> {
+        if cfg.tile_size != TILE_ELEMS {
+            return Err(msg(format!(
+                "vsa-h3: tile size {} needs the segment plan (H3Vsa::with_segments)",
+                cfg.tile_size
+            )));
+        }
+        Self::build(H3TilePlan::new(layout)?, heads, head_dim, cfg)
+    }
+
+    /// The general plan ([`H3TilePlan::from_segments`]): `cfg.tile_size`
+    /// 64 or 128, reference videos as their own regions at
+    /// `1 - ref_keep_rate`. FastH3 Omni's `p2_multi_region` VSA.
+    pub fn with_segments(
+        segments: &[VsaSegment],
+        heads: usize,
+        head_dim: usize,
+        cfg: H3VsaConfig,
+        ref_keep_rate: Option<f64>,
+    ) -> Result<Self> {
+        if let Some(r) = ref_keep_rate {
+            if !(r > 0.0 && r <= 1.0) {
+                return Err(msg(format!(
+                    "vsa-h3: reference keep rate {r} outside (0, 1]"
+                )));
+            }
+        }
+        let plan =
+            H3TilePlan::from_segments(segments, cfg.tile_size, ref_keep_rate.map(|r| 1.0 - r))?;
+        Self::build(plan, heads, head_dim, cfg)
+    }
+
+    fn build(plan: H3TilePlan, heads: usize, head_dim: usize, cfg: H3VsaConfig) -> Result<Self> {
         if !(0.0..=1.0).contains(&cfg.sparsity) || heads == 0 || head_dim == 0 {
             return Err(msg(format!(
                 "vsa-h3: sparsity {} with {heads} heads of {head_dim}",
                 cfg.sparsity
             )));
         }
-        if cfg.tile_size != TILE_ELEMS {
-            return Err(msg(format!(
-                "vsa-h3: tile size {} is not implemented (only {TILE_ELEMS}: (4, 4, 4) cubes)",
-                cfg.tile_size
-            )));
-        }
-        let plan = H3TilePlan::new(layout)?;
         let k_vid = plan.k_vid(cfg.sparsity);
         crate::rt::log::info(format_args!(
-            "vsa-h3: {} prefix + {} video tiles, k_vid {k_vid}, {} of {} rows dense",
-            plan.prefix_tiles, plan.video_tiles, plan.prefix_rows, plan.seq
+            "vsa-h3: {} prefix + {} video tiles of {} ({} region(s), keep {:?}), k_vid {k_vid}, {} of {} rows dense",
+            plan.prefix_tiles,
+            plan.video_tiles,
+            plan.tile_elems,
+            plan.spans.len(),
+            plan.region_ks(cfg.sparsity),
+            plan.prefix_rows,
+            plan.seq
         ));
         #[cfg(feature = "cuda")]
         let device = if crate::rt::stats::device_expected() {
@@ -402,14 +721,61 @@ impl H3Vsa {
                         .map(move |&t| (h * n + t as usize) as u32)
                 })
                 .collect();
+            let general = if plan.is_general() {
+                let ratio = plan.tile_elems / TILE_ELEMS;
+                let phys_sizes: Vec<u32> = plan
+                    .block_sizes
+                    .iter()
+                    .flat_map(|&s| {
+                        (0..ratio as u32).map(move |h| {
+                            s.saturating_sub(h * TILE_ELEMS as u32)
+                                .min(TILE_ELEMS as u32)
+                        })
+                    })
+                    .collect();
+                let mut region_bias = Vec::with_capacity(plan.spans.len());
+                for &(a, b) in &plan.spans {
+                    let mut t = CudaTensor::from_vec(
+                        (0..n)
+                            .map(|j| {
+                                if (a..b).contains(&j) {
+                                    0.0
+                                } else {
+                                    -REGION_BIAS
+                                }
+                            })
+                            .collect(),
+                        vec![n],
+                    )?;
+                    t.pin_device()?;
+                    region_bias.push(t);
+                }
+                let coarse_phys: Vec<u32> = (0..heads * n * ratio)
+                    .map(|p| ((p / (n * ratio)) * n + (p % (n * ratio)) / ratio) as u32)
+                    .collect();
+                let seq = plan.seq;
+                let dense: Vec<u32> = (0..heads)
+                    .flat_map(|h| plan.dense_rows.iter().map(move |&r| (h * seq) as u32 + r))
+                    .collect();
+                Some(GeneralDev {
+                    phys: crate::rt::ops::vsa_plan_upload(&plan.slot_src, &phys_sizes, TILE_ELEMS)?,
+                    ratio,
+                    region_bias,
+                    coarse_phys_idx: crate::rt::ops::upload_row_indices(&coarse_phys)?,
+                    dense_idx: crate::rt::ops::upload_row_indices(&dense)?,
+                })
+            } else {
+                None
+            };
             Some(DevicePlan {
                 plan: crate::rt::ops::vsa_plan_upload(
                     &plan.slot_src,
                     &plan.block_sizes,
-                    TILE_ELEMS,
+                    plan.tile_elems,
                 )?,
                 prefix_bias: bias,
                 prefix_branch_idx: crate::rt::ops::upload_row_indices(&prefix_branch_rows)?,
+                general,
             })
         } else {
             None
@@ -418,6 +784,7 @@ impl H3Vsa {
             plan,
             schedule: None,
             current: std::sync::atomic::AtomicUsize::new(k_vid),
+            current_sparsity: std::sync::atomic::AtomicU64::new(cfg.sparsity.to_bits()),
             fp8: false,
             fp4: false,
             heads,
@@ -478,8 +845,11 @@ impl H3Vsa {
     /// schedule). The block loop calls this before each VSA block.
     pub fn select(&self, step: usize, layer: usize) {
         if let Some((default, schedule)) = &self.schedule {
-            let k = self.plan.k_vid(schedule.at(*default, step, layer));
+            let s = schedule.at(*default, step, layer);
+            let k = self.plan.k_vid(s);
             self.current.store(k, std::sync::atomic::Ordering::Relaxed);
+            self.current_sparsity
+                .store(s.to_bits(), std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -531,17 +901,240 @@ impl H3Vsa {
             Some(g) => Some(g.host_cow()?),
             None => None,
         };
-        let out = attention_host(
-            &q.host_cow()?,
-            &k.host_cow()?,
-            &v.host_cow()?,
-            g.as_deref(),
-            &self.plan,
-            self.k_vid(),
-            self.heads,
-            self.head_dim,
-        )?;
+        let out = if self.plan.is_general() {
+            attention_host_regions(
+                &q.host_cow()?,
+                &k.host_cow()?,
+                &v.host_cow()?,
+                g.as_deref(),
+                &self.plan,
+                &self.plan.region_ks(self.sparsity()),
+                self.heads,
+                self.head_dim,
+            )?
+        } else {
+            attention_host(
+                &q.host_cow()?,
+                &k.host_cow()?,
+                &v.host_cow()?,
+                g.as_deref(),
+                &self.plan,
+                self.k_vid(),
+                self.heads,
+                self.head_dim,
+            )?
+        };
         CudaTensor::from_vec(out, shape)
+    }
+
+    /// The sparsity of the block about to run.
+    pub fn sparsity(&self) -> f64 {
+        f64::from_bits(
+            self.current_sparsity
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
+    /// [`Self::attend_device`] on a general plan: tiles of 128 as two
+    /// 64-slot halves, a top-k per region, dense rows anywhere in the
+    /// sequence. The mma.sync fine stage only (no dc / bf16 / FP8 / FP4).
+    #[cfg(feature = "cuda")]
+    fn attend_device_general(
+        &self,
+        dp: &DevicePlan,
+        g: &GeneralDev,
+        q: CudaTensor,
+        k: CudaTensor,
+        v: CudaTensor,
+        gate: Option<CudaTensor>,
+    ) -> Result<CudaTensor> {
+        use crate::rt::stats::phase;
+        use crate::rt::{device, ops};
+        let (bh, seq, dim, n) = (
+            self.heads,
+            self.plan.seq,
+            self.head_dim,
+            self.plan.num_tiles(),
+        );
+        if dim != 128 || device::global_device().map_or(0, |d| d.sm_major) < 8 {
+            return Err(msg(format!(
+                "vsa-h3: the region plan needs head dim 128 on sm_80+ (got {dim})"
+            )));
+        }
+        let scale = 1.0 / (dim as f32).sqrt();
+        let err = |e: device::DeviceError| msg(e.to_string());
+        let on_device = |t: &CudaTensor| -> Result<CudaTensor> {
+            let mut t = if t.is_bf16() {
+                t.to_f32_act()?
+            } else {
+                t.clone()
+            };
+            t.ensure_device()?;
+            Ok(t)
+        };
+        let (q, k, v) = (on_device(&q)?, on_device(&k)?, on_device(&v)?);
+        let gate = gate.as_ref().map(on_device).transpose()?;
+        fn slice(t: &CudaTensor) -> Result<&cudarc::driver::CudaSlice<f32>> {
+            t.device_slice()
+                .ok_or_else(|| msg("vsa-h3: tensor has no device buffer"))
+        }
+        let (qd, kd, vd) = (slice(&q)?, slice(&k)?, slice(&v)?);
+
+        // 1. Pooled scores over the logical tiles; compression branch.
+        let (scores, coarse) = phase("vsa_h3_1_coarse", || {
+            let qc = ops::vsa_tile_mean_round_device(qd, &dp.plan, bh, seq, dim, true)?;
+            let kc = ops::vsa_tile_mean_round_device(kd, &dp.plan, bh, seq, dim, true)?;
+            let mut scores = ops::alloc(bh * n * n)?;
+            device::matmul_linear_wt_strided_batched_f32(
+                &qc,
+                &kc,
+                &mut scores,
+                bh,
+                n,
+                dim,
+                n,
+                scale,
+            )
+            .map_err(err)?;
+            let coarse = match &gate {
+                Some(_) => {
+                    let vc = ops::vsa_tile_mean_round_device(vd, &dp.plan, bh, seq, dim, true)?;
+                    let probs = ops::softmax_last_device(&scores, n)?;
+                    let mut coarse = ops::alloc(bh * n * dim)?;
+                    device::matmul_2d_strided_batched_f32(&probs, &vc, &mut coarse, bh, n, n, dim)
+                        .map_err(err)?;
+                    coarse
+                }
+                None => ops::fill_device(bh * n * dim, 0.0)?,
+            };
+            Ok::<_, TensorError>((scores, coarse))
+        })?;
+
+        // 2. Selection: every prefix tile, then each region's own top-k,
+        //    written straight into the physical (64-slot) index lists.
+        let ks = self.plan.region_ks(self.sparsity());
+        let dense_all = self
+            .plan
+            .spans
+            .iter()
+            .zip(&ks)
+            .all(|(&(a, b), &k)| k >= b - a);
+        let ratio = g.ratio;
+        let logical_cols = if dense_all {
+            n
+        } else {
+            self.plan.prefix_tiles + ks.iter().sum::<usize>()
+        };
+        let phys_cols = logical_cols * ratio;
+        let selected = phase("vsa_h3_2_select", || {
+            let mut out = ops::alloc_u32(bh * n * ratio * phys_cols)?;
+            if dense_all {
+                ops::vsa_h3_expand_sel_device(None, &mut out, bh * n, n, 0, phys_cols, ratio)?;
+                return Ok::<_, TensorError>(out);
+            }
+            let p = self.plan.prefix_tiles;
+            if p > 0 {
+                ops::vsa_h3_expand_sel_device(None, &mut out, bh * n, p, 0, phys_cols, ratio)?;
+            }
+            let scores_t = CudaTensor::from_device_slice(scores, vec![bh * n, n])?;
+            let mut col = p;
+            for ((&(a, b), &kr), bias) in self.plan.spans.iter().zip(&ks).zip(&g.region_bias) {
+                let sel = if kr >= b - a {
+                    // A whole region: its tiles in order.
+                    None
+                } else {
+                    let biased = scores_t.add(bias)?;
+                    Some(ops::vsa_topk_device(slice(&biased)?, bh * n, n, kr)?)
+                };
+                match &sel {
+                    Some(sel) => ops::vsa_h3_expand_sel_device(
+                        Some(sel),
+                        &mut out,
+                        bh * n,
+                        kr,
+                        col,
+                        phys_cols,
+                        ratio,
+                    )?,
+                    None => ops::vsa_h3_expand_range_device(
+                        &mut out,
+                        bh * n,
+                        a,
+                        b - a,
+                        col,
+                        phys_cols,
+                        ratio,
+                    )?,
+                }
+                col += kr.min(b - a);
+            }
+            Ok(out)
+        })?;
+
+        // 3. Fine stage on the physical tiles; dense query tiles are
+        //    recomputed below, so the grid starts after them.
+        let np = n * ratio;
+        let pp = self.plan.prefix_tiles * ratio;
+        let (q_base, q_tiles) = if !dense_all && pp > 0 && pp < np {
+            (pp, np - pp)
+        } else {
+            (0, np)
+        };
+        let sparse = phase("vsa_h3_3_mma", || {
+            ops::vsa_mma_attn_range_device(
+                qd, kd, vd, &selected, &g.phys, bh, seq, dim, phys_cols, scale, q_base, q_tiles,
+            )
+        })?;
+        let coarse_phys = ops::index_select_rows_idx_device(&coarse, dim, &g.coarse_phys_idx)?;
+        let mut out = ops::fill_device(bh * seq * dim, 0.0)?;
+        let gate_slice = gate.as_ref().map(slice).transpose()?;
+        ops::vsa_combine_round_device(
+            &sparse,
+            &coarse_phys,
+            gate_slice,
+            &g.phys,
+            &mut out,
+            bh,
+            np,
+            0,
+            seq,
+            dim,
+            true,
+        )?;
+        let rows = self.plan.prefix_rows;
+        if dense_all || rows == 0 {
+            return CudaTensor::from_device_slice(out, vec![1, bh, seq, dim]);
+        }
+
+        // 4. Dense query rows, wherever they sit: gathered, SDPA against all
+        //    keys, their compression term added, scattered back.
+        phase("vsa_h3_4_prefix_dense", || {
+            let gather = |t: &cudarc::driver::CudaSlice<f32>| -> Result<CudaTensor> {
+                CudaTensor::from_device_slice(
+                    ops::index_select_rows_idx_device(t, dim, &g.dense_idx)?,
+                    vec![1, bh, rows, dim],
+                )
+            };
+            let mut dense = crate::rt::sdpa::sdpa(
+                &gather(qd)?,
+                &k,
+                &v,
+                &crate::rt::sdpa::Plan::dense(Some(scale)),
+            )?;
+            if let Some(gs) = gate_slice {
+                let branch = dp.prefix_branch(&coarse, dim)?;
+                let term = branch
+                    .reshape(vec![1, bh, rows, dim])?
+                    .quantize_bf16()?
+                    .mul(&gather(gs)?.quantize_bf16()?)?
+                    .quantize_bf16()?;
+                dense = dense.quantize_bf16()?.add(&term)?.quantize_bf16()?;
+            }
+            let mut dense = dense.to_f32_act()?;
+            dense.ensure_device()?;
+            let merged = ops::ltx_index_copy_rows_device(&out, slice(&dense)?, &g.dense_idx, dim)?;
+            CudaTensor::from_device_slice(merged, vec![1, bh, seq, dim])
+        })
     }
 
     #[cfg(feature = "cuda")]
@@ -562,6 +1155,9 @@ impl H3Vsa {
             self.plan.num_tiles(),
         );
         let scale = 1.0 / (dim as f32).sqrt();
+        if let Some(g) = &dp.general {
+            return self.attend_device_general(dp, g, q, k, v, gate);
+        }
         let k_vid = self.k_vid();
         let err = |e: device::DeviceError| msg(e.to_string());
         if let Some(out) = self.attend_device_dc(dp, &q, &k, &v, gate.as_ref())? {
@@ -1249,6 +1845,9 @@ impl H3Vsa {
     /// widened to f32: the same conditions those two check. The FP8 fine
     /// stage only exists on the f32 path.
     pub fn takes_bf16(&self) -> bool {
+        if self.plan.is_general() {
+            return false;
+        }
         if self.device.is_none() || (self.fp8 && crate::rt::attn_fp8::supported()) {
             return false;
         }
@@ -1443,6 +2042,209 @@ mod tests {
             block_mask(&scores, 2, 4).iter().all(|&m| m),
             "k_vid = all video tiles is dense"
         );
+    }
+
+    /// FastH3 Omni's shape in miniature: text, an image reference, a video
+    /// reference with its soundtrack, target audio and video.
+    fn omni_segments() -> Vec<VsaSegment> {
+        vec![
+            VsaSegment::Dense(70),
+            VsaSegment::Dense(20),
+            VsaSegment::Dense(6),
+            VsaSegment::Region((2, 4, 10)),
+            VsaSegment::Dense(10),
+            VsaSegment::Region((5, 4, 12)),
+        ]
+    }
+
+    #[test]
+    fn the_segment_plan_tiles_128_with_reference_regions() {
+        let p = H3TilePlan::from_segments(&omni_segments(), 128, Some(0.9)).unwrap();
+        assert!(p.is_general());
+        // Dense chunks never straddle: 70, 20, 6, 10 -> four prefix tiles.
+        assert_eq!(p.prefix_tiles, 4);
+        assert_eq!(&p.block_sizes[..4], &[70, 20, 6, 10]);
+        // Dense rows: 0..96 then the target audio 176..186 (after the
+        // reference video's 80 rows), in tile order.
+        assert_eq!(p.prefix_rows, 106);
+        assert_eq!(p.dense_rows[95], 95);
+        assert_eq!(p.dense_rows[96], 176);
+        // Reference video 2x4x10 in (4, 4, 8) tiles: 1 x 1 x 2 -> 64 + 16.
+        assert_eq!(p.spans, vec![(4, 6), (6, 10)]);
+        assert_eq!(&p.block_sizes[4..6], &[64, 16]);
+        assert_eq!(p.slot_src[4 * 128], 96);
+        assert_eq!(
+            p.slot_src[4 * 128 + 8],
+            106,
+            "next row of the reference grid"
+        );
+        // Target 5x4x12: 2 x 1 x 2 tiles -> 128, 64, 32, 16.
+        assert_eq!(&p.block_sizes[6..], &[128, 64, 32, 16]);
+        assert_eq!(p.slot_src[6 * 128], 186);
+        assert_eq!(p.seq, 186 + 240);
+        let mut seen = vec![0u8; p.seq];
+        p.slot_src
+            .iter()
+            .filter(|&&x| x >= 0)
+            .for_each(|&x| seen[x as usize] += 1);
+        assert!(seen.iter().all(|&c| c == 1));
+        // Budgets: the reference keeps ceil(0.1 * 2) = 1, the target
+        // ceil(0.5 * 4) = 2; sparsity 0 keeps everything.
+        assert_eq!(p.region_ks(0.5), vec![1, 2]);
+        assert_eq!(p.region_ks(0.0), vec![2, 4]);
+        // Two regions without a keep rate are refused.
+        assert!(H3TilePlan::from_segments(&omni_segments(), 128, None).is_err());
+    }
+
+    /// The plan and mask against FastVideo's own `_h3_segment_tile_geometry`
+    /// and `_build_block_mask` (`scripts/gpu/h3_vsa_regions_fixture.py`).
+    #[test]
+    fn the_segment_plan_and_mask_match_fastvideo() {
+        let fx: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/h3_vsa_regions.json")).unwrap();
+        let us = |k: &str| -> Vec<usize> {
+            fx[k]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_u64().unwrap() as usize)
+                .collect()
+        };
+        let p = H3TilePlan::from_segments(&omni_segments(), 128, Some(1.0 - 0.1)).unwrap();
+        let sizes: Vec<usize> = p.block_sizes.iter().map(|&x| x as usize).collect();
+        assert_eq!(sizes, us("block_sizes"));
+        assert_eq!(
+            p.prefix_tiles,
+            fx["num_prefix_tiles"].as_u64().unwrap() as usize
+        );
+        let spans: Vec<(usize, usize)> = fx["spans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                (
+                    s[0].as_u64().unwrap() as usize,
+                    s[1].as_u64().unwrap() as usize,
+                )
+            })
+            .collect();
+        assert_eq!(p.spans, spans);
+        let rows: Vec<usize> = p
+            .slot_src
+            .iter()
+            .filter(|&&x| x >= 0)
+            .map(|&x| x as usize)
+            .collect();
+        assert_eq!(rows, us("tile_partition_indices"));
+        assert_eq!(p.region_ks(0.5), us("topk")[..2].to_vec());
+        assert_eq!(crate::rt::vsa::topk_for(1.0 - 0.1, 37), us("topk")[2]);
+        let scores: Vec<f32> = fx["scores"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap() as f32)
+            .collect();
+        let want = us("mask");
+        let n = p.num_tiles();
+        for h in 0..2 {
+            let m = block_mask_regions(
+                &scores[h * n * n..(h + 1) * n * n],
+                p.prefix_tiles,
+                &p.spans,
+                &p.region_ks(0.5),
+            );
+            let got: Vec<usize> = m.iter().map(|&b| usize::from(b)).collect();
+            assert_eq!(got, want[h * n * n..(h + 1) * n * n].to_vec(), "head {h}");
+        }
+    }
+
+    #[test]
+    fn the_region_mask_keeps_a_top_k_of_each_region() {
+        // prefix 1, regions [1, 3) and [3, 6); ks 1 and 2.
+        let n = 6;
+        let scores: Vec<f32> = (0..n * n).map(|ij| ((ij * 7) % 11) as f32).collect();
+        let m = block_mask_regions(&scores, 1, &[(1, 3), (3, 6)], &[1, 2]);
+        assert!(m[..n].iter().all(|&x| x), "prefix query rows are dense");
+        for i in 1..n {
+            let row = &m[i * n..(i + 1) * n];
+            assert!(row[0]);
+            assert_eq!(row[1..3].iter().filter(|&&x| x).count(), 1);
+            assert_eq!(row[3..6].iter().filter(|&&x| x).count(), 2);
+        }
+        assert!(block_mask_regions(&scores, 1, &[(1, 3), (3, 6)], &[2, 3])
+            .iter()
+            .all(|&x| x));
+    }
+
+    #[test]
+    fn the_segment_plan_at_sparsity_zero_without_the_gate_is_dense_attention() {
+        let (heads, dim) = (2usize, 128usize);
+        let cfg = H3VsaConfig {
+            sparsity: 0.0,
+            group: 2,
+            tile_size: 128,
+        };
+        let vsa = H3Vsa::with_segments(&omni_segments(), heads, dim, cfg, Some(0.1)).unwrap();
+        let seq = vsa.plan().seq;
+        let shape = vec![1, heads, seq, dim];
+        let t = |k: f32| CudaTensor::from_vec(seeded(heads * seq * dim, k), shape.clone()).unwrap();
+        let (q, k, v) = (t(0.37), t(0.71), t(0.19));
+        let dense = sdpa(&q, &k, &v, &Plan::dense(None)).unwrap();
+        let got = vsa.attend(q, k, v, None).unwrap();
+        for (i, (g, w)) in got
+            .host_cow()
+            .unwrap()
+            .iter()
+            .zip(dense.host_cow().unwrap().iter())
+            .enumerate()
+        {
+            assert!(
+                (g - w).abs() <= w.abs() / 128.0 + 1e-3,
+                "value {i}: {g} vs {w}"
+            );
+        }
+    }
+
+    /// The device path (on a GPU) against the plain-loop oracle, with the
+    /// gate, at Omni's sparsities. On the CPU both are the oracle.
+    #[test]
+    fn the_segment_plan_on_the_device_matches_the_oracle() {
+        let (heads, dim) = (2usize, 128usize);
+        let cfg = H3VsaConfig {
+            sparsity: 0.5,
+            group: 2,
+            tile_size: 128,
+        };
+        let vsa = H3Vsa::with_segments(&omni_segments(), heads, dim, cfg, Some(0.1)).unwrap();
+        let plan = vsa.plan().clone();
+        let seq = plan.seq;
+        let shape = vec![1, heads, seq, dim];
+        let host = |k: f32| -> Vec<f32> {
+            seeded(heads * seq * dim, k)
+                .into_iter()
+                .map(bf16r)
+                .collect()
+        };
+        let (q, k, v, g) = (host(0.37), host(0.71), host(0.19), host(0.53));
+        let want = attention_host_regions(
+            &q,
+            &k,
+            &v,
+            Some(&g),
+            &plan,
+            &plan.region_ks(0.5),
+            heads,
+            dim,
+        )
+        .unwrap();
+        let t = |x: &Vec<f32>| CudaTensor::from_vec(x.clone(), shape.clone()).unwrap();
+        let got = vsa.attend(t(&q), t(&k), t(&v), Some(t(&g))).unwrap();
+        let got = got.host_cow().unwrap();
+        let mut worst = 0f32;
+        for (g, w) in got.iter().zip(&want) {
+            worst = worst.max((g - w).abs() / (w.abs() + 1e-2));
+        }
+        assert!(worst < 2e-2, "device vs oracle: worst relative {worst}");
     }
 
     #[test]

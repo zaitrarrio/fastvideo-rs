@@ -20,6 +20,7 @@ Tier `gold`, commit `7e580e5`, ended 2026-10-26: 2 runs rendered as one run set 
 | `fasth3-4step-vsa-taeh3` | - | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 832x480x124, 4 steps | same | 7.45 job | 0.42 | 6.20 | 0.51 | 7.0 | 53.5 | 0.00515 | 2026-10-26 `7e580e5`, 0 d before the run set |
 | `fasth3-4step-vsa` | turbo | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 832x480x124, 4 steps | same | 9.09 job | 0.45 | 6.21 | 2.11 | 34.0 | 60.0 | 0.00629 | 2026-10-26 `7e580e5`, 0 d before the run set |
 | `fasth3-8step-dense` | - | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 1344x768x124, 8 steps | same | 71.33 job | 0.37 | 65.68 | 4.84 | 95.4 | 61.0 | 0.04933 | 2026-10-26 `7e580e5`, 0 d before the run set |
+| `fasth3-omni-8step` | - | not measured (no arm in the run set) | - | - | - | - | - | - | - | - | - | - | never |
 | `fasth3-trim-8step` | - | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 832x480x124, 8 steps | same | 13.81 job | 0.45 | 11.41 | 1.61 | 83.6 | 54.6 | 0.00955 | 2026-10-26 `7e580e5`, 0 d before the run set |
 | `fasth3-trim-nvfp4-fast` | - | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 832x480x124, 8 steps | same | 9.92 job | 0.44 | 7.51 | 1.63 | 11.4 | 43.1 | 0.00686 | 2026-10-26 `7e580e5`, 0 d before the run set |
 | `fasth3-trim-nvfp4` | - | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 832x480x124, 8 steps | same | 11.50 job | 0.48 | 9.02 | 1.62 | 11.2 | 43.6 | 0.00795 | 2026-10-26 `7e580e5`, 0 d before the run set |
