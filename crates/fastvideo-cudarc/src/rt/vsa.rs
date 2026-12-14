@@ -339,16 +339,15 @@ pub struct VsaCtx {
 #[cfg(feature = "cuda")]
 #[derive(Default)]
 pub struct DenseFp4 {
-    by_bh: std::sync::Mutex<
-        std::collections::HashMap<
-            usize,
-            std::sync::Arc<(
-                cudarc::driver::CudaSlice<u32>,
-                cudarc::driver::CudaSlice<f32>,
-            )>,
-        >,
-    >,
+    by_bh: std::sync::Mutex<std::collections::HashMap<usize, std::sync::Arc<DenseFp4Bufs>>>,
 }
+
+/// One `b · heads`'s all-tiles selection and zero coarse branch.
+#[cfg(feature = "cuda")]
+type DenseFp4Bufs = (
+    cudarc::driver::CudaSlice<u32>,
+    cudarc::driver::CudaSlice<f32>,
+);
 
 #[cfg(feature = "cuda")]
 impl std::fmt::Debug for DenseFp4 {
@@ -428,10 +427,9 @@ pub fn fp4_dense_attention_device(
     p_single: bool,
 ) -> Result<cudarc::driver::CudaSlice<f32>> {
     use super::ops;
-    let dense = ctx
-        .dense_fp4
-        .as_ref()
-        .ok_or_else(|| TensorError::Message("fp4 dense attention on a sparse VSA context".into()))?;
+    let dense = ctx.dense_fp4.as_ref().ok_or_else(|| {
+        TensorError::Message("fp4 dense attention on a sparse VSA context".into())
+    })?;
     if dim != super::attn_fp4::HEAD_DIM || seq != ctx.seq {
         return Err(TensorError::Message(format!(
             "fp4 dense attention: head dim {dim} (needs {}), seq {seq} (plan {})",
@@ -470,7 +468,9 @@ pub fn fp4_dense_attention_device(
     })?;
     let mut out = ops::alloc(bh * seq * dim)?;
     phase("fp4_dense_untile", || {
-        ops::vsa_combine_device(&sparse, &sel.1, None, &ctx.plan, &mut out, bh, nb, 0, seq, dim)
+        ops::vsa_combine_device(
+            &sparse, &sel.1, None, &ctx.plan, &mut out, bh, nb, 0, seq, dim,
+        )
     })?;
     Ok(out)
 }

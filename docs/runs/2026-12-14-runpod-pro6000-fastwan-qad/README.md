@@ -21,7 +21,7 @@ The first run of the three FastWan-QAD served variants (`families/wan.toml`):
   plan (`r2-weights.py plan` → `r2-fetch.py`): `fastwan21-1.3b`, the three
   `fastwan-qad-*` transformer trees and `auxiliary/tae`, 46.37 GB in 68.8 s
   (674 MB/s).
-- The pod ran from 17:03 to about 17:40 UTC and was then deleted. Two earlier
+- The pod ran from 17:03 to 17:59 UTC and was then deleted. After the GPU runs it also built and ran the branch's `cargo test` suites. Two earlier
   pods were deleted within minutes and ran nothing:
   - one secure-cloud pod: its exec server's auth header was rewritten by the
     agent proxy;
@@ -112,8 +112,8 @@ No oracle (upstream FastVideo) run was made, so there are no PSNR or LPIPS numbe
 
 | pod | time | cost |
 |---|---|---|
-| this pod | ~37 min at $2.69/hr | ≈ $1.66 |
+| this pod | 56 min at $2.69/hr (GPU runs and the branch's tests) | ≈ $2.51 |
 | two aborted pods | ~8 min | ≈ $0.37 |
-| **total** | | **≈ $2.03** |
+| **total** | | **≈ $2.88** |
 
 Every pod was deleted.

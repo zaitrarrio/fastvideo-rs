@@ -156,10 +156,14 @@ pub fn load_pipeline_with_dit(
     let _linears = recipe
         .linears
         .mode()
-        .map(|m| fastvideo_cudarc::rt::quant::WanQuantPlan::parse(m).map(fastvideo_cudarc::rt::quant::WanQuantPlan::scoped))
+        .map(|m| {
+            fastvideo_cudarc::rt::quant::WanQuantPlan::parse(m)
+                .map(fastvideo_cudarc::rt::quant::WanQuantPlan::scoped)
+        })
         .transpose()
         .map_err(|e| ApiError::engine_failed(format!("wan: linears: {e}")))?;
-    let _fp4 = fastvideo_cudarc::rt::attn_fp4::wan_dense_scope(recipe.attention == WanAttention::Fp4);
+    let _fp4 =
+        fastvideo_cudarc::rt::attn_fp4::wan_dense_scope(recipe.attention == WanAttention::Fp4);
     obs("wan_pipeline");
     let pipe = WanPipeline::load_with_dit(
         &recipe.weights,
