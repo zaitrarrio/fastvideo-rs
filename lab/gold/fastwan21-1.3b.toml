@@ -1,7 +1,11 @@
 # Gold standard of `fastwan21-1.3b` (wan, untiered): docs/adr/0009-gold-standard-files.md.
 # Every number is copied from the [[source]] that cites it; absent numbers are listed under [[gap]].
 # `fv-lab run gold` (plan D1/D3) fills [last_validated] and replaces these with its own run record.
-# Served as FastVideo/FastWan2.1-T2V-1.3B-Diffusers (fal fastvideo/fastwan21-1.3b): 480p, 3 DMD steps, VSA; a 24 GB card.
+# Served as FastVideo/FastWan2.1-T2V-1.3B-Diffusers (fal fastvideo/fastwan21-1.3b): 480p, 3 DMD steps; a 24 GB card.
+# The numbers below were measured with VSA (`fv-gpucheck --vsa`), the served default at the time.
+# Since 2026-12-13 the variant serves dense attention by default at every length (VSA is lossy
+# opt-in only; docs/ports/wan.md, "Attention default"), so this latency is stale for the served
+# default until a dense gold run replaces it; no dense number is copied in its place.
 
 schema = 1
 

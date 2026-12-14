@@ -105,9 +105,12 @@ struct Cli {
     /// Meant for cheap diagnostic stages (kernels, tiny) so one run lists every bug.
     #[arg(long, global = true)]
     keep_going: bool,
-    /// Run video sparse attention. A different attention algorithm, not a
-    /// precision knob, so it is opt-in per stage: the model and parity stages
-    /// compare against dense references and must not use it.
+    /// Run video sparse attention (lossy opt-in; never a default). A
+    /// different attention algorithm, not a precision knob, so it is opt-in
+    /// per stage: the model and parity stages compare against dense
+    /// references and must not use it. At sparsity 0.8 it duplicates
+    /// subjects at 81 frames (docs/ports/wan.md, "Attention default");
+    /// dense attention is the default at every length.
     #[arg(long, global = true)]
     vsa: bool,
     /// Run every DiT linear with FastVideo's W8A8 tensorwise FP8 recipe

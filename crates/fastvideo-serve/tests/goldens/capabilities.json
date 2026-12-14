@@ -1939,7 +1939,7 @@
               "seed": true,
               "steps": true
             },
-            "recipe": "fastwan21-1.3b-dmd3-vsa",
+            "recipe": "fastwan21-1.3b-dmd3-dense",
             "refs": {
               "audio": 0,
               "images": 0,
@@ -1965,10 +1965,10 @@
             0
           ],
           "recipe": {
-            "attention": "vsa",
-            "name": "fastwan21-1.3b-dmd3-vsa",
+            "attention": "dense",
+            "name": "fastwan21-1.3b-dmd3-dense",
             "steps": 3,
-            "summary": "fast_wan_t2v_480p DMD 3-step, VSA, full decode",
+            "summary": "fast_wan_t2v_480p DMD 3-step, dense attention, full decode",
             "vae": "full"
           }
         }
@@ -9054,7 +9054,7 @@
               "seed": true,
               "steps": true
             },
-            "recipe": "fastwan21-1.3b-dmd3-vsa",
+            "recipe": "fastwan21-1.3b-dmd3-dense",
             "refs": {
               "audio": 0,
               "images": 0,
@@ -9080,10 +9080,10 @@
             0
           ],
           "recipe": {
-            "attention": "vsa",
-            "name": "fastwan21-1.3b-dmd3-vsa",
+            "attention": "dense",
+            "name": "fastwan21-1.3b-dmd3-dense",
             "steps": 3,
-            "summary": "fast_wan_t2v_480p DMD 3-step, VSA, full decode",
+            "summary": "fast_wan_t2v_480p DMD 3-step, dense attention, full decode",
             "vae": "full"
           }
         }
@@ -9436,7 +9436,7 @@
             "attention": "dense",
             "name": "fastwan22-ti2v-5b-dmd3",
             "steps": 3,
-            "summary": "fast_wan_2_2_ti2v_5b DMD 3-step, full decode",
+            "summary": "fast_wan_2_2_ti2v_5b DMD 3-step, dense attention, full decode",
             "vae": "full"
           }
         },
