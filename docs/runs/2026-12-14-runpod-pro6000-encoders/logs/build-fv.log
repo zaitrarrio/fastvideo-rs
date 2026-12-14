@@ -1,0 +1,3 @@
+warning: `fastvideo-gpucheck` (bin "fv-gpucheck") generated 1 warning (run `cargo fix --bin "fv-gpucheck" -p fastvideo-gpucheck` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 5m 40s
+fv build exit 0 341 s

@@ -1,0 +1,105 @@
+=== fv taeh3
+fv taeh3 exit 0 wall 165144 ms peak 69655 MiB
+[fastvideo] h3 dit step 7: block 24/50
+[fastvideo] h3 dit step 7: block 25/50
+[fastvideo] h3 dit step 7: block 26/50
+[fastvideo] h3 dit step 7: block 27/50
+[fastvideo] h3 dit step 7: block 28/50
+[fastvideo] h3 dit step 7: block 29/50
+[fastvideo] h3 dit step 7: block 30/50
+[fastvideo] h3 dit step 7: block 31/50
+[fastvideo] h3 dit step 7: block 32/50
+[fastvideo] h3 dit step 7: block 33/50
+[fastvideo] h3 dit step 7: block 34/50
+[fastvideo] h3 dit step 7: block 35/50
+[fastvideo] h3 dit step 7: block 36/50
+[fastvideo] h3 dit step 7: block 37/50
+[fastvideo] h3 dit step 7: block 38/50
+[fastvideo] h3 dit step 7: block 39/50
+[fastvideo] h3 dit step 7: block 40/50
+[fastvideo] h3 dit step 7: block 41/50
+[fastvideo] h3 dit step 7: block 42/50
+[fastvideo] h3 dit step 7: block 43/50
+[fastvideo] h3 dit step 7: block 44/50
+[fastvideo] h3 dit step 7: block 45/50
+[fastvideo] h3 dit step 7: block 46/50
+[fastvideo] h3 dit step 7: block 47/50
+[fastvideo] h3 dit step 7: block 48/50
+[fastvideo] h3 dit step 7: block 49/50
+[fastvideo] h3 dit step 7: block 50/50
+[fastvideo] h3 step 7/8: 12.8s
+[fastvideo] h3 step 8/8: 12.8s
+[fastvideo] h3 memory denoise: peak 65.01 GiB used, 67.41 GiB reserved; 49.64 GiB live after; ledger: text_encoder 22.72 | text_refiner 1.49 | dit_nonlinear 23.87 | vae 0.04 | audio_vae 0.24 | activations 16.66 | pool_reserved 2.39 | non_po
+[fastvideo] h3 memory audio_decode: peak 49.77 GiB used, 50.78 GiB reserved; 49.64 GiB live after; ledger: text_encoder 22.72 | text_refiner 1.49 | dit_nonlinear 23.87 | vae 0.04 | audio_vae 0.24 | activations 1.41 | pool_reserved 1.01 | no
+[fastvideo] h3 video decode + mp4 0.65s: vae 0.36s, rgb+copy 0.14s, writer push 0.09s, decode waited 0.15s, mp4 tail 0.12s
+[fastvideo] h3 memory video_decode: peak 57.99 GiB used, 59.31 GiB reserved; 49.65 GiB live after; ledger: text_encoder 22.72 | text_refiner 1.49 | dit_nonlinear 23.87 | vae 0.04 | audio_vae 0.24 | activations 9.63 | pool_reserved 1.32 | no
+[fastvideo] video writer: 124 frames, png deferred (0 inline, 124 after the mp4 in 0.09s, 0.14 GiB, synced), ffmpeg feed blocked 0.26s, mp4 tail 0.12s, buffered peak 0.36 GiB of 115.69
+[INFO] h3/timings {"audio_decode_s":0.238068874,"decode_s":0.8875964709999999,"denoise_s":101.778722917,"load_s":31.106801664,"peak_mib":69654,"refine_s":0.003775634,"step_s":[12.6129541015625,12.6754736328125,12.692963867187501,12.72729687
+[PASS] h3/frames {"decoded":124} (limits {"expected":124})
+[PASS] h3/middle_frame_not_flat {"frame":"/root/fvout/taeh3/clip/frame-062.png","mean":0.2915549457462225,"std":0.22030102737710425} (limits {"std_min":0.02})
+[PASS] h3/mp4_written {"mp4":"/root/fvout/taeh3/clip/output.mp4"} (limits {"expected":"output.mp4 with an audio track"})
+benchmark.json → /root/fvout/taeh3/benchmark.json
+[PASS] stage h3 → /root/fvout/taeh3/gc/h3.json (164.9s)
+audio.wav
+frame-000.png
+frame-001.png
+126
+stream|codec_name=h264|codec_type=video|width=1344|height=768|duration=5.166667|nb_frames=124
+stream|codec_name=aac|codec_type=audio|sample_rate=32000|channels=2|duration=5.152000|nb_frames=162
+[Parsed_volumedetect_0 @ 0xb8f3a80] mean_volume: -20.2 dB
+[Parsed_volumedetect_0 @ 0xb8f3a80] max_volume: -1.6 dB
+=== fv official
+fv official exit 0 wall 158864 ms peak 76855 MiB
+[fastvideo] h3 dit step 7: block 32/50
+[fastvideo] h3 dit step 7: block 33/50
+[fastvideo] h3 dit step 7: block 34/50
+[fastvideo] h3 dit step 7: block 35/50
+[fastvideo] h3 dit step 7: block 36/50
+[fastvideo] h3 dit step 7: block 37/50
+[fastvideo] h3 dit step 7: block 38/50
+[fastvideo] h3 dit step 7: block 39/50
+[fastvideo] h3 dit step 7: block 40/50
+[fastvideo] h3 dit step 7: block 41/50
+[fastvideo] h3 dit step 7: block 42/50
+[fastvideo] h3 dit step 7: block 43/50
+[fastvideo] h3 dit step 7: block 44/50
+[fastvideo] h3 dit step 7: block 45/50
+[fastvideo] h3 dit step 7: block 46/50
+[fastvideo] h3 dit step 7: block 47/50
+[fastvideo] h3 dit step 7: block 48/50
+[fastvideo] h3 dit step 7: block 49/50
+[fastvideo] h3 dit step 7: block 50/50
+[fastvideo] h3 step 7/8: 12.8s
+[fastvideo] h3 step 8/8: 12.8s
+[fastvideo] h3 memory denoise: peak 71.82 GiB used, 74.44 GiB reserved; 56.44 GiB live after; ledger: text_encoder 22.72 | text_refiner 1.49 | dit_nonlinear 23.87 | vae 6.84 | audio_vae 0.24 | activations 16.66 | pool_reserved 2.62 | non_po
+[fastvideo] h3 memory audio_decode: peak 56.57 GiB used, 56.72 GiB reserved; 56.44 GiB live after; ledger: text_encoder 22.72 | text_refiner 1.49 | dit_nonlinear 23.87 | vae 6.84 | audio_vae 0.24 | activations 1.41 | pool_reserved 0.15 | no
+[fastvideo] h3 vae fused ViT: gemm mxfp8 (cuBLASLt algo #0), sdpa auto, vector kernels on
+[fastvideo] h3 vae chunk 1/7
+[fastvideo] h3 vae chunk 2/7
+[fastvideo] h3 vae chunk 3/7
+[fastvideo] h3 vae chunk 4/7
+[fastvideo] h3 vae chunk 5/7
+[fastvideo] h3 vae chunk 6/7
+[fastvideo] h3 vae chunk 7/7
+[fastvideo] h3 video decode + mp4 4.79s: vae 4.70s, rgb+copy 0.11s, writer push 0.00s, decode waited 0.14s, mp4 tail 0.07s
+[fastvideo] h3 memory video_decode: peak 57.82 GiB used, 58.62 GiB reserved; 56.45 GiB live after; ledger: text_encoder 22.72 | text_refiner 1.49 | dit_nonlinear 23.87 | vae 6.84 | audio_vae 0.24 | activations 2.67 | pool_reserved 0.80 | no
+[fastvideo] video writer: 124 frames, png deferred (0 inline, 124 after the mp4 in 0.10s, 0.14 GiB, synced), ffmpeg feed blocked 0.35s, mp4 tail 0.07s, buffered peak 0.36 GiB of 115.69
+[INFO] h3/timings {"audio_decode_s":0.239746311,"decode_s":5.026291534,"denoise_s":101.867715963,"load_s":20.963130444,"peak_mib":76854,"refine_s":0.002928916,"step_s":[12.642304687500001,12.6959287109375,12.708150390625,12.74024609375,12.7
+[PASS] h3/frames {"decoded":124} (limits {"expected":124})
+[PASS] h3/middle_frame_not_flat {"frame":"/root/fvout/official/clip/frame-062.png","mean":0.29214419107785905,"std":0.22662867411946003} (limits {"std_min":0.02})
+[PASS] h3/mp4_written {"mp4":"/root/fvout/official/clip/output.mp4"} (limits {"expected":"output.mp4 with an audio track"})
+benchmark.json → /root/fvout/official/benchmark.json
+[PASS] stage h3 → /root/fvout/official/gc/h3.json (158.6s)
+audio.wav
+frame-000.png
+frame-001.png
+126
+stream|codec_name=h264|codec_type=video|width=1344|height=768|duration=5.166667|nb_frames=124
+stream|codec_name=aac|codec_type=audio|sample_rate=32000|channels=2|duration=5.152000|nb_frames=162
+[Parsed_volumedetect_0 @ 0x82a9380] mean_volume: -20.2 dB
+[Parsed_volumedetect_0 @ 0x82a9380] max_volume: -1.6 dB
+124
+PSNR y:32.837451 u:42.276348 v:43.825702 average:34.393260 min:23.211013 max:36.065436
+packed 25513086 bytes
+exit 0
+
