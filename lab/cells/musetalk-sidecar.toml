@@ -55,7 +55,7 @@ gate = "fastwan21-1.3b-musetalk"
 trees = ["fastwan21-1.3b", "musetalk-v15"]
 env = ["FASTVIDEO_MUSETALK_WEIGHTS={weights}/musetalk-v15", "FASTVIDEO_MUSETALK_BBOX={weights}/musetalk-v15/fixtures/wan13-bbox.json", "FASTVIDEO_TAE_DIR={tae}"]
 argv = ["--mode", "fast", "--vsa", "wan", "gen", "--weights", "{weights}/fastwan21-1.3b", "--prompt", "{prompt}", "--seed",
-  "{seed}", "--warm", "--lipsync", "{weights}/musetalk-v15/fixtures/speech.wav", "--clip-dir", "{runs}/{arm}/frames"]
+  "{seed}", "--num-frames", "{frames}", "--warm", "--lipsync", "{weights}/musetalk-v15/fixtures/speech.wav", "--clip-dir", "{runs}/{arm}/frames"]
 
 [[arm]]
 name = "ours-dub"
