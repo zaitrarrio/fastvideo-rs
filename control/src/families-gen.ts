@@ -89,6 +89,9 @@ export const MANIFEST_FAMILIES: ManifestFamily[] = [
       "wan14b-plug-4step",
       "fastwan21-1.3b",
       "fastwan21-1.3b-taehv",
+      "fastwan-qad-1.3b",
+      "fastwan-qad-1.3b-sa2",
+      "fastwan-qad-fp8-1.3b",
       "sfwan21-1.3b",
       "longlive-1.3b",
       "history-forcing-1.3b"
@@ -1070,6 +1073,90 @@ export const MANIFEST_VARIANTS: Record<string, ManifestVariant> = {
       "needs": []
     }
   },
+  "fastwan-qad-1.3b": {
+    "family": "wan",
+    "tier": null,
+    "served_names": [
+      "FastVideo/FastWan-QAD-1.3B"
+    ],
+    "public_names": [],
+    "tasks": [
+      "t2v"
+    ],
+    "resident_default": false,
+    "recipe_name": "fastwan-qad-1.3b-unipc3-nvfp4-fp4attn-taehv",
+    "trees": [
+      "auxiliary/tae/taew2_1.safetensors",
+      "fastwan-qad-1.3b",
+      "fastwan21-1.3b"
+    ],
+    "weight_trees": [
+      "fastwan-qad-1.3b",
+      "fastwan21-1.3b"
+    ],
+    "main_tree": "fastwan21-1.3b",
+    "gpu": {
+      "min_vram_gib": 24,
+      "min_sm": 100,
+      "needs": []
+    }
+  },
+  "fastwan-qad-1.3b-sa2": {
+    "family": "wan",
+    "tier": null,
+    "served_names": [
+      "FastVideo/FastWan-QAD-1.3B-SA2"
+    ],
+    "public_names": [],
+    "tasks": [
+      "t2v"
+    ],
+    "resident_default": false,
+    "recipe_name": "fastwan-qad-1.3b-sa2-unipc3-nvfp4-sage2-taehv",
+    "trees": [
+      "auxiliary/tae/taew2_1.safetensors",
+      "fastwan-qad-1.3b-sa2",
+      "fastwan21-1.3b"
+    ],
+    "weight_trees": [
+      "fastwan-qad-1.3b-sa2",
+      "fastwan21-1.3b"
+    ],
+    "main_tree": "fastwan21-1.3b",
+    "gpu": {
+      "min_vram_gib": 24,
+      "min_sm": 100,
+      "needs": []
+    }
+  },
+  "fastwan-qad-fp8-1.3b": {
+    "family": "wan",
+    "tier": null,
+    "served_names": [
+      "FastVideo/FastWan-QAD-FP8-1.3B"
+    ],
+    "public_names": [],
+    "tasks": [
+      "t2v"
+    ],
+    "resident_default": false,
+    "recipe_name": "fastwan-qad-fp8-1.3b-unipc3-w8a8-sage2-taehv",
+    "trees": [
+      "auxiliary/tae/taew2_1.safetensors",
+      "fastwan-qad-fp8-1.3b",
+      "fastwan21-1.3b"
+    ],
+    "weight_trees": [
+      "fastwan-qad-fp8-1.3b",
+      "fastwan21-1.3b"
+    ],
+    "main_tree": "fastwan21-1.3b",
+    "gpu": {
+      "min_vram_gib": 24,
+      "min_sm": 89,
+      "needs": []
+    }
+  },
   "sfwan21-1.3b": {
     "family": "wan",
     "tier": null,
@@ -1155,6 +1242,18 @@ export const MANIFEST_VARIANTS: Record<string, ManifestVariant> = {
  * (`model_from_config`): a tier alias (`h3-turbo`: the first variant of its tier), the variant id or a served name.
  * A variant's `recipe_name` is what the capabilities report, not a config name, and is not here. */
 export const MODEL_NAMES: Record<string, { variant: string; kind: "tier" | "id" | "served" }> = {
+  "FastVideo/FastWan-QAD-1.3B": {
+    "variant": "fastwan-qad-1.3b",
+    "kind": "served"
+  },
+  "FastVideo/FastWan-QAD-1.3B-SA2": {
+    "variant": "fastwan-qad-1.3b-sa2",
+    "kind": "served"
+  },
+  "FastVideo/FastWan-QAD-FP8-1.3B": {
+    "variant": "fastwan-qad-fp8-1.3b",
+    "kind": "served"
+  },
   "FastVideo/FastWan2.1-T2V-1.3B-Diffusers": {
     "variant": "fastwan21-1.3b",
     "kind": "served"
@@ -1213,6 +1312,18 @@ export const MODEL_NAMES: Record<string, { variant: string; kind: "tier" | "id" 
   },
   "fasth3-v2-nvfp4-taeh3": {
     "variant": "fasth3-v2-nvfp4-taeh3",
+    "kind": "id"
+  },
+  "fastwan-qad-1.3b": {
+    "variant": "fastwan-qad-1.3b",
+    "kind": "id"
+  },
+  "fastwan-qad-1.3b-sa2": {
+    "variant": "fastwan-qad-1.3b-sa2",
+    "kind": "id"
+  },
+  "fastwan-qad-fp8-1.3b": {
+    "variant": "fastwan-qad-fp8-1.3b",
     "kind": "id"
   },
   "fastwan21-1.3b": {

@@ -47,6 +47,9 @@ hy15-480-i2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_i2v_step_dis
 hy15-720-t2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-720p_t2v	f4dbc4a1efa4ac8ea56680cdf79d9f455105e814	short	hub
 hy15-720-i2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-720p_i2v_distilled	a1d10cf3af7978bf090b0ab3d8cd79b143444e23	short	hub
 fastwan21-1.3b	FastVideo/FastWan2.1-T2V-1.3B-Diffusers	25e7ed7f41fd8ce2fdd108688c65e8caf0ce3aef	short	hub
+fastwan-qad-1.3b	FastVideo/FastWan-QAD-1.3B	621c6aeb900f9f9a2ebb9ea9ed74c0daf31d5e6a	recorded	hub
+fastwan-qad-1.3b-sa2	FastVideo/FastWan-QAD-1.3B-SA2	112c08946e8d52fabadb1a6b7c07be593ad6aa1f	recorded	hub
+fastwan-qad-fp8-1.3b	FastVideo/FastWan-QAD-FP8-1.3B	3de0eec0e2562923d38a87344127a86a35a3c11d	recorded	hub
 wan22-ti2v-5b	Wan-AI/Wan2.2-TI2V-5B-Diffusers	b8fff7315c768468a5333511427288870b2e9635	short	hub
 fastwan22-ti2v-5b	FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers	3e187042a324f6f5fb68fd22110a78725253de8f	recorded	hub
 wan21-t2v-14b	Wan-AI/Wan2.1-T2V-14B-Diffusers	38ec498cb3208fb688890f8cc7e94ede2cbd7f68	short	hub

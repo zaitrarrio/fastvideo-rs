@@ -1190,6 +1190,75 @@ impl Linear {
         Ok(())
     }
 
+    /// FastVideo's NVFP4 QAT inference recipe (`nvfp4_qat_config.py`,
+    /// `NVFP4QATQuantizeMethod`): the weight quantized once to NVFP4 (E2M1
+    /// codes, an E4M3 scale per 16 values, one tensor scale per part of a
+    /// fused stack: `parts` row counts, e.g. `[dim; 3]` for a fused QKV, the
+    /// way upstream quantizes `to_q`, `to_k`, `to_v` one by one), the
+    /// activation on every call with the static tensor scale `act_scale`
+    /// (upstream's `x_global_sf = 1.0` is `act_scale = 1 / 1.0`), the GEMM
+    /// on NVFP4 tensor cores (cuBLASLt `VEC16_UE4M3`), bf16 out, the bias in
+    /// the epilogue. The bf16 weight is dropped, as upstream pops it. Needs
+    /// a device with NVFP4 tensor cores (sm_100+) and a plain linear.
+    #[cfg(feature = "cuda")]
+    pub fn quantize_nvfp4_qat(&mut self, parts: &[usize], act_scale: f32) -> Result<()> {
+        use super::nvfp4_linear::{Nvfp4Linear, Nvfp4Stack};
+        use cudarc::driver::DevicePtr;
+        if self.lora.is_some()
+            || self.branch.is_some()
+            || self.weight_affine.is_some()
+            || self.weight_fp8_rows.is_some()
+            || self.nvfp4_act.is_some()
+            || self.is_nvfp4_published()
+            || self.quant.is_some()
+        {
+            return Err(msg(
+                "quantize_nvfp4_qat: only a plain bf16/f32 linear can take the NVFP4 QAT recipe",
+            ));
+        }
+        if !super::nvfp4_linear::tensor_cores() {
+            return Err(msg(
+                "quantize_nvfp4_qat: the NVFP4 QAT recipe needs NVFP4 tensor cores (sm_100+)",
+            ));
+        }
+        if parts.iter().sum::<usize>() != self.out_dim || parts.is_empty() {
+            return Err(msg(format!(
+                "quantize_nvfp4_qat: parts {parts:?} do not cover {} rows",
+                self.out_dim
+            )));
+        }
+        let dev = super::device::global_device().ok_or_else(|| msg("no device"))?;
+        let w16 = match self.weight_bf16.take() {
+            Some(w) => w,
+            None => {
+                let host = to_bf16_par(&self.weight.host_cow()?);
+                std::sync::Arc::new(
+                    dev.stream
+                        .memcpy_stod(&host)
+                        .map_err(|e| msg(e.to_string()))?,
+                )
+            }
+        };
+        let rule = fastvideo_models::nvfp4::ScaleRule::Static6;
+        let mut stack = Vec::with_capacity(parts.len());
+        {
+            let (base, _guard) = w16.as_ref().device_ptr(&dev.stream);
+            let mut row = 0usize;
+            for &rows in parts {
+                let ptr = base + (row * self.in_dim * 2) as cudarc::driver::sys::CUdeviceptr;
+                stack.push(Nvfp4Linear::from_bf16(ptr, rows, self.in_dim, None, rule)?);
+                row += rows;
+            }
+        }
+        // Stream-ordered free: the quantizer has read it by then.
+        drop(w16);
+        let stack = Nvfp4Stack::new(stack)?.with_static_act_scale(act_scale)?;
+        super::evalstats::quant_module("nvfp4_qat");
+        self.weight = CudaTensor::from_vec(Vec::new(), vec![0, self.in_dim])?;
+        self.nvfp4_w = Some(std::sync::Arc::new(Nvfp4Weight(stack)));
+        Ok(())
+    }
+
     /// What this linear holds, as bytes: the pre-quantized DiT tree
     /// ([`crate::h3::dit_tree`]) stores it and [`Self::from_snapshot`]
     /// rebuilds the same linear from it without reading the checkpoint,

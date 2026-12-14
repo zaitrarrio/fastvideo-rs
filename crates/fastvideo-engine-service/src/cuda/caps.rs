@@ -265,6 +265,61 @@ impl WanDecoder {
     }
 }
 
+/// The Wan DiT's block linears (attention q/k/v/out and FFN, self- and
+/// cross-attention), fixed at load (`fastvideo_cudarc::rt::quant::WanQuantPlan`;
+/// `FASTVIDEO_WAN_QUANT` overrides).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WanLinears {
+    /// The device default (`mxfp8` on sm_100, bf16 elsewhere).
+    #[default]
+    Default,
+    /// FastVideo's tensorwise FP8 W8A8 (`FP8Config(granularity="tensor")`):
+    /// FastWan-QAD-FP8-1.3B.
+    W8a8,
+    /// FastVideo's NVFP4 QAT W4A4 (`NVFP4QATConfig`: E2M1, E4M3 per 16,
+    /// static activation scale 1): FastWan-QAD-1.3B / -SA2. sm_100+.
+    Nvfp4,
+}
+
+impl WanLinears {
+    pub fn is_default(&self) -> bool {
+        *self == WanLinears::Default
+    }
+
+    /// The `WanQuantPlan` mode a load scope asks for.
+    pub fn mode(self) -> Option<&'static str> {
+        match self {
+            WanLinears::Default => None,
+            WanLinears::W8a8 => Some("w8a8"),
+            WanLinears::Nvfp4 => Some("nvfp4"),
+        }
+    }
+}
+
+/// The Wan DiT's dense self-attention kernel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WanAttention {
+    /// bf16 (or VSA when `vsa`).
+    #[default]
+    Dense,
+    /// SageAttention2-style INT8 Q·K / FP8 P·V (`rt::attn_sage`, a
+    /// `recipe_scope` per generate; sm_120, sequences ≥ 6144, so the
+    /// 512-token cross-attention stays bf16): FastVideo's `SAGE_ATTN`.
+    Sage2,
+    /// Dense FP4 (`rt::attn_fp4` with every tile selected, single-level P;
+    /// sm_120): FastVideo's `ATTN_QAT_INFER` (`sageattn_blackwell`) on
+    /// self-attention.
+    Fp4,
+}
+
+impl WanAttention {
+    pub fn is_default(&self) -> bool {
+        *self == WanAttention::Dense
+    }
+}
+
 /// A Wan configuration (`WanPipeline::load_with` + `GenerateConfig`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WanRecipe {
@@ -297,6 +352,34 @@ pub struct WanRecipe {
     /// `<weights>/../longlive-plug` (the volume layout).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plug: Option<String>,
+    /// A transformer directory read instead of `weights/transformer` (the
+    /// FastWan-QAD checkpoints: their own DiT on FastWan2.1's text encoder,
+    /// tokenizer and VAE, which are byte-identical upstream).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dit: Option<PathBuf>,
+    /// Low-bit block linears ([`WanLinears`]).
+    #[serde(default, skip_serializing_if = "WanLinears::is_default")]
+    pub linears: WanLinears,
+    /// Self-attention kernel ([`WanAttention`]).
+    #[serde(default, skip_serializing_if = "WanAttention::is_default")]
+    pub attention: WanAttention,
+}
+
+/// The summary's words for a Wan recipe's low-bit linears and attention
+/// (empty for the defaults).
+fn wan_kernels(r: &WanRecipe) -> String {
+    let mut out = String::new();
+    match r.linears {
+        WanLinears::Default => {}
+        WanLinears::W8a8 => out.push_str(", FP8 W8A8 linears"),
+        WanLinears::Nvfp4 => out.push_str(", NVFP4 W4A4 linears"),
+    }
+    match r.attention {
+        WanAttention::Dense => {}
+        WanAttention::Sage2 => out.push_str(", SageAttention2 self-attention"),
+        WanAttention::Fp4 => out.push_str(", FP4 self-attention"),
+    }
+    out
 }
 
 /// SF-Wan causal streaming configuration (`wan::stream::RolloutConfig`).
@@ -754,7 +837,13 @@ impl CudaModel {
             ),
             CudaRecipe::Wan(r) => (
                 r.sampler.steps(),
-                if r.vsa { "vsa" } else { "dense" }.to_owned(),
+                match (r.vsa, r.attention) {
+                    (true, _) => "vsa",
+                    (false, WanAttention::Dense) => "dense",
+                    (false, WanAttention::Sage2) => "sage2",
+                    (false, WanAttention::Fp4) => "fp4",
+                }
+                .to_owned(),
                 match r.decoder {
                     WanDecoder::Taehv => "taehv",
                     WanDecoder::Full => "full",
@@ -769,9 +858,10 @@ impl CudaModel {
                         r.decoder.env_value()
                     ),
                     WanSampler::Unipc { steps, guidance } => format!(
-                        "{} UniPC {steps} steps, CFG {guidance}, shift {}, {} decode",
+                        "{} UniPC {steps} steps, CFG {guidance}, shift {}{}, {} decode",
                         r.preset,
                         r.flow_shift,
+                        wan_kernels(r),
                         r.decoder.env_value()
                     ),
                     WanSampler::StepDistill { timesteps, shift } => format!(

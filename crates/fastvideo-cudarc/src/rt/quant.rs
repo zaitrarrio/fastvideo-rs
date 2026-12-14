@@ -502,8 +502,22 @@ impl H3QuantPlan {
     }
 }
 
-/// `FASTVIDEO_WAN_QUANT=off|w8a8|mxfp8`: the Wan DiT's FP8 recipe.
+/// `FASTVIDEO_WAN_QUANT=off|w8a8|mxfp8|nvfp4`: the Wan DiT's low-bit recipe.
 pub const WAN_ENV: &str = "FASTVIDEO_WAN_QUANT";
+
+thread_local! {
+    static WAN_SCOPED: std::cell::Cell<Option<QuantMode>> = const { std::cell::Cell::new(None) };
+}
+
+/// Restores the previous [`WanQuantPlan::scoped`] recipe when dropped.
+#[must_use = "the recipe applies only while the guard lives"]
+pub struct ScopedWanQuant(Option<QuantMode>);
+
+impl Drop for ScopedWanQuant {
+    fn drop(&mut self) {
+        WAN_SCOPED.with(|d| d.set(self.0));
+    }
+}
 
 /// Which Wan DiT linears a mode quantizes: every block's attention (self and
 /// cross) and FFN linears (`WanBlock::quantize`); embedders, the output head
@@ -515,17 +529,49 @@ pub struct WanQuantPlan {
 }
 
 impl WanQuantPlan {
-    /// `FASTVIDEO_WAN_QUANT`; an unknown value is an error. Unset, MXFP8 on a
-    /// live sm_100-class device (block-scaled FP8 tensor cores, where it is
-    /// the H3 default too) and off elsewhere: on RTX PRO 6000 (sm_120) the
-    /// FastWan 1.3B measurement in docs/ports/wan.md did not win both speed
-    /// and quality, and CPU runs never quantize by default.
+    /// `FASTVIDEO_WAN_QUANT`; an unknown value is an error. Unset, the
+    /// recipe of the load in progress ([`Self::scoped`]: a served variant's
+    /// `linears`, e.g. the FastWan-QAD checkpoints'), else MXFP8 on a live
+    /// sm_100-class device (block-scaled FP8 tensor cores, where it is the H3
+    /// default too) and off elsewhere: on RTX PRO 6000 (sm_120) the FastWan
+    /// 1.3B measurement in docs/ports/wan.md did not win both speed and
+    /// quality, and CPU runs never quantize by default.
+    ///
+    /// `nvfp4` is FastVideo's NVFP4 QAT inference recipe
+    /// (`layers/quantization/nvfp4_qat_config.py`, FastWan-QAD-1.3B /
+    /// -1.3B-SA2): W4A4 on NVFP4 tensor cores, each weight quantized at load
+    /// with its own tensor scale, the activation with the static global
+    /// scale 1 (`WanBlock::quantize_nvfp4_qat`). It needs sm_100+.
     pub fn from_env(num_layers: usize) -> std::result::Result<Self, String> {
         let mode = match fastvideo_models::techniques::settings::var(WAN_ENV) {
-            Some(v) => QuantMode::parse(&v).map_err(|e| e.replace(ENV, WAN_ENV))?,
-            None => Self::default_mode(),
+            Some(v) => Self::parse(&v)?,
+            None => WAN_SCOPED
+                .with(|d| d.get())
+                .unwrap_or_else(Self::default_mode),
         };
         Ok(Self { mode, num_layers })
+    }
+
+    /// A Wan recipe name: [`QuantMode::parse`]'s, plus `nvfp4`.
+    pub fn parse(s: &str) -> std::result::Result<QuantMode, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "nvfp4" | "nvfp4_qat" => Ok(QuantMode::Nvfp4),
+            other => QuantMode::parse(other)
+                .map_err(|_| format!("{WAN_ENV}={other}: expected w8a8|mxfp8|nvfp4|off")),
+        }
+    }
+
+    /// What an unset `FASTVIDEO_WAN_QUANT` means on this thread until the
+    /// guard drops: a served variant's linear recipe for its own load, so
+    /// models of different recipes share a process. An explicit
+    /// `FASTVIDEO_WAN_QUANT` still wins (an A/B).
+    pub fn scoped(mode: QuantMode) -> ScopedWanQuant {
+        ScopedWanQuant(WAN_SCOPED.with(|d| d.replace(Some(mode))))
+    }
+
+    /// Whether the blocks take the NVFP4 QAT recipe.
+    pub fn nvfp4(&self) -> bool {
+        self.mode == QuantMode::Nvfp4
     }
 
     pub fn off(num_layers: usize) -> Self {
@@ -561,6 +607,9 @@ impl WanQuantPlan {
                     self.mode.as_str(),
                     match self.mode {
                         QuantMode::W8A8 => "FastVideo tensorwise W8A8",
+                        QuantMode::Nvfp4 => {
+                            "FastVideo NVFP4 QAT W4A4 (E2M1, E4M3 per 16, static activation scale 1)"
+                        }
                         _ => "MXFP8 (E4M3, one E8M0 scale per 32 values)",
                     },
                     self.num_layers

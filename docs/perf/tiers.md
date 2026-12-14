@@ -51,6 +51,9 @@ Tier `gold`, commit `7e580e5`, ended 2026-10-26: 2 runs rendered as one run set 
 
 | variant | tier | status | GPU | cell (WxHxframes) | vs gold | wall s | text s | denoise s | decode s | load s | peak GiB | $/clip | last validated |
 |---|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `fastwan-qad-1.3b-sa2` | - | not measured (no arm in the run set) | - | - | - | - | - | - | - | - | - | - | never |
+| `fastwan-qad-1.3b` | - | not measured (no arm in the run set) | - | - | - | - | - | - | - | - | - | - | never |
+| `fastwan-qad-fp8-1.3b` | - | not measured (no arm in the run set) | - | - | - | - | - | - | - | - | - | - | never |
 | `fastwan21-1.3b-taehv` | - | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 832x480x81, 3 steps | same | 3.04 job | 0.42 | 1.99 | 0.53 | 27.1 | - | 0.00210 | 2026-10-26 `7e580e5`, 0 d before the run set |
 | `fastwan21-1.3b` | - | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 832x480x81, 3 steps | same | 5.70 job | 0.43 | 1.99 | 3.19 | 25.7 | - | 0.00394 | 2026-10-26 `7e580e5`, 0 d before the run set |
 | `fastwan22-ti2v-5b-taehv` | draft | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 832x480x121, 3 steps | same | 2.60 job | 0.43 | 1.64 | 0.41 | 40.2 | - | 0.00180 | 2026-10-26 `7e580e5`, 0 d before the run set |
