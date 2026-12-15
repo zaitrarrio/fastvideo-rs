@@ -433,6 +433,7 @@ fn small_spec(name: &'static str, families: &'static [Family]) -> ModelSpec {
 pub const SMALL_FAMILIES: &[&str] = &[
     "hunyuan15",
     "kandinsky5",
+    "kandinsky6",
     "cosmos",
     "longcat",
     "lingbot",
@@ -472,6 +473,7 @@ pub fn family_spec(name: &str) -> Option<ModelSpec> {
         "mmaudio" => small_spec("mmaudio", &[F::MmAudio, RT]),
         "musetalk" => small_spec("musetalk", &[F::MuseTalk, RT]),
         "kandinsky5" => small_spec("kandinsky5", &[RT, F::TextEncoder]),
+        "kandinsky6" => small_spec("kandinsky6", &[RT, F::TextEncoder]),
         "longcat" => small_spec("longcat", &[RT, F::TextEncoder]),
         "gen3c" => small_spec("gen3c", &[RT, F::TextEncoder]),
         "matrixgame" => small_spec("matrixgame", &[RT]),
