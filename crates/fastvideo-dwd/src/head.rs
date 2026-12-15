@@ -126,6 +126,20 @@ pub fn refiner_layers<'a>(names: impl Iterator<Item = &'a str>) -> usize {
         .map_or(0, |m| m + 1)
 }
 
+/// The refiner layer count of an opened adapter. A lazily opened file keeps
+/// its names in the store: `raw_keys` lists only eagerly loaded tensors
+/// (none), which once counted 0 layers and ran the release head without its
+/// refiner (a grid texture over the whole clip).
+pub fn adapter_refiner_layers(map: &WeightMap) -> usize {
+    match map.lazy() {
+        Some(lazy) => refiner_layers(lazy.keys()),
+        None => refiner_layers(map.raw_keys().iter().map(String::as_str)),
+    }
+}
+
+/// Rows per refiner FFN pass (see [`DwdHead::refine`]).
+const FFN_CHUNK: usize = 32768;
+
 struct Layer {
     norm1: CudaTensor,
     /// Rows `[q | k | v]` (the file's per-head `[q|k|v]`, permuted at load).
@@ -194,8 +208,8 @@ fn permuted(w: &[f32], b: &[f32], cols: usize, perm: &[usize]) -> Result<Linear>
         .collect();
     let bd: Vec<f32> = perm.iter().map(|&r| b[r]).collect();
     Linear::from_tensors(
-        CudaTensor::from_vec(wd, vec![perm.len(), cols])?,
-        Some(CudaTensor::from_vec(bd, vec![perm.len()])?),
+        CudaTensor::from_vec(wd, vec![perm.len(), cols])?.to_device()?,
+        Some(CudaTensor::from_vec(bd, vec![perm.len()])?.to_device()?),
     )
 }
 
@@ -214,7 +228,10 @@ impl DwdHead {
     /// `eps` is the DiT's final-norm eps. The refiner's geometry is the
     /// release's with the file's layer count, sizes read from the shapes.
     pub fn load(map: &WeightMap, eps: f32) -> Result<Self> {
-        let layers = refiner_layers(map.raw_keys().iter().map(String::as_str));
+        let layers = adapter_refiner_layers(map);
+        if layers == 0 {
+            return Err(msg("adapter has no dwd_pixel_refiner.blocks.N layers"));
+        }
         let reg = map
             .shape("dwd_pixel_refiner.register_tokens")
             .ok_or_else(|| msg("adapter has no dwd_pixel_refiner.register_tokens"))?;
@@ -563,11 +580,23 @@ impl DwdHead {
                 x = x.narrow(0, 0, n)?;
             }
             x = x.add(&layer.out.forward(&o)?.mul(&layer.scale1)?)?;
-            let h = layer
-                .ff_in
-                .forward(&x.rms_norm(&layer.norm2, cfg.eps)?)?
-                .swiglu_value_first()?;
-            x = x.add(&layer.ff_out.forward(&h)?.mul(&layer.scale2)?)?;
+            // The FFN in row chunks: at 2K the refiner holds ~460k Sol rows,
+            // and one pass's `[rows, 2·ffn]` intermediate alone was ~15 GB
+            // (out of memory beside the resident DiT on a 96 GB card).
+            let xn = x.rms_norm(&layer.norm2, cfg.eps)?;
+            let live_rows = xn.dim(0)?;
+            let mut parts = Vec::with_capacity(live_rows.div_ceil(FFN_CHUNK));
+            for r0 in (0..live_rows).step_by(FFN_CHUNK) {
+                let len = FFN_CHUNK.min(live_rows - r0);
+                let h = layer
+                    .ff_in
+                    .forward(&xn.narrow(0, r0, len)?)?
+                    .swiglu_value_first()?;
+                parts.push(layer.ff_out.forward(&h)?.mul(&layer.scale2)?);
+            }
+            drop(xn);
+            let refs: Vec<&CudaTensor> = parts.iter().collect();
+            x = x.add(&CudaTensor::cat(&refs, 0)?)?;
         }
         if cfg.layers == 0 {
             x = x.narrow(0, 0, n)?;

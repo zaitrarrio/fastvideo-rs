@@ -1750,6 +1750,33 @@ impl H3Pipeline {
         }
     }
 
+    /// Normalized video latents `[c, t, h, w]` through this pipeline's video
+    /// VAE (resident, else loaded for the call), frames `[f, 3, H, W]` in
+    /// `[-1, 1]` to `sink` in order. For a caller that runs its own sampler
+    /// and wants the released decoder's view of its latents.
+    pub fn decode_latents(
+        &self,
+        latents: &CudaTensor,
+        sink: &mut dyn FnMut(usize, &CudaTensor) -> std::result::Result<(), TensorError>,
+    ) -> Result<usize> {
+        let transient = match self.video_vae {
+            Some(_) => None,
+            None => Some(load_video_decoder(
+                &self.vae_source,
+                self.options.taeh3.as_deref(),
+            )?),
+        };
+        let vae = self
+            .video_vae
+            .as_ref()
+            .or(transient.as_ref())
+            .expect("video decoder");
+        Ok(match vae {
+            VideoDecoder::Official(vae) => vae.decode_streaming(latents, sink)?,
+            VideoDecoder::Taeh3(tae) => tae.decode_streaming(latents, sink)?.shape[2],
+        })
+    }
+
     /// A text-only prompt's conditioning through the refiner: `(refined
     /// rows, token count)`. The encoder as [`Self::generate`] uses it for a
     /// T2AV request (cache, resident, else streamed), without its release of
@@ -2890,9 +2917,17 @@ pub fn resolve_video_vae_on(
         .map(|t| t.join("vae"))
         .filter(|b| b.join("config.json").is_file() || b.join(VAE_INDEX).is_file())
         .filter(|b| b != &own);
-    // A tree without a `vae/` keeps the earlier behaviour: the error comes
-    // from whatever opens it.
+    // A tree without a `vae/` takes the text root's, as `audio_vae_dir`
+    // does (a DiT-only tree such as `ultraframe convert`'s); without one
+    // either, the error comes from whatever opens it.
     if !own.is_dir() {
+        if let Some(shared) = base {
+            return Ok(VideoVaeSource {
+                files: vae_files(&shared)?,
+                dir: shared,
+                choice: VaeLinearsChoice::Official,
+            });
+        }
         return Ok(VideoVaeSource {
             dir: own.clone(),
             files: vae_files(&own).unwrap_or_default(),

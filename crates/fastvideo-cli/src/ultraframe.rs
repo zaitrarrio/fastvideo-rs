@@ -22,6 +22,32 @@ pub struct UltraframeArgs {
 #[allow(clippy::large_enum_variant)]
 #[derive(clap::Subcommand)]
 enum UltraframeCommand {
+    /// The DWD head on the device against the host path (random weights at
+    /// the release's refiner width): the gate before trusting `run`.
+    Check {
+        #[arg(long, default_value = "cuda")]
+        device: String,
+        #[arg(long, default_value_t = 2)]
+        layers: usize,
+        /// DiT token grid `T,H,W` (wider than one 16-row window once doubled).
+        #[arg(long, default_value = "6,10,12")]
+        grid: String,
+        #[arg(long, default_value = "/tmp/dwd-check")]
+        dir: PathBuf,
+        /// Largest relative error accepted at any stage.
+        #[arg(long, default_value_t = 3e-2)]
+        tol: f32,
+        /// Instead of the synthetic head: h3-rs's `H3_DWD_DUMP` directory,
+        /// run through the real head (`--adapter`) and compared.
+        #[arg(long)]
+        dump: Option<PathBuf>,
+        /// `DWD_Ultraframe.safetensors`, with `--dump`.
+        #[arg(long)]
+        adapter: Option<PathBuf>,
+        /// The DiT's final-norm eps, with `--dump`.
+        #[arg(long, default_value_t = 1e-6)]
+        eps: f32,
+    },
     /// Write the converted tree: `<out>/transformer/` (Diffusers names, the
     /// adapter's whole-tensor replacements applied, curve-form AdaLN),
     /// `<out>/dwd_lora.safetensors` and `<out>/dwd_head.safetensors`.
@@ -71,6 +97,9 @@ enum UltraframeCommand {
         /// Where `video.y4m` and `audio.wav` go.
         #[arg(long, default_value = "out-ultraframe")]
         out: PathBuf,
+        /// `cuda`, `cuda:N` (or `cpu`: the host twins, tiny models only).
+        #[arg(long, default_value = "cuda")]
+        device: String,
     },
 }
 
@@ -115,6 +144,48 @@ fn write_y4m(path: &Path, f: &Frames, fps: usize) -> Result<()> {
 
 pub fn run(args: UltraframeArgs) -> Result<()> {
     match args.command {
+        UltraframeCommand::Check {
+            device,
+            layers,
+            grid,
+            dir,
+            tol,
+            dump,
+            adapter,
+            eps,
+        } => {
+            if let Some(dump) = dump {
+                let adapter = adapter.context("--dump needs --adapter")?;
+                let stages = fastvideo_dwd::check::against_dump(&dump, &adapter, &device, eps)
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                for s in &stages {
+                    println!("{:<40} rel {:.3e}", s.name, s.rel);
+                }
+                return Ok(());
+            }
+            let g: Vec<usize> = grid
+                .split(',')
+                .map(|v| v.trim().parse::<usize>())
+                .collect::<std::result::Result<_, _>>()
+                .context("--grid T,H,W")?;
+            let [t, h, w] = g[..] else {
+                bail!("--grid takes T,H,W");
+            };
+            let stages = fastvideo_dwd::check::device_vs_host(&dir, &device, layers, (t, h, w), 7)
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            let mut worst = 0.0f32;
+            for s in &stages {
+                println!("{:<22} rel {:.3e}", s.name, s.rel);
+                worst = worst.max(s.rel);
+            }
+            if worst.is_nan() || worst > tol {
+                bail!("DWD head on {device}: worst stage {worst:.3e} > {tol:.1e}");
+            }
+            println!(
+                "DWD head on {device} matches the host ({} stages, worst {worst:.3e})",
+                stages.len()
+            );
+        }
         UltraframeCommand::Convert { base, adapter, out } => {
             let c = convert(&base, &adapter, &out).map_err(|e| anyhow::anyhow!("{e}"))?;
             println!(
@@ -141,10 +212,20 @@ pub fn run(args: UltraframeArgs) -> Result<()> {
             seed,
             strength,
             out,
+            device,
         } => {
+            // Without a global device the load takes the host path and holds
+            // the whole DiT in host memory.
+            fastvideo_cudarc::resolve_device(&device)
+                .map_err(|e| anyhow::anyhow!("--device {device}: {e}"))?;
             let mode = Mode::by_name(&mode).map_err(|e| anyhow::anyhow!("{e}"))?;
             let options = H3PipelineOptions {
                 dense: true,
+                // The converted tree has no `fastvideo_inference.json`, and
+                // without a recipe the load takes the V2 contract (VSA 0.8),
+                // which asks for `to_gate_compress`: the Ref2VA base is the
+                // dense base (no gate, no CFG), with the mode's forwards.
+                recipe: Some(format!("base-{}step", mode.steps)),
                 text_root: Some(text_root),
                 schedule: Some(mode.joint_schedule().map_err(|e| anyhow::anyhow!("{e}"))?),
                 lora: Some(tree.join(LORA_FILE)),
@@ -172,6 +253,9 @@ pub fn run(args: UltraframeArgs) -> Result<()> {
             let clip = uf.run(&job).map_err(|e| anyhow::anyhow!("{e}"))?;
             std::fs::create_dir_all(&out)?;
             write_y4m(&out.join("video.y4m"), &clip.frames, 24)?;
+            if let Some(v) = &clip.vae_frames {
+                write_y4m(&out.join("vae.y4m"), v, 24)?;
+            }
             fastvideo_cudarc::wan::pipeline::write_wav(
                 &out.join("audio.wav"),
                 &clip.audio,

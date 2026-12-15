@@ -166,3 +166,12 @@ fn modes_match_the_node_pack() {
     }
     assert_eq!(seen, 3);
 }
+
+#[test]
+fn a_lazily_opened_adapter_counts_its_refiner_layers() {
+    let m = fixture();
+    assert!(m.lazy().is_some());
+    let layers: usize = meta(&m, "layers").parse().unwrap();
+    assert!(layers > 0);
+    assert_eq!(fastvideo_dwd::head::adapter_refiner_layers(&m), layers);
+}

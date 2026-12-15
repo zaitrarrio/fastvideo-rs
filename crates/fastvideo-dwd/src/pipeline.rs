@@ -66,6 +66,9 @@ pub struct Clip {
     pub audio: Vec<f32>,
     pub sample_rate: u32,
     pub timings: Timings,
+    /// With `FASTVIDEO_DWD_VAE=1`: stage 2's final latents through the base
+    /// video VAE (a diagnostic beside the head's pixels).
+    pub vae_frames: Option<Frames>,
 }
 
 pub struct UltraFrame {
@@ -241,8 +244,14 @@ impl UltraFrame {
             video = euler(&video, &v, sigmas[step], sigmas[step + 1])?;
             audio = euler(&audio, &a, a_sig[step], a_sig[step + 1])?;
         }
-        drop((video, layout));
+        drop(layout);
         tm.stage2_s = t0.elapsed().as_secs_f64();
+        let vae_frames = if std::env::var("FASTVIDEO_DWD_VAE").is_ok_and(|v| v == "1") {
+            Some(self.vae_frames(cfg, &video, &g2)?)
+        } else {
+            None
+        };
+        drop(video);
         let hidden = hidden.ok_or_else(|| msg("the DiT's last block was not observed"))?;
         let rows = hidden
             .reshape(vec![hidden.numel() / cfg.hidden_size, cfg.hidden_size])?
@@ -278,6 +287,7 @@ impl UltraFrame {
             audio,
             sample_rate,
             timings: tm,
+            vae_frames,
         })
     }
 
@@ -327,6 +337,49 @@ impl UltraFrame {
                 )
             }
         }
+    }
+
+    /// Video rows on `g` through the pipeline's video VAE, `[0, 1]` frames.
+    fn vae_frames(
+        &self,
+        cfg: &fastvideo_models::h3::config::H3TransformerConfig,
+        video: &CudaTensor,
+        g: &H3Geometry,
+    ) -> Result<Frames> {
+        let lat = unpatchify_rows(video, cfg.in_channels, g.token_grid, cfg.patch_size)?;
+        let mut chunks: Vec<(usize, Vec<f32>, [usize; 4])> = Vec::new();
+        self.pipe
+            .decode_latents(&lat, &mut |offset, f: &CudaTensor| {
+                let s = [f.shape[0], f.shape[1], f.shape[2], f.shape[3]];
+                chunks.push((offset, f.host_cow()?.into_owned(), s));
+                Ok(())
+            })
+            .map_err(|e| msg(e.to_string()))?;
+        let (h, w) = chunks
+            .first()
+            .map(|c| (c.2[2], c.2[3]))
+            .ok_or_else(|| msg("the VAE decoded no frames"))?;
+        let total: usize = chunks.iter().map(|c| c.2[0]).sum();
+        let plane = h * w;
+        let mut data = vec![0f32; 3 * total * plane];
+        for (offset, v, [n, _, _, _]) in &chunks {
+            for k in 0..*n {
+                for c in 0..3 {
+                    let src = &v[(k * 3 + c) * plane..][..plane];
+                    let dst = &mut data[(c * total + offset + k) * plane..][..plane];
+                    for (d, &x) in dst.iter_mut().zip(src) {
+                        *d = (x + 1.0) * 0.5;
+                    }
+                }
+            }
+        }
+        Ok(Frames {
+            c: 3,
+            f: total,
+            h,
+            w,
+            data,
+        })
     }
 
     /// Stage 1's video rows on `g1` → normalized latents upscaled to `g2`,

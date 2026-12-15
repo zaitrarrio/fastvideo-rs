@@ -21,6 +21,7 @@
 //! runs where fastvideo-rs's H3 runs: CUDA, and the CPU host twins its tests
 //! use.
 
+pub mod check;
 pub mod convert;
 pub mod convrot;
 pub mod head;

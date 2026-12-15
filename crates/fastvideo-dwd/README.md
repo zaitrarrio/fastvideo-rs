@@ -58,18 +58,29 @@ fastvideo ultraframe run --tree dwd-tree --text-root MiniMax-H3 \
   --out out-ultraframe
 ```
 
+`--low WxH --high WxH` set the two stages' canvases (default: the pack's
+portrait 2K preset, 768x1344 then 1440x2560). `--device cuda` resolves the device before the load.
+
 `run` writes `video.y4m` and `audio.wav`.
 
 ## Status
 
 - **Checked:** `cargo test -p fastvideo-dwd` on the CPU (head, ConvRot,
-  sigmas, conversion).
-- **Not yet run:**
-  - on a GPU;
-  - on the real weights;
-  - against the pack end to end at full size.
-
-  There is no speed claim.
+  sigmas, conversion, the lazily opened adapter's layer count).
+  `fastvideo ultraframe check --device cuda` holds the head on the device
+  to the host path at the release's width (3.3e-3 on an RTX PRO 6000).
+  `check --dump DIR` holds it to h3-rs's head on a dump that
+  `H3_DWD_DUMP=DIR h3 ultraframe` writes from real rows: pixels 1.6e-3.
+- **Real weights**, on an RTX PRO 6000 Server Edition
+  (`docs/runs/2026-12-15-runpod-pro6000-dwd`): fast mode gives a clean clip
+  with audio at 480×832 → 960×1664 (bf16 DiT, `FASTVIDEO_H3_QUANT=off`). The same
+  scene comes from h3-rs's run. At the 2K default the sm_120 default recipe
+  (an MXFP8 DiT) gives a clean clip at 90.2 GB peak; a bf16 DiT is out of
+  memory there on that 96 GB card. The refiner's FFN runs in row chunks. Not compared
+  with the ComfyUI pack end to end. There is no speed claim beyond that
+  record.
+- `FASTVIDEO_DWD_VAE=1` also decodes stage 2's latents through the base VAE
+  into `vae.y4m`, so the head can be checked against the VAE.
 - **Platforms:** fastvideo-rs's H3 port is CUDA only, and this crate runs
   wherever it does. h3-rs's `h3-dwd` covers that engine's CPU, WebGPU, Metal
   and TPU backends.
