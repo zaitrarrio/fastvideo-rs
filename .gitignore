@@ -24,3 +24,5 @@ source.zip
 
 # go-task checksums
 .task/
+# DWD UltraFrame tiny test fixture (random weights, 2.3 MB)
+!crates/fastvideo-dwd/tests/fixtures/dwd_tiny.safetensors
