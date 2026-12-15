@@ -1251,6 +1251,8 @@ pub struct WanTransformer3D {
     /// Dense self-attention on FP4 tensor cores (FastWan-QAD-1.3B's
     /// SageAttention3 recipe), fixed at load by
     /// [`crate::rt::attn_fp4::wan_dense_scope`]; see [`fp4_dense_at_load`].
+    /// Read only by the CUDA path ([`Self::vsa_for`]).
+    #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
     fp4_dense: bool,
     /// Sol TeaCache block residual. Empty unless `FASTVIDEO_WAN_SOL_CACHE=teacache`.
     sol_tea: std::sync::Arc<std::sync::Mutex<Option<SolTeaRuntime>>>,
