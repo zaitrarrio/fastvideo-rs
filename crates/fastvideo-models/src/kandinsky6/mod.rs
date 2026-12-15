@@ -13,6 +13,7 @@ pub mod config;
 pub mod keys;
 pub mod piflow;
 pub mod plan;
+pub mod rope;
 
 pub use checkpoint::{validate_checkpoint, CheckpointReport, LITE_DISTILL_FILES};
 pub use config::{

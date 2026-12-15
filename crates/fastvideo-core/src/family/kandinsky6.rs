@@ -62,7 +62,7 @@ fn run(
     require_cuda(&options.device)?;
     #[cfg(feature = "cuda-cudarc")]
     {
-        use super::{output_dir, resolve_device, weights_root, DEFAULT_SEED};
+        use super::{collect_png_frames, output_dir, resolve_device, weights_root, DEFAULT_SEED};
         use fastvideo_cudarc::kandinsky6::pipeline::{Kandinsky6Pipeline, Kandinsky6Request};
         use fastvideo_models::kandinsky6::Kandinsky6Preset;
 
@@ -105,12 +105,13 @@ fn run(
         request.image_path = req.first_image().map(std::path::Path::to_path_buf);
         pipe.generate(&request, &output)
             .map_err(|e| FastVideoError::Message(e.to_string()))?;
+        let wav = output.join("audio.wav");
         Ok(Output {
             family: NAME,
             preset: variant.preset,
-            frame_paths: Vec::new(),
+            frame_paths: collect_png_frames(&output),
             mp4: None,
-            wav: None,
+            wav: wav.is_file().then(|| wav.display().to_string()),
         })
     }
     #[cfg(not(feature = "cuda-cudarc"))]

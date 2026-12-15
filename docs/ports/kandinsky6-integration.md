@@ -16,10 +16,22 @@ Port spec: [kandinsky6.md](kandinsky6.md).
   validation + pinned file table.
 - `crates/fastvideo-core/src/family/kandinsky6.rs` — family + variant
   `k6_lite_distill_5s` (T2VA/I2VA).
-- `crates/fastvideo-cudarc/src/kandinsky6/{mod,pipeline}.rs` —
-  pipeline scaffold: validates the bundle and request, exposes the
-  pi-Flow schedule and host step-pair; `generate` refuses with the
-  pending CUDA pieces named (no fabricated output).
+- `crates/fastvideo-cudarc/src/kandinsky6/{mod,pipeline,transformer,text,vae_encode,audio}.rs`
+  — device slice: CrossDiT forward (dense attention, strict
+  key-table diff at load), Qwen2.5-VL last-layer encode with the K6
+  template/crop/padding + CLIP pooled reuse, HunyuanVideo VAE
+  encoder for I2VA (decoder reused from kandinsky5), Diffusers-layout
+  MMAudio VAE + BigVGAN decode wiring; `generate` runs the full
+  pi-Flow loop and writes frame PNGs + `audio.wav`.
+- `crates/fastvideo-models/src/kandinsky6/rope.rs` — 1-D/3-D RoPE
+  cos/sin tables (audio freq scaling, video scale_factor division,
+  explicit temporal positions for the I2VA tail).
+- Additive touches outside the lane dirs:
+  `crates/fastvideo-cudarc/src/mmaudio/vae.rs`
+  `MmAudioVaeDecoder::load_diffusers` (Diffusers `vae.decoder.*`
+  keys, pre-normalized weights, checkpoint mel stats; native loader
+  unchanged), and `crates/fastvideo-core/src/family/kandinsky6.rs`
+  now reports frame paths + wav in `Output` for mp4 muxing.
 - `docs/ports/kandinsky6.md`, this manifest.
 - `lab/gold/kandinsky6-lite-distill-5s.toml`,
   `lab/cells/oracle-kandinsky6-lite-distill.toml` — honest pending
@@ -178,25 +190,30 @@ CC BY-NC, comparison/research use only.
   weights sha256, host tests, Diffusers oracle T2VA, ours T2VA,
   ours I2VA, ffprobe/frames/audio-sync checks; `metrics.json`
   updated per case, incremental outputs, ~well inside 2h.
-- **Expected today**: cases 00–03 pass (oracle generates real
-  video+audio); 04/05 fail with the scaffold's named pending-CUDA
-  error until the device pieces land — that failure is the honest
-  state, recorded in metrics, not masked.
+- **Expected today**: the device slice is landed (host-compiled,
+  tiny-config tests), so cases 00–06 are all expected to run;
+  04/05 have never run on GPU — first-run failures there are the
+  honest state, recorded in metrics, not masked.
 
 ## Remaining for GPU verification (exact)
 
-1. CUDA CrossDiT forward (dense attention; VSA opt-in/lossy later),
-   key diff vs `expected_transformer_tensors` on the real header.
-2. Qwen2.5-VL last-layer encode, K6 template, crop 129, padded mask;
-   CLIP pooled reuse from kandinsky5.
-3. HunyuanVideo VAE encode (I2VA) + decode reuse; MMAudio VAE +
-   BigVGAN Diffusers-layout key remap and decode.
-4. T2VA + I2VA real-weight generation at 480x864x121, 10 steps,
+Device slice landed host-side; all of the following still need the
+serial GPU slot. Stage the exact file table above (26,644,072,108 B
+of weights + configs/tokenizers + `assets/i2va_input.jpg`) to
+`gs://gia-os-509918-fastvideo-weights/weights/kandinsky6-lite-distill/`.
+
+1. Key diff vs `expected_transformer_tensors` on the real header
+   (the loader now enforces it and names the first differences),
+   plus Qwen/CLIP/VAE/audio key layouts on the real bundle.
+2. T2VA + I2VA real-weight generation at 480x864x121, 10 steps,
    guidance 1.0; ffprobe (121 frames, 24 fps, 44.1 kHz audio),
    viewed frames, audio-sync (stream duration delta ≤ 1 frame).
-5. Oracle parity vs Diffusers (same prompt/seed; note RNG differs —
-   inject latents for bit-level comparison), pi-Flow step parity.
-6. Gold measurements: load/denoise/decode timings, peak VRAM,
+3. Oracle parity vs Diffusers (same prompt/seed; note RNG differs —
+   inject latents for bit-level comparison), pi-Flow step parity,
+   and the norm-eps / padding-trim / audio-weight-normalization
+   check items named in docs/ports/kandinsky6.md.
+4. Gold measurements: load/denoise/decode timings, peak VRAM,
    p50 latency on RTX PRO 6000; fill gold gaps from those runs only.
-7. Audio VAE provenance tensor comparison (above) + license decision
-   before any serving.
+5. Audio VAE provenance tensor comparison (above) + license decision
+   before any serving. Until then `audio_vae/` + `vocoder/` are
+   treated as CC BY-NC 4.0 and no commercial claim is made.

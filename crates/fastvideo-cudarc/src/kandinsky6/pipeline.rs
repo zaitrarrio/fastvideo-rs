@@ -1,22 +1,41 @@
-//! Kandinsky 6 Lite pi-Flow pipeline scaffold.
+//! Kandinsky 6 Lite pi-Flow pipeline: Qwen2.5-VL + CLIP pooled →
+//! CrossDiT pi-Flow denoise (10 steps, guidance 1.0) → HunyuanVideo
+//! VAE video decode + MMAudio VAE/BigVGAN audio decode. I2VA encodes
+//! the reference image with the Hunyuan VAE encoder and rides it as
+//! the masked tail frame. Spec: docs/ports/kandinsky6.md.
 //!
-//! Host-complete, device-pending: checkpoint validation, request
-//! planning and the pi-Flow scheduler are real; the CUDA CrossDiT
-//! forward, Qwen2.5-VL last-layer text encode with the K6 template,
-//! HunyuanVideo VAE encode (I2VA reference frame), and the
-//! Diffusers-layout MMAudio VAE / BigVGAN decode are the GKE-lane
-//! pieces named in `generate`'s error and in
-//! docs/ports/kandinsky6-integration.md. Nothing here fabricates
-//! frames or audio.
+//! Host/device split: latents and the pi-Flow policy live on the host
+//! (f32, `fastvideo_models::kandinsky6::piflow`); each step packs the
+//! visual conditioning, runs one CrossDiT forward on device, and
+//! steps both schedulers. Outputs are `frame_%05d.png` plus
+//! `audio.wav` (mono 44.1 kHz) in the output dir; the family layer
+//! muxes mp4 from those when asked.
+//!
+//! License: the audio VAE/vocoder weights' provenance is unresolved
+//! and treated as CC BY-NC 4.0 — no commercial-serving claim
+//! (docs/ports/kandinsky6-integration.md).
 
 use std::path::{Path, PathBuf};
 
+use fastvideo_models::kandinsky6::plan::{
+    pack_visual_cond, visual_rope_temporal_positions, visual_token_type_ids,
+};
 use fastvideo_models::kandinsky6::{
     validate_checkpoint, CheckpointReport, Kandinsky6Preset, Kandinsky6RequestPlan, LatentGeometry,
     PiflowScheduler,
 };
+use rand::SeedableRng;
+use rand_distr::{Distribution, StandardNormal};
 
-use crate::wan::pipeline::{PipelineError, Result};
+use crate::kandinsky5::{HunyuanVideo16Vae, HunyuanVideo16VaeConfig};
+use crate::rt::tensor::CudaTensor;
+use crate::rt::weights::WeightMap;
+use crate::wan::pipeline::{frames_to_rgb8, write_wav, PipelineError, Result};
+
+use super::audio::Kandinsky6AudioDecoder;
+use super::text;
+use super::transformer::{CrossDiTInput, Kandinsky6Transformer};
+use super::vae_encode::HunyuanVideo16VaeEncoder;
 
 fn msg(s: impl Into<String>) -> PipelineError {
     PipelineError::Message(s.into())
@@ -108,7 +127,7 @@ impl Kandinsky6Pipeline {
         Ok(sched)
     }
 
-    pub fn generate(&self, request: &Kandinsky6Request, _out_dir: &Path) -> Result<()> {
+    pub fn generate(&self, request: &Kandinsky6Request, out_dir: &Path) -> Result<()> {
         let geometry = request.validate()?;
         if !self.report.weights_complete() {
             return Err(msg(format!(
@@ -118,32 +137,226 @@ impl Kandinsky6Pipeline {
                 self.report.size_mismatches.join(", ")
             )));
         }
-        Err(msg(format!(
-            "Kandinsky 6 Lite pi-Flow: CUDA generation not yet wired in this lane \
-             (geometry validated: {} latent frames {}x{}, audio length {}). \
-             Pending device pieces: CrossDiT forward (32 fused blocks, dense attention), \
-             Qwen2.5-VL last-layer encode with the K6 template/crop {}, CLIP pooled, \
-             HunyuanVideo VAE decode{} and Diffusers-layout MMAudio VAE + BigVGAN decode. \
-             Host pi-Flow scheduler, key layout and checkpoint validation are in \
-             fastvideo-models::kandinsky6; see docs/ports/kandinsky6-integration.md.",
+        let cfg = self.preset.transformer_config();
+        let vae_cfg = HunyuanVideo16VaeConfig::default_hunyuan();
+        let (lf, lh, lw) = (
             geometry.latent_frames,
             geometry.latent_height,
             geometry.latent_width,
-            geometry.audio_length,
-            fastvideo_models::kandinsky6::plan::QWEN_CROP_START,
-            if request.image_path.is_some() {
-                ", HunyuanVideo VAE encode for the I2VA reference frame,"
-            } else {
-                ""
+        );
+        let channels = cfg.in_visual_dim;
+        let mut rng = rand::rngs::StdRng::seed_from_u64(request.seed);
+
+        // 1. Text conditioning (Qwen streamed layer-by-layer, then dropped).
+        let cond =
+            text::encode_prompt(&self.root, &request.prompt).map_err(|e| msg(e.to_string()))?;
+
+        // 2. I2VA reference frame: VAE-encode (posterior sample, drawn
+        //    before the latent noise as upstream's generator order),
+        //    scaled by the VAE scaling factor, channel-last tail.
+        let reference_tail: Option<Vec<f32>> = match &request.image_path {
+            Some(path) => {
+                let pixels = load_reference_image(path, request.height, request.width)?;
+                let vae_map =
+                    WeightMap::open(&self.root.join("vae")).map_err(|e| msg(e.to_string()))?;
+                let encoder = HunyuanVideo16VaeEncoder::load(&vae_map, vae_cfg.clone())
+                    .map_err(|e| msg(e.to_string()))?;
+                let z = encoder
+                    .encode_sample(&pixels, &mut rng)
+                    .map_err(|e| msg(e.to_string()))?;
+                // [1,C,1,lh,lw] -> channel-last [lh,lw,C], scaled.
+                let host = z.host_cow()?;
+                let plane = lh * lw;
+                if z.shape != [1, channels, 1, lh, lw] {
+                    return Err(msg(format!(
+                        "k6 i2va: encoded reference {:?} want [1,{channels},1,{lh},{lw}]",
+                        z.shape
+                    )));
+                }
+                let mut tail = vec![0f32; plane * channels];
+                for c in 0..channels {
+                    for i in 0..plane {
+                        tail[i * channels + c] = host[c * plane + i] * vae_cfg.scaling_factor;
+                    }
+                }
+                Some(tail)
             }
-        )))
+            None => None,
+        };
+
+        // 3. Initial latents (unit normal; pi-Flow sigma_0 = 1). The
+        //    tail frame is part of the stepped sample upstream and is
+        //    reset to the clean reference before every DiT call.
+        let dit_frames = geometry.dit_latent_frames;
+        let mut video_latents: Vec<f32> = (0..dit_frames * lh * lw * channels)
+            .map(|_| StandardNormal.sample(&mut rng))
+            .collect();
+        if let Some(tail) = &reference_tail {
+            let frame = lh * lw * channels;
+            video_latents[lf * frame..].copy_from_slice(tail);
+        }
+        let mut audio_latents: Vec<f32> = (0..geometry.audio_length * cfg.in_audio_dim)
+            .map(|_| StandardNormal.sample(&mut rng))
+            .collect();
+
+        // 4. Denoise.
+        let dit_map =
+            WeightMap::open(&self.root.join("transformer")).map_err(|e| msg(e.to_string()))?;
+        let dit =
+            Kandinsky6Transformer::load(cfg.clone(), &dit_map).map_err(|e| msg(e.to_string()))?;
+        let mut video_sched = self.schedule(request.num_steps)?;
+        let mut audio_sched = self.schedule(request.num_steps)?;
+        let timesteps = video_sched.timesteps().to_vec();
+        let token_type_ids = visual_token_type_ids(lf, reference_tail.is_some());
+        let temporal_positions = visual_rope_temporal_positions(lf, reference_tail.is_some());
+        for &t in &timesteps {
+            let frame = lh * lw * channels;
+            let packed = pack_visual_cond(
+                &video_latents[..lf * frame],
+                reference_tail.as_deref(),
+                lf,
+                lh,
+                lw,
+                channels,
+            )
+            .map_err(msg)?;
+            let visual = CudaTensor::from_vec(
+                packed,
+                vec![1, dit_frames, lh, lw, cfg.visual_embed_in_dim()],
+            )?
+            .to_device()?;
+            let audio = CudaTensor::from_vec(
+                audio_latents.clone(),
+                vec![1, geometry.audio_length, cfg.in_audio_dim],
+            )?
+            .to_device()?;
+            let (video_pred, audio_pred) = dit
+                .forward(&CrossDiTInput {
+                    visual: &visual,
+                    audio: &audio,
+                    text: &cond.qwen,
+                    text_attend: Some(&cond.qwen_attend),
+                    pooled: &cond.clip_pooled,
+                    timestep: t,
+                    visual_temporal_positions: Some(&temporal_positions),
+                    visual_token_type_ids: Some(&token_type_ids),
+                })
+                .map_err(|e| msg(e.to_string()))?;
+            let (next_video, next_audio) = piflow_step_pair(
+                &mut video_sched,
+                &mut audio_sched,
+                &video_pred.host_cow()?,
+                &video_latents,
+                &[dit_frames, lh, lw, channels],
+                &audio_pred.host_cow()?,
+                &audio_latents,
+                &[geometry.audio_length, cfg.in_audio_dim],
+            )?;
+            video_latents = next_video;
+            audio_latents = next_audio;
+        }
+        drop(dit);
+
+        // 5. Decode video (drop the tail frame first).
+        let frame = lh * lw * channels;
+        let main = &video_latents[..lf * frame];
+        let mut cthw = vec![0f32; channels * lf * lh * lw];
+        for ti in 0..lf {
+            for yi in 0..lh {
+                for xi in 0..lw {
+                    for c in 0..channels {
+                        let src = ((ti * lh + yi) * lw + xi) * channels + c;
+                        let dst = c * (lf * lh * lw) + ti * (lh * lw) + yi * lw + xi;
+                        cthw[dst] = main[src];
+                    }
+                }
+            }
+        }
+        let vae_map = WeightMap::open(&self.root.join("vae")).map_err(|e| msg(e.to_string()))?;
+        let vae =
+            HunyuanVideo16Vae::load(&vae_map, vae_cfg.clone()).map_err(|e| msg(e.to_string()))?;
+        let latents = CudaTensor::from_vec(cthw, vec![1, channels, lf, lh, lw])?.to_device()?;
+        let scaled = latents.try_mul_scalar(1.0 / vae.scaling_factor())?;
+        let pixels = vae.decode(&scaled).map_err(|e| msg(e.to_string()))?;
+        let [_, _, tf, hf, wf] = match pixels.shape[..] {
+            [1, 3, tf, hf, wf] => [1, 3, tf, hf, wf],
+            _ => {
+                return Err(msg(format!(
+                    "k6 decode shape {:?} want [1,3,T,H,W]",
+                    pixels.shape
+                )))
+            }
+        };
+        let by_frame = pixels.reshape(vec![tf, 3, hf, wf])?;
+        let rgb = frames_to_rgb8(&by_frame)?;
+        std::fs::create_dir_all(out_dir).map_err(|e| msg(e.to_string()))?;
+        for i in 0..tf {
+            let path = out_dir.join(format!("frame_{i:05}.png"));
+            let off = i * 3 * hf * wf;
+            image::save_buffer(
+                &path,
+                &rgb[off..off + 3 * hf * wf],
+                wf as u32,
+                hf as u32,
+                image::ColorType::Rgb8,
+            )
+            .map_err(|e| msg(e.to_string()))?;
+        }
+        drop(vae);
+
+        // 6. Decode audio to a mono 44.1 kHz wav.
+        let audio_decoder =
+            Kandinsky6AudioDecoder::load(&self.root).map_err(|e| msg(e.to_string()))?;
+        let audio_tensor = CudaTensor::from_vec(
+            audio_latents,
+            vec![1, geometry.audio_length, cfg.in_audio_dim],
+        )?
+        .to_device()?;
+        let wave = audio_decoder
+            .decode(&audio_tensor)
+            .map_err(|e| msg(e.to_string()))?;
+        let samples = wave.host_cow()?;
+        write_wav(
+            &out_dir.join("audio.wav"),
+            &samples,
+            1,
+            audio_decoder.sample_rate() as u32,
+        )?;
+        Ok(())
     }
+}
+
+/// Load a reference image, resize-to-cover + center-crop to
+/// `height x width` (Diffusers `VideoProcessor.preprocess` with
+/// `resize_mode="crop"`), normalize to [-1, 1], as `[1,3,1,H,W]`.
+fn load_reference_image(path: &Path, height: usize, width: usize) -> Result<CudaTensor> {
+    let img = image::open(path)
+        .map_err(|e| msg(format!("k6 i2va: {}: {e}", path.display())))?
+        .to_rgb8();
+    let (iw, ih) = (img.width() as f64, img.height() as f64);
+    let scale = (width as f64 / iw).max(height as f64 / ih);
+    let (rw, rh) = (
+        (iw * scale).round().max(width as f64) as u32,
+        (ih * scale).round().max(height as f64) as u32,
+    );
+    let resized = image::imageops::resize(&img, rw, rh, image::imageops::FilterType::Triangle);
+    let x0 = (rw - width as u32) / 2;
+    let y0 = (rh - height as u32) / 2;
+    let cropped =
+        image::imageops::crop_imm(&resized, x0, y0, width as u32, height as u32).to_image();
+    let mut data = vec![0f32; 3 * height * width];
+    for (x, y, px) in cropped.enumerate_pixels() {
+        for c in 0..3 {
+            data[c * height * width + y as usize * width + x as usize] = px[c] as f32 / 127.5 - 1.0;
+        }
+    }
+    Ok(CudaTensor::from_vec(data, vec![1, 3, 1, height, width])?.to_device()?)
 }
 
 /// Step the video and audio pi-Flow schedulers together over flat
 /// channel-last latents — the host denoise update the CUDA pipeline
-/// will call per DiT evaluation (and the oracle comparison point
-/// against Diffusers `PiflowScheduler.step`).
+/// calls per DiT evaluation (and the oracle comparison point against
+/// Diffusers `PiflowScheduler.step`).
 #[allow(clippy::too_many_arguments)]
 pub fn piflow_step_pair(
     video_sched: &mut PiflowScheduler,

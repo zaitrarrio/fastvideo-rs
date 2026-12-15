@@ -292,3 +292,38 @@ mod tests {
         assert!(p.ends_with("<|im_start|>user\na cat<|im_end|>"));
     }
 }
+
+/// Tokenize the templated prompt padded to the fixed K6 length
+/// (`MAX_SEQUENCE_LENGTH + QWEN_CROP_START`), right-padded, with the
+/// boolean attention mask. Mirrors the Diffusers processor call
+/// (`padding="max_length"`, truncation at the same total).
+pub fn tokenize_qwen_k6(
+    root: &std::path::Path,
+    prompt: &str,
+) -> Result<(Vec<u32>, Vec<bool>), String> {
+    let path = root.join("tokenizer").join("tokenizer.json");
+    let tokenizer =
+        tokenizers::Tokenizer::from_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let body = format_qwen_prompt(prompt);
+    let encoding = tokenizer
+        .encode(body.as_str(), true)
+        .map_err(|e| format!("k6 qwen tokenize: {e}"))?;
+    let total = MAX_SEQUENCE_LENGTH + QWEN_CROP_START;
+    let mut ids = encoding.get_ids().to_vec();
+    if ids.len() > total {
+        ids.truncate(total);
+    }
+    let valid = ids.len();
+    if valid <= QWEN_CROP_START {
+        return Err(format!(
+            "k6 qwen: templated prompt tokenized to {valid} tokens, \
+             at or below the {QWEN_CROP_START}-token template crop; \
+             tokenizer/template mismatch"
+        ));
+    }
+    let pad_id = tokenizer.get_padding().map(|p| p.pad_id).unwrap_or(0);
+    ids.resize(total, pad_id);
+    let mut attend = vec![false; total];
+    attend[..valid].fill(true);
+    Ok((ids, attend))
+}

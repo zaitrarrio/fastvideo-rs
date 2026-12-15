@@ -115,6 +115,40 @@ impl Kandinsky6TransformerConfig {
         }
     }
 
+    /// Tiny CrossDiT for host unit tests: same flag set and pi-Flow
+    /// grid widening as Lite distilled, small widths. Video heads
+    /// 32/16=2, audio heads 16/16=1.
+    pub fn tiny() -> Self {
+        Self {
+            in_visual_dim: 4,
+            out_visual_dim: 40,
+            in_text_dim: 16,
+            in_text_dim2: 8,
+            time_dim: 16,
+            patch_size: [1, 2, 2],
+            model_dim: 32,
+            ff_dim: 64,
+            num_text_blocks: 1,
+            num_visual_blocks: 2,
+            axes_dims: [4, 4, 8],
+            visual_cond: true,
+            in_audio_dim: 4,
+            out_audio_dim: 40,
+            model_dim_a: 16,
+            time_dim_a: 16,
+            ff_dim_a: 32,
+            axes_dims_a: [4, 4, 8],
+            audio_freqs_scaling: 0.144,
+            scale_factor: [1.0, 2.0, 2.0],
+            text_token_padding: true,
+            ca_rope: true,
+            cross_gates: true,
+            fix_modulation: true,
+            visual_token_type_num_embeddings: 2,
+            is_multimodal: true,
+        }
+    }
+
     pub fn head_dim(&self) -> usize {
         self.axes_dims.iter().sum()
     }

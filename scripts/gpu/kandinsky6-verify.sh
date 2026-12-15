@@ -116,6 +116,8 @@ case_host_tests() {
   CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" cargo test --release \
     -p fastvideo-models kandinsky6
   CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" cargo test --release \
+    -p fastvideo-cudarc kandinsky6
+  CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" cargo test --release \
     -p fastvideo-core family::tests
 }
 run_case 02-host-tests "$OUT/02-host-tests.log" case_host_tests

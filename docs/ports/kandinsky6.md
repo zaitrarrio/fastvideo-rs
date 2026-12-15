@@ -109,14 +109,18 @@ to Diffusers v0.43.0 including the f32 raw-time walk).
 - Video: HunyuanVideo VAE (`AutoencoderKLHunyuanVideo`, 16ch,
   spatial 8x, temporal 4x, scaling 0.476986) — the classic
   HunyuanVideo VAE the Kandinsky 5 port already decodes with
-  (`HunyuanVideo16Vae`); its encoder half is still missing for I2VA.
+  (`HunyuanVideo16Vae`); the encoder half
+  (`kandinsky6::vae_encode`, posterior sample + `quant_conv`) is
+  implemented for I2VA.
 - Audio: latents / 0.417 → `MMAudioVAE` decoder → 128-band mel →
   `MMAudioVocoder` (BigVGAN-style, upsample rates 8,4,2,2,2,2,
   initial channel 1536) → 44.1 kHz waveform. Latent hop 1024
   samples; audio length `ceil(frames/fps * 44100 / 1024)` = 218 for
-  121 frames at 24 fps. The existing MMAudio port loads the *native*
-  `hkchengrex/MMAudio` layout; the Diffusers-layout key remap for
-  `audio_vae/` + `vocoder/` is a GKE-lane piece.
+  121 frames at 24 fps. Diffusers-layout wiring reuses the MMAudio
+  port: `MmAudioVaeDecoder::load_diffusers` (`vae.decoder.*` keys,
+  weights already magnitude-normalized at export — not re-normalized,
+  `data_mean`/`data_std` from the checkpoint) and `BigVgan::load`
+  unchanged (plain conv weights, same key names).
 
 ## Port status (this lane)
 
@@ -125,12 +129,17 @@ to Diffusers v0.43.0 including the f32 raw-time walk).
 | Spec (this file) + integration manifest | landed |
 | `fastvideo-models::kandinsky6` config / pi-Flow / plan / keys / checkpoint validation | landed, host tests |
 | Registry (`kandinsky6` family, preset, Hub id) | landed |
-| cudarc pipeline scaffold (validate + plan; generate refuses with named pending pieces) | landed |
-| CUDA CrossDiT forward | **pending (GKE lane)** |
-| Qwen last-layer + K6 template encode; CLIP pooled reuse | pending (CLIP exists via kandinsky5) |
-| HunyuanVideo VAE decode reuse / encode for I2VA | decode exists via kandinsky5; encode pending |
-| MMAudio VAE + BigVGAN Diffusers-layout decode | pending key remap (native-layout port exists) |
-| Real-weight T2VA/I2VA + oracle parity + gold measurements | pending GKE (`scripts/gpu/kandinsky6-verify.sh`) |
+| cudarc pipeline (validate + plan + generate: frames PNG + audio.wav) | landed |
+| CUDA CrossDiT forward (dense attention, strict key-table diff at load) | landed, tiny-config host tests |
+| Qwen last-layer + K6 template/crop/padding encode; CLIP pooled reuse | landed |
+| HunyuanVideo VAE decode reuse / encode for I2VA | landed (decode via kandinsky5) |
+| MMAudio VAE + BigVGAN Diffusers-layout decode | landed (MMAudio port reuse) |
+| Real-weight T2VA/I2VA + oracle parity + gold measurements | **pending GKE** (`scripts/gpu/kandinsky6-verify.sh`) |
 
-Nothing here is verified on GPU yet; tiny/synthetic forwards are not
-claimed as completion.
+Device slice is host-compiled and tiny-config tested only; nothing
+here is verified on GPU yet, and tiny/synthetic forwards are not
+claimed as completion. Known oracle-parity check items for the GKE
+run: LayerNorm eps (1e-5, PyTorch default) and q/k RMSNorm eps
+(1e-6) vs the Diffusers modules, Qwen key layout
+(`model.language_model.*` probed, `model.*` fallback), text-padding
+trim equivalence, and the audio VAE pre-normalized-weight reading.
