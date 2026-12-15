@@ -1616,6 +1616,18 @@ pub struct GenCanvas {
     pub regen: bool,
 }
 
+/// Frames a finished clip must deliver for a geometry of `geometry_frames`.
+/// Regen-2K decodes the padded 124-frame geometry but drops the padded tail,
+/// delivering [`fastvideo_models::h3::regen::OUTPUT_FRAMES`] (121) by design;
+/// every other H3 case delivers its full geometry (124 for the 5 s clip).
+fn delivered_frames(regen: bool, geometry_frames: usize) -> usize {
+    if regen {
+        fastvideo_models::h3::regen::OUTPUT_FRAMES
+    } else {
+        geometry_frames
+    }
+}
+
 impl GenCanvas {
     /// The request, validated against the model's canvas and duration rules
     /// (`H3Geometry::checked`).
@@ -2117,11 +2129,12 @@ fn gen(
                 json!({"expected": "hit (or disabled)"}),
             )?;
                 }
+                let expected_frames = delivered_frames(canvas.regen, out.geometry.num_frames);
                 report.check(
                     ck("frames"),
-                    out.frames == out.geometry.num_frames,
+                    out.frames == expected_frames,
                     json!({"decoded": out.frames}),
-                    json!({"expected": out.geometry.num_frames}),
+                    json!({"expected": expected_frames}),
                 )?;
                 // A finite, non-constant picture: the cheapest statement that the clip is not garbage.
                 let probe = out
@@ -2466,4 +2479,22 @@ fn i2v_text_parity(
         values,
         json!({"differing_elements": 0}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::delivered_frames;
+    use fastvideo_models::h3::regen::{DRAFT_PADDED_FRAMES, OUTPUT_FRAMES};
+
+    #[test]
+    fn regen_delivers_121_of_the_padded_124() {
+        assert_eq!(OUTPUT_FRAMES, 121);
+        assert_eq!(delivered_frames(true, DRAFT_PADDED_FRAMES), 121);
+    }
+
+    #[test]
+    fn other_cases_deliver_the_full_geometry() {
+        assert_eq!(delivered_frames(false, 124), 124);
+        assert_eq!(delivered_frames(false, 243), 243);
+    }
 }
