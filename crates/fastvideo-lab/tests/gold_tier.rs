@@ -227,7 +227,22 @@ fn gold_plan(lab: &Lab) -> (TreeSources, WeightsPlan) {
 // Emptied 2026-12-14: history-forcing-1.3b-safetensors (publish-dir of
 // convert-history-forcing.py's output) and fasth3-omni-8step-v1 (its
 // main-20261112 manifest, the Hub's 53e0d26 by SHA-256) are in weights-r2.tsv.
-const PENDING_R2: &[(&str, usize, &str)] = &[];
+// Pika H3 Flex adapters (2026-12-15): recorded in weights-manifest.tsv +
+// weights-sha256.tsv (adapter SHA-256 verified on GKE staging), R2
+// publication not approved yet; each tree's one gold arm skips until the
+// weights-r2.tsv rows land.
+const PENDING_R2: &[(&str, usize, &str)] = &[
+    (
+        "pika-h3-flex/fl2va",
+        1,
+        "Pika H3 Flex FL2VA adapter; R2 publication pending approval",
+    ),
+    (
+        "pika-h3-flex/ref2va",
+        1,
+        "Pika H3 Flex Ref2VA adapter; R2 publication pending approval",
+    ),
+];
 
 #[test]
 fn every_gold_arm_reads_trees_on_the_volume_or_in_r2() {
@@ -269,7 +284,7 @@ fn every_gold_arm_reads_trees_on_the_volume_or_in_r2() {
         PENDING_R2.iter().map(|(_, n, _)| n).sum::<usize>(),
         "{pending:?}"
     );
-    assert_eq!(plan.arms.len(), 41, "every gold variant runs");
+    assert_eq!(plan.arms.len(), 43, "every gold variant runs");
     // The R2-only arms the volume tier skipped now fetch (ADR-0023 §3). Since
     // the 2026-11-24 fill (docs/ops/runpod-volumes.md §0b) the H3 arms
     // (fasth3-8step-dense, vdn-h3, h3-larry-turbo, fasth3-trim-nvfp4) read

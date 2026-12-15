@@ -1566,7 +1566,14 @@ weights = "${weights}/h3-base"
 # per variant: FL2VA (T2VA/I2VA/L2VA/FL2VA) and Ref2VA. Untiered pending
 # the GKE gold runs; the coordinator decides tiers at integration.
 # Licence: MiniMax H3 Community License, territory excludes US/EU/UK/
-# South Korea (docs/ports/pika-integration.md).
+# South Korea; royalty-free commercial use in-territory up to $20M/yr,
+# "MiniMax H3" display in commercial UI, no improving another AI model
+# with outputs/weights, hosted generation needs safeguards + a
+# violation-report mechanism (docs/ports/pika-integration.md). No
+# variant-level licence schema exists yet (family.licence only), so this
+# comment + the catalog/gold records carry it; schema is a follow-up.
+# Adapter trees pika-h3-flex/{fl2va,ref2va} are PENDING_R2: recorded in
+# weights-manifest.tsv + weights-sha256.tsv, R2 publication not approved.
 [[variants]]
 id = "pika-h3-flex"
 served_names = ["pika-flex"]

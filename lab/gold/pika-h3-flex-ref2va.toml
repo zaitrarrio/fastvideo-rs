@@ -17,7 +17,7 @@ profile = "h3/pika_h3_flex_ref2va_dense"
 gpu = "RTX PRO 6000 Blackwell"
 sm = 120
 vram_gib = 96
-offer = "GKE g4-standard-48 (1x RTX PRO 6000 96GB), us-central1 spot; gold run pending budget approval"
+offer = "GKE g4-standard-48 (1x RTX PRO 6000 96GB), us-central1 spot; GPU-verified 2026-12-15, gold run pending"
 
 [workload]
 width = 1344
@@ -26,7 +26,7 @@ frames = 124
 fps = 24
 steps = 6
 prompt_set = "scripts/gpu/prompts-eval.json (the five gate prompts)"
-note = "No gold run yet: host-side port landed 2026-12-14, GPU verification pending on GKE. Ref2VA at the 768p 16:9 bucket; the gold cell prompt is text-only, reference conditioning is checked by the GKE task matrix, not this cell. The reference repository's runs (h3-rs pika-flex, its own binary) are not fastvideo-rs numbers and none is copied here."
+note = "GPU-verified 2026-12-15 on GKE RTX PRO 6000 (Ref2VA 768p 5s 1635s, 1344x768 124f 24fps AAC 32kHz stereo, frames viewed coherent; peak sampled 71455 MiB for the job) but no gold run, so every number below stays a gap. Perf note: 1635s is ~19x the FL2VA 87s case - ref trunk / branch path perf follow-up. Oracle not run (exclusion). Ref2VA at the 768p 16:9 bucket. The reference repository's runs (h3-rs pika-flex, its own binary) are not fastvideo-rs numbers and none is copied here."
 
 [latency]
 
@@ -43,7 +43,7 @@ note = "The recipe (adapter, ladder, buckets, tasks) and where each semantic cam
 
 [[gap]]
 field = "latency.p50_s"
-why = "no gold run of this variant yet (GPU verification pending on GKE)"
+why = "no gold run of this variant yet (GPU cases verified 2026-12-15 are not a gold run)"
 
 [[gap]]
 field = "latency.min_s"
@@ -79,7 +79,7 @@ why = "a clip, not a stream"
 
 [[gap]]
 field = "quality.psnr_vs_upstream_min_db"
-why = "no measurement against the release's PyTorch run yet; the GKE checklist (docs/ports/pika-integration.md) names the oracle comparison"
+why = "no oracle measurement yet (exclusion); the checklist in docs/ports/pika-integration.md names the comparison"
 
 [[gap]]
 field = "quality.lpips_vs_upstream_max"
