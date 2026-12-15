@@ -832,7 +832,113 @@ pub fn permute_strides(in_shape: &[usize], perm: &[usize]) -> (Vec<usize>, Vec<u
     (out_shape, mapped)
 }
 
-/// N-D permute (rank ≤ 6) of a contiguous buffer.
+/// One `gather_nd` launch of a [`permute_plan`]: a contiguous buffer read as
+/// `in_shape` and written permuted by `perm` (rank ≤ 6, the kernel's limit).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PermuteStep {
+    pub in_shape: Vec<usize>,
+    pub perm: Vec<usize>,
+}
+
+impl PermuteStep {
+    pub fn out_shape(&self) -> Vec<usize> {
+        self.perm.iter().map(|&p| self.in_shape[p]).collect()
+    }
+}
+
+/// Plan a permute of any rank as `gather_nd` steps (each rank ≤ 6).
+///
+/// Singleton axes are dropped and output axes that are consecutive input
+/// axes merge into one axis, which collapses the patchify/unpatchify
+/// permutes models actually use (e.g. Matrix-Game 3.0's rank-7
+/// `[1, 48, 15, 22, 2, 40, 2] → [0, 2, 3, 5, 1, 4, 6]`) to a single
+/// rank-5 gather. A permute that still exceeds rank 6 after collapsing is
+/// decomposed into adjacent-axis swaps, each a rank-4 gather
+/// (`[outer, x, y, inner] → [outer, y, x, inner]`); that path costs one
+/// pass per inversion and exists for correctness, not speed. `perm` must
+/// be a permutation of `0..in_shape.len()` (callers validate). The plan is
+/// never empty: an all-singleton/scalar input plans a rank-1 copy.
+pub fn permute_plan(in_shape: &[usize], perm: &[usize]) -> Vec<PermuteStep> {
+    // Drop singleton input axes; `remap` is old axis -> kept axis.
+    let mut remap = vec![usize::MAX; in_shape.len()];
+    let mut kept = 0usize;
+    for (axis, &size) in in_shape.iter().enumerate() {
+        if size != 1 {
+            remap[axis] = kept;
+            kept += 1;
+        }
+    }
+    if kept == 0 {
+        return vec![PermuteStep {
+            in_shape: vec![1],
+            perm: vec![0],
+        }];
+    }
+    // Group output axes that are consecutive kept input axes. A group is a
+    // contiguous segment of the input: (first kept axis, axis count, size).
+    let mut groups: Vec<(usize, usize, usize)> = Vec::new();
+    for &axis in perm {
+        if in_shape[axis] == 1 {
+            continue;
+        }
+        let k = remap[axis];
+        match groups.last_mut() {
+            Some((first, len, size)) if k == *first + *len => {
+                *len += 1;
+                *size *= in_shape[axis];
+            }
+            _ => groups.push((k, 1, in_shape[axis])),
+        }
+    }
+    // Collapsed input axes are the groups in input order; the collapsed
+    // perm lists them in output order.
+    let mut by_input: Vec<&(usize, usize, usize)> = groups.iter().collect();
+    by_input.sort_by_key(|g| g.0);
+    let collapsed_in: Vec<usize> = by_input.iter().map(|g| g.2).collect();
+    let mut segment = vec![usize::MAX; kept];
+    for (i, g) in by_input.iter().enumerate() {
+        segment[g.0] = i;
+    }
+    let collapsed_perm: Vec<usize> = groups.iter().map(|g| segment[g.0]).collect();
+    if groups.len() <= 6 {
+        return vec![PermuteStep {
+            in_shape: collapsed_in,
+            perm: collapsed_perm,
+        }];
+    }
+    // Adjacent-swap decomposition: bubble each wanted axis into place.
+    let rank = collapsed_in.len();
+    let mut cur_shape = collapsed_in;
+    let mut order: Vec<usize> = (0..rank).collect();
+    let mut steps = Vec::new();
+    for i in 0..rank {
+        let mut j = order
+            .iter()
+            .position(|&a| a == collapsed_perm[i])
+            .expect("collapsed perm is a permutation");
+        while j > i {
+            let outer: usize = cur_shape[..j - 1].iter().product();
+            let inner: usize = cur_shape[j + 1..].iter().product();
+            steps.push(PermuteStep {
+                in_shape: vec![outer, cur_shape[j - 1], cur_shape[j], inner],
+                perm: vec![0, 2, 1, 3],
+            });
+            cur_shape.swap(j - 1, j);
+            order.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+    if steps.is_empty() {
+        // Identity at rank > 6: still owes the caller a fresh buffer.
+        steps.push(PermuteStep {
+            in_shape: vec![cur_shape.iter().product()],
+            perm: vec![0],
+        });
+    }
+    steps
+}
+
+/// N-D permute of a contiguous buffer, any rank (see [`permute_plan`]).
 #[cfg(feature = "cuda")]
 pub fn gather_nd_device(
     src: &CudaSlice<f32>,
@@ -840,24 +946,100 @@ pub fn gather_nd_device(
     perm: &[usize],
 ) -> Result<CudaSlice<f32>> {
     let rank = in_shape.len();
+    let mut seen = vec![false; rank];
+    let valid = perm.len() == rank
+        && perm
+            .iter()
+            .all(|&p| p < rank && !std::mem::replace(&mut seen[p], true));
     check(
         "gather_nd",
-        rank <= 6 && perm.len() == rank && src.len() == in_shape.iter().product::<usize>(),
+        valid && src.len() == in_shape.iter().product::<usize>(),
     )?;
-    let (out_shape, strides) = permute_strides(in_shape, perm);
     let dev = ctx()?;
-    let mut s = [1i64; 6];
-    let mut t = [0i64; 6];
-    for k in 0..rank {
-        s[k] = out_shape[k] as i64;
-        t[k] = strides[k] as i64;
+    let n = src.len() as i64;
+    let mut cur: Option<CudaSlice<f32>> = None;
+    for step in permute_plan(in_shape, perm) {
+        let (out_shape, strides) = permute_strides(&step.in_shape, &step.perm);
+        let mut s = [1i64; 6];
+        let mut t = [0i64; 6];
+        for k in 0..step.in_shape.len() {
+            s[k] = out_shape[k] as i64;
+            t[k] = strides[k] as i64;
+        }
+        let rank_i = step.in_shape.len() as i32;
+        let mut out = alloc(src.len())?;
+        let input = cur.as_ref().unwrap_or(src);
+        launch!(dev.stream, &dev.kernels.gather_nd, cfg_n(src.len());
+            input, &mut out, &n, &rank_i, &s[0], &s[1], &s[2], &s[3], &s[4], &s[5], &t[0], &t[1], &t[2], &t[3], &t[4], &t[5])
+        .map_err(err)?;
+        cur = Some(out);
     }
-    let (n, rank_i) = (src.len() as i64, rank as i32);
-    let mut out = alloc(src.len())?;
-    launch!(dev.stream, &dev.kernels.gather_nd, cfg_n(src.len());
-        src, &mut out, &n, &rank_i, &s[0], &s[1], &s[2], &s[3], &s[4], &s[5], &t[0], &t[1], &t[2], &t[3], &t[4], &t[5])
-    .map_err(err)?;
-    Ok(out)
+    Ok(cur.expect("permute_plan is never empty"))
+}
+
+#[cfg(test)]
+mod permute_plan_tests {
+    use super::{host, permute_plan};
+
+    /// Run the plan on the host twin of the kernel, step by step.
+    fn run_plan(src: &[f32], in_shape: &[usize], perm: &[usize]) -> Vec<f32> {
+        let mut cur = src.to_vec();
+        for step in permute_plan(in_shape, perm) {
+            assert!(step.in_shape.len() <= 6, "step rank: {step:?}");
+            assert_eq!(step.in_shape.iter().product::<usize>(), src.len());
+            cur = host::permute(&cur, &step.in_shape, &step.perm);
+        }
+        cur
+    }
+
+    fn check(in_shape: &[usize], perm: &[usize]) {
+        let n: usize = in_shape.iter().product();
+        let src: Vec<f32> = (0..n).map(|i| i as f32).collect();
+        assert_eq!(
+            run_plan(&src, in_shape, perm),
+            host::permute(&src, in_shape, perm),
+            "shape {in_shape:?} perm {perm:?}"
+        );
+    }
+
+    #[test]
+    fn matrixgame3_patch_fold_is_one_collapsed_gather() {
+        // The exact GKE failure: rank 7, refused as a host fallback.
+        let shape = [1, 48, 15, 22, 2, 40, 2];
+        let perm = [0, 2, 3, 5, 1, 4, 6];
+        let plan = permute_plan(&shape, &perm);
+        assert_eq!(plan.len(), 1, "{plan:?}");
+        assert_eq!(plan[0].in_shape, vec![48, 330, 2, 40, 2]);
+        assert_eq!(plan[0].perm, vec![1, 3, 0, 2, 4]);
+        assert_eq!(plan[0].out_shape(), vec![330, 40, 48, 2, 2]);
+        check(&shape, &perm);
+    }
+
+    #[test]
+    fn matrixgame3_unpatchify_is_one_collapsed_gather() {
+        // mg3 head: [1, t, th, tw, c, ph, pw] -> [1, c, t, h, w] pre-reshape.
+        check(&[1, 17, 22, 40, 48, 2, 2], &[0, 4, 1, 2, 5, 3, 6]);
+        assert_eq!(
+            permute_plan(&[1, 17, 22, 40, 48, 2, 2], &[0, 4, 1, 2, 5, 3, 6]).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn arbitrary_rank_via_adjacent_swaps() {
+        // Nothing collapses: reverse perms at rank 7..=9, a rank-8
+        // interleave (LTX-2 upsample geometry), identity at rank 8.
+        check(&[2, 3, 2, 3, 2, 3, 2], &[6, 5, 4, 3, 2, 1, 0]);
+        check(&[2, 2, 3, 2, 2, 3, 2, 2], &[7, 6, 5, 4, 3, 2, 1, 0]);
+        check(&[2, 3, 2, 2, 3, 2, 2, 3, 2], &[8, 7, 6, 5, 4, 3, 2, 1, 0]);
+        check(&[1, 3, 4, 5, 6, 2, 2, 2], &[0, 1, 5, 2, 6, 3, 7, 4]);
+        check(&[2, 3, 2, 3, 2, 3, 2, 3], &[0, 1, 2, 3, 4, 5, 6, 7]);
+        // Singletons sprinkled through a high-rank permute.
+        check(&[1, 2, 1, 3, 1, 2, 3, 1, 2], &[8, 0, 6, 2, 4, 1, 7, 3, 5]);
+        // Degenerate: scalar and all-singleton.
+        check(&[], &[]);
+        check(&[1, 1, 1], &[2, 0, 1]);
+    }
 }
 
 /// Contiguous block copy: for each outer index copy `len` floats with strides.

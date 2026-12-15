@@ -384,35 +384,46 @@ pub(crate) fn merge_heads(
     out.into_tensor(vec![batch, seq, heads * d]).map(Some)
 }
 
+/// Permute at any rank: one `mx_gather_nd` per [`super::ops::permute_plan`]
+/// step (collapsed to a single gather for patchify geometries; adjacent
+/// swaps only for a non-collapsible rank > 6). Output dtype is `x`'s.
 pub(crate) fn permute(
     x: &CudaTensor,
     dims: &[usize],
     out_shape: Vec<usize>,
 ) -> Result<Option<CudaTensor>> {
-    let rank = x.rank();
-    if rank > 6 {
-        return Ok(None);
-    }
     let Some(a) = operand(x)? else {
         return Ok(None);
     };
-    let (oshape, strides) = super::ops::permute_strides(&x.shape, dims);
-    let mut s = [1i64; 6];
-    let mut t = [0i64; 6];
-    for k in 0..rank {
-        s[k] = oshape[k] as i64;
-        t[k] = strides[k] as i64;
-    }
     let dev = ctx()?;
     let n = x.numel();
-    let mut out = OutBuf::new(n, is16(x))?;
-    let (op_p, o16) = (out.ptr(), out.is16());
-    let (n_i, rank_i) = (n as i64, rank as i32);
-    launch!(dev.stream, &dev.kernels.mx_gather_nd, cfg_n(n);
-        &a.ptr, &a.is16, &op_p, &o16, &n_i, &rank_i,
-        &s[0], &s[1], &s[2], &s[3], &s[4], &s[5], &t[0], &t[1], &t[2], &t[3], &t[4], &t[5])
-    .map_err(err)?;
-    out.into_tensor(out_shape).map(Some)
+    let n_i = n as i64;
+    // Ping-pong: step 0 reads `x`, later steps read the previous output
+    // (kept alive until its consumer launch is enqueued).
+    let mut prev: Option<OutBuf> = None;
+    let (mut src_p, mut src16) = (a.ptr, a.is16);
+    for step in super::ops::permute_plan(&x.shape, dims) {
+        let (oshape, strides) = super::ops::permute_strides(&step.in_shape, &step.perm);
+        let mut s = [1i64; 6];
+        let mut t = [0i64; 6];
+        for k in 0..step.in_shape.len() {
+            s[k] = oshape[k] as i64;
+            t[k] = strides[k] as i64;
+        }
+        let rank_i = step.in_shape.len() as i32;
+        let mut out = OutBuf::new(n, is16(x))?;
+        let (op_p, o16) = (out.ptr(), out.is16());
+        launch!(dev.stream, &dev.kernels.mx_gather_nd, cfg_n(n);
+            &src_p, &src16, &op_p, &o16, &n_i, &rank_i,
+            &s[0], &s[1], &s[2], &s[3], &s[4], &s[5], &t[0], &t[1], &t[2], &t[3], &t[4], &t[5])
+        .map_err(err)?;
+        src_p = op_p;
+        src16 = o16;
+        prev = Some(out);
+    }
+    prev.expect("permute_plan is never empty")
+        .into_tensor(out_shape)
+        .map(Some)
 }
 
 /// Strided block copy of `x` into `out` (see `block_copy`).
