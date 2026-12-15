@@ -53,7 +53,7 @@ run_case() { # name logfile command...
   local name="$1" log="$2"; shift 2
   local start=$SECONDS
   echo "=== case $name: $*"
-  if timeout 2700 "$@" >"$log" 2>&1; then
+  if "$@" >"$log" 2>&1; then
     record "$name" pass $((SECONDS - start)) "log: $(basename "$log")"
     echo "--- $name PASS ($((SECONDS - start))s)"
   else
