@@ -63,6 +63,8 @@
     { "id": "pika-flex", "family": "h3", "serve": true, "detail": "alias: pika-h3-flex" },
     { "id": "pika-h3-flex-ref2va", "family": "h3", "serve": true, "detail": "catalog model, untiered (MiniMax-H3 Ref2VA trunk + Pika H3 Flex rank-128 task adapter, 6-forward re-noise ladder, unmerged branch; MiniMax H3 Community License, territory excludes US/EU/UK/South Korea; weights PENDING_R2 (R2 publication not approved); no pool yet)" },
     { "id": "pika-flex-ref2va", "family": "h3", "serve": true, "detail": "alias: pika-h3-flex-ref2va" },
+    { "id": "h3-regen-2k", "family": "h3", "serve": true, "detail": "catalog model, untiered (768p draft regenerated to 2560x1440, rank-576 LoRA + Sharp branches, 3 forwards, silent; MiniMax H3 Community License, territory excludes US/EU/UK/South Korea; weights PENDING_R2 (R2 publication not approved); no pool yet)" },
+    { "id": "regen-2k", "family": "h3", "serve": true, "detail": "alias: h3-regen-2k" },
     { "id": "wan5b-plug-4step", "family": "wan", "serve": false, "detail": "LongLive-Plug Wan 2.2 5B 4-step (fv-gpucheck / CLI only)" },
     { "id": "wan14b-plug-4step", "family": "wan", "serve": true, "detail": "catalog model, untiered (Wan 2.1 T2V-14B + LongLive-Plug 4-step, 480p, 81 frames)" },
     { "id": "wan14b-turbo", "family": "wan", "serve": true, "detail": "alias: wan14b-plug-4step" }

@@ -225,3 +225,13 @@ avatar-rs/avtr-1	avaturn-live/avtr-1	README.md LICENSE THIRD-PARTY-NOTICES.md bu
 # PENDING_R2: R2 publication not approved yet (2026-12-15); no
 # weights-r2.tsv row until publish + verify, gold arms skip meanwhile.
 pika-h3-flex	Pika-Labs/Pika-H3-Flex	fl2va/adapter.safetensors fl2va/manifest.json ref2va/adapter.safetensors ref2va/manifest.json
+
+# open-h3-regenerate-2k (docs/ports/regen2k-integration.md): rank-576 LoRA +
+# Sharp branches + spark latent upscaler (~14.4 GB); excludes vae_fast/
+# (6,471,256,328 B, not implemented) and base_model/ (~144 GB = h3-base).
+# adaln_t_table.bin (32,840 B) is a setup fetch from Comfy-Org/MiniMax-H3 @
+# e5eb578a (sha256 in weights-sha256.tsv; verify before publishing), not in
+# the Hub repo. Licence: MiniMax H3 Community License, territory excludes
+# US/EU/UK/South Korea. PENDING_R2: R2 publication not approved yet
+# (2026-12-15); no weights-r2.tsv row until publish + verify.
+open-h3-regenerate-2k	Efficient-Large-Model/Open-H3-Regenerate-2K	config.json lora/open_h3_regenerate_2k_lora.safetensors lora/sharp_curve_branches.safetensors lora/lora_config.json lora/module_ranks.json lora/MERGE_VERIFY.json latent_upsampler/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors

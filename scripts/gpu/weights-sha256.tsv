@@ -526,3 +526,4 @@ fasth3-omni-nvfp4-qad	transformer_ref/diffusion_pytorch_model.safetensors.index.
 fasth3-omni-nvfp4-qad	transformer_ref/nvfp4_weights.safetensors	11921994548	sha256:0aa22e8e1de4a2b0f3bcb276579014833c3803eceb937e98c11bf77c095d39b0
 pika-h3-flex/fl2va	adapter.safetensors	2767274120	sha256:8ed6115d647ab11c1b38d04e63c4c6e1594128ae312f7b5635cd50563b7b9327
 pika-h3-flex/ref2va	adapter.safetensors	2767274120	sha256:eef684ba1258f0cdbbbda6128188ad2688417f2eb17ff875375e74a32b6d61b5
+open-h3-regenerate-2k	adaln_t_table.bin	32840	sha256:c02a6c11888297688c1e6278185ea1f947023acfc69f9003bbcdcec9a229a8e7

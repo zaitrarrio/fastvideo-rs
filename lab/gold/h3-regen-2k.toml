@@ -31,7 +31,7 @@ frames = 124
 fps = 24
 steps = 3
 prompt_set = "scripts/gpu/prompts-eval.json (the five gate prompts)"
-note = "No gold run yet: the variant landed 2026-12-14 (host semantics, contract, adapter branch, Sharp AdaLN, upscaler entry); the draft-conditioning generate entry and the GKE GPU run are pending (docs/ports/regen2k-integration.md). The reference repository's run (h3-rs, docs/runs/2026-11-12-runpod-pro6000-variants, its own binary, LoRA merged) took 3 x 98.8-99.6 s forwards + 160 s prepare + 30.7 s base-VAE decode at 2560x1440 on this GPU class; not a fastvideo-rs number. frames counts the padded 124 the pipeline encodes; 121 are delivered."
+note = "GPU-verified 2026-12-15 on GKE RTX PRO 6000 (draft = Pika 768p output; 2560x1440, 121f, 24fps, silent, denoise 253.4s, generation total 320s, case wall 441s, peak 63551 MiB, frame 60 viewed sharp/coherent; RunPod duplicate 343s PASS) but no gold run, so every number below stays a gap. frames counts the padded 124 the pipeline encodes; 121 are delivered. The h3-rs reference is another binary and is not copied here."
 
 [latency]
 

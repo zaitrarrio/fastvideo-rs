@@ -16,7 +16,6 @@ description = "Open-H3-Regenerate-2K: rank-576 LoRA branch against merge, 768p d
 model = "h3"
 prompt = "A man in his thirties talking to the camera in a bright living room, medium close-up, natural expressions and hand gestures, soft window light. He says: <d>Hello, this was generated entirely in Rust.</d>"
 seed = 1024
-seconds = 5
 width = 2560
 height = 1440
 note = "runpod-matrix.sh's default PROMPT and SEED; draft 1344x768x121 from h3-plug-4step, output 2560x1440x121 silent; base VAE decode (not vae_fast)"

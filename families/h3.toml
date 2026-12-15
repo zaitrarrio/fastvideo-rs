@@ -1715,10 +1715,17 @@ weights = "${weights}/h3-base"
 # curve AdaLN branches, 3 Euler forwards on explicit sigmas, base-VAE
 # decode. Silent output (encoded silence conditions the DiT). Untiered.
 # Licence: MiniMax H3 Community License, territory excludes US/EU/UK/South
-# Korea; no commercial-readiness claim. Served as task "regen" (native
-# `draft_video_url`): exactly one draft video reference, 124 frames in,
-# 121 silent frames out. GPU verification pending
-# (docs/ports/regen2k-integration.md).
+# Korea; royalty-free commercial use in-territory up to $20M/yr, "MiniMax
+# H3" display in commercial UI, no improving another AI model with
+# outputs/weights, hosted generation needs safeguards + a
+# violation-report mechanism; no commercial-readiness claim
+# (docs/ports/regen2k-integration.md). No variant-level licence schema
+# exists yet (family.licence only), so this comment + the catalog/gold
+# records carry it; schema is a follow-up. Tree open-h3-regenerate-2k is
+# PENDING_R2: recorded in weights-manifest.tsv, R2 publication not
+# approved. Served as task "regen" (native `draft_video_url`): exactly
+# one draft video reference, 124 frames in, 121 silent frames out.
+# GPU-verified 2026-12-15 (2560x1440x121 silent PASS); gold run pending.
 [[variants]]
 id = "h3-regen-2k"
 served_names = ["regen-2k"]

@@ -227,6 +227,10 @@ fn trees_name_what_the_recipes_read() {
             "h3-plug-cfg",
             &["h3-base", "longlive-plug/minimax-h3-cfg"][..],
         ),
+        (
+            "h3-regen-2k",
+            &["h3-base", "open-h3-regenerate-2k"][..],
+        ),
         ("ltx25-a2v-guided", &["ltx25", "ltx25-dev"][..]),
         ("ltx25-ref2v", &["ltx25", "ltx25-ic-lora-ingredients"][..]),
         (
@@ -401,7 +405,7 @@ fn variant_counts() {
         .collect();
     eprintln!("variants per family: {counts:?}");
     let total: usize = counts.iter().map(|(_, n)| n).sum();
-    assert_eq!(total, 43);
+    assert_eq!(total, 44);
     assert_eq!(total, catalog(&WeightLayout::default()).unwrap().len());
 }
 

@@ -357,6 +357,7 @@ cells = [
   "gold-h3-plug-cfg",
   "gold-h3-ref2v-max",
   "gold-h3-ref2v-turbo",
+  "gold-h3-regen-2k",
   "gold-history-forcing-1.3b",
   "gold-longlive-1.3b",
   "gold-ltx25-a2v-guided",
