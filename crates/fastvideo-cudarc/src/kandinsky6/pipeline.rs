@@ -150,6 +150,11 @@ impl Kandinsky6Pipeline {
         // 1. Text conditioning (Qwen streamed layer-by-layer, then dropped).
         let cond =
             text::encode_prompt(&self.root, &request.prompt).map_err(|e| msg(e.to_string()))?;
+        crate::rt::log::info(format_args!(
+            "kandinsky6: text conditioning done (qwen {:?}, clip {:?}); \
+             latents {lf}x{lh}x{lw}x{channels}, audio {}x{}",
+            cond.qwen.shape, cond.clip_pooled.shape, geometry.audio_length, cfg.in_audio_dim
+        ));
 
         // 2. I2VA reference frame: VAE-encode (posterior sample, drawn
         //    before the latent noise as upstream's generator order),
@@ -209,7 +214,17 @@ impl Kandinsky6Pipeline {
         let timesteps = video_sched.timesteps().to_vec();
         let token_type_ids = visual_token_type_ids(lf, reference_tail.is_some());
         let temporal_positions = visual_rope_temporal_positions(lf, reference_tail.is_some());
-        for &t in &timesteps {
+        crate::rt::log::info(format_args!(
+            "kandinsky6: DiT loaded; {} pi-Flow steps, {} visual tokens",
+            timesteps.len(),
+            dit_frames * (lh / cfg.patch_size[1]) * (lw / cfg.patch_size[2])
+        ));
+        for (step, &t) in timesteps.iter().enumerate() {
+            crate::rt::log::info(format_args!(
+                "kandinsky6: denoise step {}/{}, t={t}",
+                step + 1,
+                timesteps.len()
+            ));
             let frame = lh * lw * channels;
             let packed = pack_visual_cond(
                 &video_latents[..lf * frame],
@@ -256,6 +271,7 @@ impl Kandinsky6Pipeline {
             audio_latents = next_audio;
         }
         drop(dit);
+        crate::rt::log::info(format_args!("kandinsky6: denoise done; VAE decode"));
 
         // 5. Decode video (drop the tail frame first).
         let frame = lh * lw * channels;
@@ -303,6 +319,9 @@ impl Kandinsky6Pipeline {
             .map_err(|e| msg(e.to_string()))?;
         }
         drop(vae);
+        crate::rt::log::info(format_args!(
+            "kandinsky6: video decode done ({tf} frames {wf}x{hf}); audio decode"
+        ));
 
         // 6. Decode audio to a mono 44.1 kHz wav.
         let audio_decoder =

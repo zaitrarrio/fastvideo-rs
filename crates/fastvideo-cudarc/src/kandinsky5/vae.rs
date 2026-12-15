@@ -2,6 +2,19 @@
 //!
 //! Diffusers `AutoencoderKLHunyuanVideo`: GroupNorm ResNets, nearest causal
 //! upsample, mid-block causal attention. Spec: docs/ports/kandinsky5.md.
+//!
+//! Decode is temporally chunked when the full clip's late-stage tensors
+//! would be huge (Kandinsky 6 at 121 frames 480x864: the 256-ch upsample
+//! output alone is `[256, 121, 480, 864]` f32 = 51 GB, and the mid-block
+//! attention sequence is 31*60*108 = 200,880, so a materialized causal
+//! mask / score matrix is 200,880^2 f32 = 161 GB — the GKE OOM this
+//! chunking fixes). Chunking is exact for the causal convs (each keeps
+//! its last `pad_t` input frames, Wan-VAE feat-cache style) and for the
+//! mid-block attention (queries attend the cached K/V history plus their
+//! own frame prefix, never a `[S, S]` mask); only GroupNorm statistics
+//! are per chunk, as in Wan's chunked decode and Diffusers tiling.
+//! Latent frame 0 is its own pass so the temporal upsamplers skip
+//! doubling it (4n+1 output frames, not 4n).
 
 use crate::rt::nn;
 use crate::rt::ops::PadMode;
@@ -16,6 +29,62 @@ fn msg(s: impl Into<String>) -> TensorError {
 fn pinned(mut t: CudaTensor) -> Result<CudaTensor> {
     t.pin_device()?;
     Ok(t)
+}
+
+/// Per-decode streaming state for temporally chunked decode: one cache
+/// slot per causal conv (its last `pad_t` input frames) and per mid-block
+/// attention (its K/V history), reserved in call order each pass, plus
+/// whether this pass is the first (temporal upsamplers do not double the
+/// first frame). A single-pass decode is one pass with empty slots.
+#[derive(Default)]
+struct DecodeState {
+    conv_slots: Vec<Option<CudaTensor>>,
+    conv_idx: usize,
+    attn_slots: Vec<Option<(CudaTensor, CudaTensor)>>,
+    attn_idx: usize,
+    first: bool,
+}
+
+impl DecodeState {
+    fn begin_pass(&mut self, first: bool) {
+        self.conv_idx = 0;
+        self.attn_idx = 0;
+        self.first = first;
+    }
+
+    fn conv_slot(&mut self) -> usize {
+        let i = self.conv_idx;
+        if i >= self.conv_slots.len() {
+            self.conv_slots.push(None);
+        }
+        self.conv_idx += 1;
+        i
+    }
+
+    fn attn_slot(&mut self) -> usize {
+        let i = self.attn_idx;
+        if i >= self.attn_slots.len() {
+            self.attn_slots.push(None);
+        }
+        self.attn_idx += 1;
+        i
+    }
+}
+
+/// Nearest-neighbour repeat along `dim` by `factor`, on device (cat of
+/// the unsqueezed tensor with itself, then merge the axes). Replaces a
+/// host roundtrip that materialized the whole upsampled tensor in RAM
+/// (51 GB at Kandinsky 6 geometry) before uploading it.
+fn repeat_dim(x: &CudaTensor, dim: usize, factor: usize) -> Result<CudaTensor> {
+    if factor <= 1 {
+        return Ok(x.clone());
+    }
+    let u = x.unsqueeze(dim + 1)?;
+    let refs: Vec<&CudaTensor> = vec![&u; factor];
+    let cat = CudaTensor::cat(&refs, dim + 1)?;
+    let mut shape = x.shape.clone();
+    shape[dim] *= factor;
+    cat.reshape(shape)
 }
 
 /// Latent → pixel frame counts for the causal VAE.
@@ -104,16 +173,28 @@ impl CausalConv3d {
         })
     }
 
-    fn forward(&self, x: &CudaTensor) -> Result<CudaTensor> {
-        let mut h = x.clone();
+    fn forward(&self, x: &CudaTensor, state: &mut DecodeState) -> Result<CudaTensor> {
+        // Temporal causal pad: the cached tail of the previous chunk when
+        // streaming, replicate-pad of frame 0 on the first pass (exactly
+        // the unchunked semantics either way).
+        let mut h = if self.pad_t > 0 {
+            let slot = state.conv_slot();
+            let prev = state.conv_slots[slot].take();
+            let eff = match &prev {
+                Some(p) => CudaTensor::cat(&[p, x], 2)?,
+                None => x.pad(2, self.pad_t, 0, PadMode::Replicate)?,
+            };
+            let t = eff.dim(2)?;
+            state.conv_slots[slot] = Some(eff.narrow(2, t - self.pad_t, self.pad_t)?);
+            eff
+        } else {
+            x.clone()
+        };
         if self.pad_w > 0 {
             h = h.pad(4, self.pad_w, self.pad_w, PadMode::Replicate)?;
         }
         if self.pad_h > 0 {
             h = h.pad(3, self.pad_h, self.pad_h, PadMode::Replicate)?;
-        }
-        if self.pad_t > 0 {
-            h = h.pad(2, self.pad_t, 0, PadMode::Replicate)?;
         }
         h.conv3d(&self.weight, Some(&self.bias), [0, 0, 0], [1, 1, 1])
     }
@@ -241,13 +322,13 @@ impl ResnetBlock {
         })
     }
 
-    fn forward(&self, x: &CudaTensor) -> Result<CudaTensor> {
+    fn forward(&self, x: &CudaTensor, state: &mut DecodeState) -> Result<CudaTensor> {
         let mut h = self.norm1.forward(x, true)?;
-        h = self.conv1.forward(&h)?;
+        h = self.conv1.forward(&h, state)?;
         h = self.norm2.forward(&h, true)?;
-        h = self.conv2.forward(&h)?;
+        h = self.conv2.forward(&h, state)?;
         let residual = match &self.shortcut {
-            Some(s) => s.forward(x)?,
+            Some(s) => s.forward(x, state)?,
             None => x.clone(),
         };
         h.add(&residual)
@@ -294,7 +375,7 @@ impl AttnBlock {
         })
     }
 
-    fn forward(&self, x: &CudaTensor) -> Result<CudaTensor> {
+    fn forward(&self, x: &CudaTensor, state: &mut DecodeState) -> Result<CudaTensor> {
         let [b, c, t, h, w] = match x.shape[..] {
             [b, c, t, h, w] => [b, c, t, h, w],
             _ => return Err(msg("attn: want 5D")),
@@ -311,35 +392,53 @@ impl AttnBlock {
         let n = flat.permute(&[0, 2, 1])?;
         let n = self.group_norm.forward(&n, false)?;
         let n = n.permute(&[0, 2, 1])?;
-        let q = self.to_q.forward(&n)?;
-        let k = self.to_k.forward(&n)?;
-        let v = self.to_v.forward(&n)?;
-        // single head [B,1,S,C]
-        let to_bhsd = |t: CudaTensor| -> Result<CudaTensor> { t.unsqueeze(1) };
-        let mask = causal_frame_mask(t, n_hw)?;
-        let attn = sdpa(
-            &to_bhsd(q)?,
-            &to_bhsd(k)?,
-            &to_bhsd(v)?,
-            &Plan::masked(None, Some(&mask)),
-        )?;
+        // Single head [B,1,S,C].
+        let q = self.to_q.forward(&n)?.unsqueeze(1)?;
+        let k = self.to_k.forward(&n)?.unsqueeze(1)?;
+        let v = self.to_v.forward(&n)?.unsqueeze(1)?;
+        // Frame-causal attention without a [S, S] mask: frame f's queries
+        // attend the cached K/V history (previous chunks) plus this
+        // chunk's frames 0..=f. The old materialized mask + composed
+        // scores were seq^2 f32 each — 161 GB at Kandinsky 6 geometry
+        // (seq = 31*60*108 = 200,880), the GKE decode OOM. Dense SDPA
+        // chunks its score buffer, so peak scores stay bounded.
+        let slot = state.attn_slot();
+        let hist = state.attn_slots[slot].take();
+        let mut outs = Vec::with_capacity(t);
+        for f in 0..t {
+            let qf = q.narrow(2, f * n_hw, n_hw)?;
+            let (keys, vals) = if f + 1 == t && hist.is_none() {
+                (k.clone(), v.clone())
+            } else {
+                let kp = k.narrow(2, 0, (f + 1) * n_hw)?;
+                let vp = v.narrow(2, 0, (f + 1) * n_hw)?;
+                match &hist {
+                    Some((hk, hv)) => (
+                        CudaTensor::cat(&[hk, &kp], 2)?,
+                        CudaTensor::cat(&[hv, &vp], 2)?,
+                    ),
+                    None => (kp, vp),
+                }
+            };
+            outs.push(sdpa(&qf, &keys, &vals, &Plan::dense(None))?);
+        }
+        state.attn_slots[slot] = Some(match hist {
+            Some((hk, hv)) => (
+                CudaTensor::cat(&[&hk, &k], 2)?,
+                CudaTensor::cat(&[&hv, &v], 2)?,
+            ),
+            None => (k, v),
+        });
+        let attn = if outs.len() == 1 {
+            outs.pop().expect("one frame")
+        } else {
+            let refs: Vec<&CudaTensor> = outs.iter().collect();
+            CudaTensor::cat(&refs, 2)?
+        };
         let out = attn.squeeze(1)?;
         let out = self.to_out.forward(&out)?.add(&residual)?;
         out.reshape(vec![b, t, h, w, c])?.permute(&[0, 4, 1, 2, 3])
     }
-}
-
-fn causal_frame_mask(n_frame: usize, n_hw: usize) -> Result<CudaTensor> {
-    let seq = n_frame * n_hw;
-    let mut m = vec![f32::NEG_INFINITY; seq * seq];
-    for i in 0..seq {
-        let i_frame = i / n_hw;
-        let end = (i_frame + 1) * n_hw;
-        for j in 0..end {
-            m[i * seq + j] = 0.0;
-        }
-    }
-    CudaTensor::from_vec(m, vec![1, 1, seq, seq])
 }
 
 struct MidBlock {
@@ -387,49 +486,27 @@ impl MidBlock {
         })
     }
 
-    fn forward(&self, x: &CudaTensor) -> Result<CudaTensor> {
-        let mut h = self.resnets[0].forward(x)?;
+    fn forward(&self, x: &CudaTensor, state: &mut DecodeState) -> Result<CudaTensor> {
+        let mut h = self.resnets[0].forward(x, state)?;
         for (attn, res) in self.attns.iter().zip(self.resnets.iter().skip(1)) {
             if let Some(a) = attn {
-                h = a.forward(&h)?;
+                h = a.forward(&h, state)?;
             }
-            h = res.forward(&h)?;
+            h = res.forward(&h, state)?;
         }
         Ok(h)
     }
 }
 
-/// Nearest upsample on `[B,C,T,H,W]` with integer factors `(ft,fh,fw)`.
+/// Nearest upsample on `[B,C,T,H,W]` with integer factors `(ft,fh,fw)`,
+/// as device repeats (no host roundtrip of the upsampled tensor).
 fn upsample_nearest5d(x: &CudaTensor, ft: usize, fh: usize, fw: usize) -> Result<CudaTensor> {
-    let [b, c, t, h, w] = match x.shape[..] {
-        [b, c, t, h, w] => [b, c, t, h, w],
-        _ => return Err(msg("upsample_nearest5d: want 5D")),
-    };
-    if ft == 1 && fh == 1 && fw == 1 {
-        return Ok(x.clone());
+    if x.rank() != 5 {
+        return Err(msg("upsample_nearest5d: want 5D"));
     }
-    let out_t = t * ft;
-    let out_h = h * fh;
-    let out_w = w * fw;
-    let host = x.host_cow()?;
-    let mut out = vec![0f32; b * c * out_t * out_h * out_w];
-    for bi in 0..b {
-        for ci in 0..c {
-            for ti in 0..out_t {
-                let st = ti / ft;
-                for yi in 0..out_h {
-                    let sy = yi / fh;
-                    for xi in 0..out_w {
-                        let sx = xi / fw;
-                        let src = (((bi * c + ci) * t + st) * h + sy) * w + sx;
-                        let dst = (((bi * c + ci) * out_t + ti) * out_h + yi) * out_w + xi;
-                        out[dst] = host[src];
-                    }
-                }
-            }
-        }
-    }
-    CudaTensor::from_vec(out, vec![b, c, out_t, out_h, out_w])?.to_device()
+    let y = repeat_dim(x, 2, ft)?;
+    let y = repeat_dim(&y, 3, fh)?;
+    repeat_dim(&y, 4, fw)
 }
 
 struct Upsample {
@@ -458,23 +535,28 @@ impl Upsample {
         })
     }
 
-    fn forward(&self, x: &CudaTensor) -> Result<CudaTensor> {
-        let [b, c, t, h, w] = match x.shape[..] {
-            [b, c, t, h, w] => [b, c, t, h, w],
+    fn forward(&self, x: &CudaTensor, state: &mut DecodeState) -> Result<CudaTensor> {
+        let t = match x.shape[..] {
+            [_, _, t, _, _] => t,
             _ => return Err(msg("upsample: want 5D")),
         };
-        let _ = (b, c, h, w);
-        // First frame: spatial-only upsample; remaining frames: full (T,H,W).
-        let first = x.narrow(2, 0, 1)?;
-        let first = upsample_nearest5d(&first, 1, self.scale_h, self.scale_w)?;
-        let h = if t > 1 {
-            let rest = x.narrow(2, 1, t - 1)?;
-            let rest = upsample_nearest5d(&rest, self.scale_t, self.scale_h, self.scale_w)?;
-            CudaTensor::cat(&[&first, &rest], 2)?
+        // The clip's first frame is spatial-only upsampled (temporal
+        // doubling starts from frame 1, giving 4n+1 frames); later
+        // chunks double every frame they carry.
+        let h = if state.first {
+            let first = x.narrow(2, 0, 1)?;
+            let first = upsample_nearest5d(&first, 1, self.scale_h, self.scale_w)?;
+            if t > 1 {
+                let rest = x.narrow(2, 1, t - 1)?;
+                let rest = upsample_nearest5d(&rest, self.scale_t, self.scale_h, self.scale_w)?;
+                CudaTensor::cat(&[&first, &rest], 2)?
+            } else {
+                first
+            }
         } else {
-            first
+            upsample_nearest5d(x, self.scale_t, self.scale_h, self.scale_w)?
         };
-        self.conv.forward(&h)
+        self.conv.forward(&h, state)
     }
 }
 
@@ -535,13 +617,13 @@ impl UpBlock {
         Ok(Self { resnets, upsample })
     }
 
-    fn forward(&self, x: &CudaTensor) -> Result<CudaTensor> {
+    fn forward(&self, x: &CudaTensor, state: &mut DecodeState) -> Result<CudaTensor> {
         let mut h = x.clone();
         for r in &self.resnets {
-            h = r.forward(&h)?;
+            h = r.forward(&h, state)?;
         }
         if let Some(up) = &self.upsample {
-            h = up.forward(&h)?;
+            h = up.forward(&h, state)?;
         }
         Ok(h)
     }
@@ -682,7 +764,18 @@ impl HunyuanVideo16Vae {
     }
 
     /// `latents` `[B, C, T, H, W]` → RGB `[B, 3, Tf, Hf, Wf]`.
+    ///
+    /// Temporally chunked (latent frame 0 alone, then
+    /// `FASTVIDEO_VAE_CHUNK`, default 2, frames per pass) when the
+    /// unchunked late-stage tensors would exceed ~256 MiB f32 each;
+    /// small decodes keep the single-pass path bit for bit.
     pub fn decode(&self, latents: &CudaTensor) -> Result<CudaTensor> {
+        self.decode_with(latents, None)
+    }
+
+    /// [`Self::decode`] with the chunk size forced (`Some(n)` always
+    /// chunks; tests).
+    fn decode_with(&self, latents: &CudaTensor, force_chunk: Option<usize>) -> Result<CudaTensor> {
         if !self.ready || self.up_blocks.is_empty() {
             return Err(msg(
                 "HunyuanVideo-16 VAE: call load() or zeros_tiny() before decode",
@@ -703,15 +796,49 @@ impl HunyuanVideo16Vae {
                 self.cfg.latent_channels
             )));
         }
-        let _ = (b, t, h, w);
+        let chunk = force_chunk
+            .unwrap_or_else(|| crate::rt::envflag::usize_flag("FASTVIDEO_VAE_CHUNK", 2))
+            .max(1);
+        // Peak unchunked tensor estimate: the last up-block's channels
+        // over the full output grid (the block before it is 2x that).
+        let last_c = *self.cfg.block_out_channels.first().unwrap_or(&0);
+        let peak_elems = (b * last_c)
+            .saturating_mul(pixel_frames(t, self.cfg.temporal_compression_ratio))
+            .saturating_mul(h * self.cfg.spatial_compression_ratio)
+            .saturating_mul(w * self.cfg.spatial_compression_ratio);
+        let chunked = t > 1 && (force_chunk.is_some() || peak_elems > 64 * 1024 * 1024);
+        crate::rt::log::info(format_args!(
+            "hunyuan16 vae decode: latents {:?} chunked={chunked} chunk={chunk} \
+             (unchunked peak stage ~{:.2} GiB f32)",
+            latents.shape,
+            (2 * peak_elems * 4) as f64 / (1u64 << 30) as f64
+        ));
+        let mut state = DecodeState::default();
+        if !chunked {
+            state.begin_pass(true);
+            return self.decode_pass(latents, &mut state);
+        }
+        let mut pieces = Vec::new();
+        let mut i = 0usize;
+        while i < t {
+            let n = if i == 0 { 1 } else { chunk.min(t - i) };
+            state.begin_pass(i == 0);
+            pieces.push(self.decode_pass(&latents.narrow(2, i, n)?, &mut state)?);
+            i += n;
+        }
+        let refs: Vec<&CudaTensor> = pieces.iter().collect();
+        CudaTensor::cat(&refs, 2)
+    }
+
+    fn decode_pass(&self, latents: &CudaTensor, state: &mut DecodeState) -> Result<CudaTensor> {
         let mut hs = self.post_quant.forward(latents)?;
-        hs = self.conv_in.forward(&hs)?;
-        hs = self.mid.forward(&hs)?;
+        hs = self.conv_in.forward(&hs, state)?;
+        hs = self.mid.forward(&hs, state)?;
         for block in &self.up_blocks {
-            hs = block.forward(&hs)?;
+            hs = block.forward(&hs, state)?;
         }
         hs = self.norm_out.forward(&hs, true)?;
-        self.conv_out.forward(&hs)
+        self.conv_out.forward(&hs, state)
     }
 }
 
@@ -741,5 +868,172 @@ mod tests {
         let lat = CudaTensor::zeros(&[1, 4, 2, 1, 1]);
         let out = vae.decode(&lat).unwrap();
         assert_eq!(out.shape, vec![1, 3, pixel_frames(2, 4), 8, 8]);
+    }
+
+    fn pattern(n: usize, seed: f32) -> Vec<f32> {
+        (0..n).map(|i| ((i as f32 * seed).sin()) * 0.3).collect()
+    }
+
+    #[test]
+    fn repeat_dim_is_nearest() {
+        let x = CudaTensor::from_vec(vec![1.0, 2.0, 3.0, 4.0], vec![1, 1, 1, 2, 2]).unwrap();
+        let y = upsample_nearest5d(&x, 2, 2, 3).unwrap();
+        assert_eq!(y.shape, vec![1, 1, 2, 4, 6]);
+        let frame = [
+            1.0, 1.0, 1.0, 2.0, 2.0, 2.0, //
+            1.0, 1.0, 1.0, 2.0, 2.0, 2.0, //
+            3.0, 3.0, 3.0, 4.0, 4.0, 4.0, //
+            3.0, 3.0, 3.0, 4.0, 4.0, 4.0,
+        ];
+        let want: Vec<f32> = frame.iter().chain(frame.iter()).copied().collect();
+        assert_eq!(y.host_cow().unwrap().as_ref(), want.as_slice());
+    }
+
+    /// The causal-conv cache must make chunked passes bit-identical to
+    /// the unchunked conv (including chunks shorter than the pad).
+    #[test]
+    fn causal_conv_cache_matches_unchunked() {
+        let (cin, cout, t, h, w) = (3usize, 5usize, 6usize, 4usize, 4usize);
+        let conv = CausalConv3d {
+            weight: CudaTensor::from_vec(pattern(cout * cin * 27, 0.37), vec![cout, cin, 3, 3, 3])
+                .unwrap(),
+            bias: CudaTensor::from_vec(pattern(cout, 1.1), vec![cout]).unwrap(),
+            pad_t: 2,
+            pad_h: 1,
+            pad_w: 1,
+        };
+        let x =
+            CudaTensor::from_vec(pattern(cin * t * h * w, 0.53), vec![1, cin, t, h, w]).unwrap();
+        let mut state = DecodeState::default();
+        state.begin_pass(true);
+        let whole = conv.forward(&x, &mut state).unwrap();
+
+        let mut state = DecodeState::default();
+        let mut pieces = Vec::new();
+        let mut i = 0;
+        for n in [1usize, 1, 2, 2] {
+            state.begin_pass(i == 0);
+            pieces.push(
+                conv.forward(&x.narrow(2, i, n).unwrap(), &mut state)
+                    .unwrap(),
+            );
+            i += n;
+        }
+        let refs: Vec<&CudaTensor> = pieces.iter().collect();
+        let chunked = CudaTensor::cat(&refs, 2).unwrap();
+        assert_eq!(chunked.shape, whole.shape);
+        assert_eq!(
+            chunked.host_cow().unwrap().as_ref(),
+            whole.host_cow().unwrap().as_ref()
+        );
+    }
+
+    /// Frame-causal attention (per-frame query slices, no [S,S] mask)
+    /// must match the old masked-SDPA computation, and a second chunk
+    /// must actually attend the cached history.
+    #[test]
+    fn attn_frame_causal_matches_masked_reference() {
+        let c = 8usize;
+        let lin = |seed: f32| {
+            nn::Linear::from_tensors(
+                CudaTensor::from_vec(pattern(c * c, seed), vec![c, c]).unwrap(),
+                Some(CudaTensor::from_vec(pattern(c, seed + 1.0), vec![c]).unwrap()),
+            )
+            .unwrap()
+        };
+        let attn = AttnBlock {
+            group_norm: GroupNormAffine::zeros(c, 2).unwrap(),
+            to_q: lin(0.31),
+            to_k: lin(0.47),
+            to_v: lin(0.59),
+            to_out: lin(0.71),
+            channels: c,
+        };
+        let (t, h, w) = (3usize, 2usize, 3usize);
+        let x = CudaTensor::from_vec(pattern(c * t * h * w, 0.83), vec![1, c, t, h, w]).unwrap();
+
+        // Reference: the pre-fix masked SDPA over the whole sequence.
+        let n_hw = h * w;
+        let seq = t * n_hw;
+        let flat = x
+            .permute(&[0, 2, 3, 4, 1])
+            .unwrap()
+            .reshape(vec![1, seq, c])
+            .unwrap();
+        let residual = flat.clone();
+        let n = flat.permute(&[0, 2, 1]).unwrap();
+        let n = attn
+            .group_norm
+            .forward(&n, false)
+            .unwrap()
+            .permute(&[0, 2, 1])
+            .unwrap();
+        let q = attn.to_q.forward(&n).unwrap().unsqueeze(1).unwrap();
+        let k = attn.to_k.forward(&n).unwrap().unsqueeze(1).unwrap();
+        let v = attn.to_v.forward(&n).unwrap().unsqueeze(1).unwrap();
+        let mut m = vec![f32::NEG_INFINITY; seq * seq];
+        for i in 0..seq {
+            for j in 0..(i / n_hw + 1) * n_hw {
+                m[i * seq + j] = 0.0;
+            }
+        }
+        let mask = CudaTensor::from_vec(m, vec![1, 1, seq, seq]).unwrap();
+        let want = sdpa(&q, &k, &v, &Plan::masked(None, Some(&mask)))
+            .unwrap()
+            .squeeze(1)
+            .unwrap();
+        let want = attn
+            .to_out
+            .forward(&want)
+            .unwrap()
+            .add(&residual)
+            .unwrap()
+            .reshape(vec![1, t, h, w, c])
+            .unwrap()
+            .permute(&[0, 4, 1, 2, 3])
+            .unwrap();
+
+        let mut state = DecodeState::default();
+        state.begin_pass(true);
+        let got = attn.forward(&x, &mut state).unwrap();
+        assert_eq!(got.shape, want.shape);
+        for (g, wv) in got
+            .host_cow()
+            .unwrap()
+            .iter()
+            .zip(want.host_cow().unwrap().iter())
+        {
+            assert!((g - wv).abs() < 1e-5, "{g} vs {wv}");
+        }
+
+        // History: frame 3 alone with the cached history differs from
+        // frame 3 alone with a fresh state (it attends frames 0..=3,
+        // not just itself). GroupNorm is per pass in both, so the only
+        // difference is the key set.
+        let x3 = CudaTensor::from_vec(pattern(c * h * w, 1.97), vec![1, c, 1, h, w]).unwrap();
+        state.begin_pass(false);
+        let with_hist = attn.forward(&x3, &mut state).unwrap();
+        let mut fresh = DecodeState::default();
+        fresh.begin_pass(true);
+        let without_hist = attn.forward(&x3, &mut fresh).unwrap();
+        assert_ne!(
+            with_hist.host_cow().unwrap().as_ref(),
+            without_hist.host_cow().unwrap().as_ref()
+        );
+    }
+
+    /// Forced chunking keeps the 4n+1 frame count at any chunk size.
+    #[test]
+    fn chunked_decode_keeps_frame_count() {
+        let vae = HunyuanVideo16Vae::zeros_tiny().unwrap();
+        let lat = CudaTensor::zeros(&[1, 4, 5, 2, 3]);
+        for chunk in [1usize, 2, 3] {
+            let out = vae.decode_with(&lat, Some(chunk)).unwrap();
+            assert_eq!(
+                out.shape,
+                vec![1, 3, pixel_frames(5, 4), 16, 24],
+                "chunk {chunk}"
+            );
+        }
     }
 }

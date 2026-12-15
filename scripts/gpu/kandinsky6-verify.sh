@@ -120,7 +120,14 @@ case_host_tests() {
   CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" cargo test --release \
     -p fastvideo-core family::tests
 }
-run_case 02-host-tests "$OUT/02-host-tests.log" case_host_tests
+if command -v cargo >/dev/null 2>&1; then
+  run_case 02-host-tests "$OUT/02-host-tests.log" case_host_tests
+else
+  # The GKE image ships the prebuilt CLI without a Rust toolchain;
+  # host tests run on the dev VM / CI instead of failing here.
+  echo "=== case 02-host-tests: SKIP (cargo not in image)"
+  record 02-host-tests skip 0 "cargo not in image"
+fi
 
 # ---- 03 oracle (Diffusers reference) ------------------------------------
 case_oracle() {
