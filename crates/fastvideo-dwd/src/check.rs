@@ -206,7 +206,11 @@ pub fn against_dump(dump: &Path, adapter: &Path, device: &str, eps: f32) -> Resu
     let io = |e: std::io::Error| msg(format!("{}: {e}", dump.display()));
     let floats = |name: &str| -> Result<Vec<f32>> {
         let b = std::fs::read(dump.join(name)).map_err(io)?;
-        Ok(b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect())
+        Ok(b.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| f32::from_le_bytes(*c))
+            .collect())
     };
     let meta = std::fs::read_to_string(dump.join("meta.txt")).map_err(io)?;
     let field = |key: &str| -> Vec<String> {
