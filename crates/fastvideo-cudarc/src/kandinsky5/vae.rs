@@ -831,14 +831,34 @@ impl HunyuanVideo16Vae {
     }
 
     fn decode_pass(&self, latents: &CudaTensor, state: &mut DecodeState) -> Result<CudaTensor> {
+        // Stage logs: a decode failure's log tail must name the stage
+        // that stopped (the fe5741f GKE failure surfaced only as the
+        // first mid-block sdpa line, with every later stage silent).
+        crate::rt::log::info(format_args!(
+            "hunyuan16 vae decode pass: latents {:?} first={}",
+            latents.shape, state.first
+        ));
         let mut hs = self.post_quant.forward(latents)?;
         hs = self.conv_in.forward(&hs, state)?;
         hs = self.mid.forward(&hs, state)?;
-        for block in &self.up_blocks {
+        crate::rt::log::info(format_args!(
+            "hunyuan16 vae decode: mid done {:?}",
+            hs.shape
+        ));
+        for (i, block) in self.up_blocks.iter().enumerate() {
             hs = block.forward(&hs, state)?;
+            crate::rt::log::info(format_args!(
+                "hunyuan16 vae decode: up_block {i} done {:?}",
+                hs.shape
+            ));
         }
         hs = self.norm_out.forward(&hs, true)?;
-        self.conv_out.forward(&hs, state)
+        let out = self.conv_out.forward(&hs, state)?;
+        crate::rt::log::info(format_args!(
+            "hunyuan16 vae decode pass done: {:?}",
+            out.shape
+        ));
+        Ok(out)
     }
 }
 
