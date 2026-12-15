@@ -1558,3 +1558,146 @@ text_weights = "${weights}/h3-base"
 warmup = false
 warmup_blocking = false
 weights = "${weights}/h3-base"
+
+# Pika H3 Flex (docs/ports/pika-h3-flex.md): MiniMax-H3 plus the rank-128
+# task adapter as an unmerged branch, six forwards on the re-noise ladder
+# (knots 1000/750/500/250/100/40, shifts 12 / 3), dense attention, 480p /
+# 768p buckets, 5-15 s (124-362 frames). Two variants because the trunk is
+# per variant: FL2VA (T2VA/I2VA/L2VA/FL2VA) and Ref2VA. Untiered pending
+# the GKE gold runs; the coordinator decides tiers at integration.
+# Licence: MiniMax H3 Community License, territory excludes US/EU/UK/
+# South Korea (docs/ports/pika-integration.md).
+[[variants]]
+id = "pika-h3-flex"
+served_names = ["pika-flex"]
+public_names = ["MiniMax-H3-Pika-Flex"]
+resident_default = true
+recipe_name = "pika-h3-flex-6step-dense"
+trees = ["h3-base", "pika-h3-flex/fl2va"]
+
+[variants.gpu]
+min_vram_gib = 80
+min_sm = 89
+needs = ["fp8"]
+
+[variants.caps.frames]
+step = 17
+offset = 5
+min = 124
+max = 362
+
+[variants.caps.canvas]
+multiple = 32
+max_area = 1032192
+aspect = [0.25, 4.0]
+short_edges = [768, 480]
+
+[variants.caps.fps]
+allowed = [24]
+default = 24
+
+[variants.caps.refs]
+images = 9
+videos = 3
+audios = 3
+total = 12
+
+[variants.caps.knobs]
+seed = true
+negative = false
+steps = false
+guidance = false
+guidance_2 = false
+flow_shift = false
+
+[variants.serving]
+tasks = ["t2v", "i2v", "keyframes"]
+frames_default = 124
+
+[variants.serving.audio]
+native_rate = 32000
+channels = 2
+
+[variants.engine]
+dense = true
+family = "h3"
+hd_1080p = false
+i2v_encoder = "auto"
+profile = "h3/pika_h3_flex_dense"
+recipe = "pika-h3-flex"
+ref2va = false
+short_edge = 768
+steps = 6
+text_encoder = "auto"
+text_weights = "${weights}/h3-base"
+warmup = false
+warmup_blocking = false
+weights = "${weights}/h3-base"
+
+[[variants]]
+id = "pika-h3-flex-ref2va"
+served_names = ["pika-flex-ref2va"]
+public_names = ["MiniMax-H3-Pika-Flex-Ref2VA"]
+resident_default = true
+recipe_name = "pika-h3-flex-ref2va-6step-dense"
+trees = ["h3-base", "h3-ref2va", "pika-h3-flex/ref2va"]
+
+[variants.gpu]
+min_vram_gib = 80
+min_sm = 89
+needs = ["fp8"]
+
+[variants.caps.frames]
+step = 17
+offset = 5
+min = 124
+max = 362
+
+[variants.caps.canvas]
+multiple = 32
+max_area = 1032192
+aspect = [0.25, 4.0]
+short_edges = [768, 480]
+
+[variants.caps.fps]
+allowed = [24]
+default = 24
+
+[variants.caps.refs]
+images = 9
+videos = 3
+audios = 3
+total = 12
+
+[variants.caps.knobs]
+seed = true
+negative = false
+steps = false
+guidance = false
+guidance_2 = false
+flow_shift = false
+
+[variants.serving]
+tasks = ["ref2v"]
+frames_default = 124
+
+[variants.serving.audio]
+native_rate = 32000
+channels = 2
+
+[variants.engine]
+dense = true
+family = "h3"
+hd_1080p = false
+i2v_encoder = "auto"
+profile = "h3/pika_h3_flex_ref2va_dense"
+recipe = "pika-h3-flex-ref2va"
+ref2va = true
+ref_weights = "${weights}/h3-ref2va"
+short_edge = 768
+steps = 6
+text_encoder = "auto"
+text_weights = "${weights}/h3-base"
+warmup = false
+warmup_blocking = false
+weights = "${weights}/h3-base"

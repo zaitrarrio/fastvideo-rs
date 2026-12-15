@@ -78,6 +78,7 @@ use fastvideo_models::h3::techniques::{H3Attention, H3Techniques};
 use fastvideo_models::h3::turbo_lora::{
     parse_turbo_recipe, turbo_strength, TURBO_LORA_STRENGTH_ENV,
 };
+use fastvideo_models::h3::pika::{is_pika_recipe, trunk_for_recipe, PikaTrunk};
 use fastvideo_models::plug::PlugRecipe;
 use fastvideo_models::settings::{Live, Snapshot, Source};
 use rand::{Rng, SeedableRng};
@@ -1049,7 +1050,8 @@ fn dit_tree_identity(
         } else {
             Some(SolH3AdapterSpec::t2v_i2v())
         }
-    } else if name.is_some_and(|r| PlugRecipe::named(r).is_some()) {
+    } else if name.is_some_and(|r| PlugRecipe::named(r).is_some() || is_pika_recipe(r)) {
+        // Branch adapters are not in a pre-quantized tree.
         return Ok(None);
     } else if name.is_some_and(|r| parse_turbo_recipe(r).is_some()) {
         // Turbo LoRAs: merged at load, no pre-quantized tree (yet).

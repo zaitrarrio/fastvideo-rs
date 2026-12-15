@@ -74,6 +74,9 @@ pub enum H3AdapterPlan {
     Vdn,
     /// A LongLive-Plug H3 recipe.
     Plug(PlugRecipe),
+    /// Pika H3 Flex: the trunk's rank-128 task adapter as a branch
+    /// (docs/ports/pika-h3-flex.md).
+    Pika(PikaTrunk),
     /// A MiniMax-H3 Turbo LoRA folded into the bf16 weights.
     Turbo { turbo: TurboLora, forwards: usize },
 }
@@ -92,6 +95,7 @@ impl H3AdapterPlan {
             ),
             Self::Vdn => "vdn".into(),
             Self::Plug(p) => format!("plug {}", p.name),
+            Self::Pika(t) => format!("pika-h3-flex {}", t.dir()),
             Self::Turbo { turbo, forwards } => {
                 format!("turbo {} forwards={forwards}", turbo.stem())
             }
@@ -486,6 +490,7 @@ impl H3LoadPlan {
                 FastH3PreviewVariant::from_recipe(r).is_some()
                     || is_sol_h3_recipe(r)
                     || PlugRecipe::is_plug(r)
+                    || is_pika_recipe(r)
                     || parse_turbo_recipe(r).is_some()
             });
         let skip_adaln = !has_adapter && options.adaln_cache.as_deref().is_some_and(Path::is_file);
@@ -574,6 +579,23 @@ impl H3LoadPlan {
                 )));
             }
             H3AdapterPlan::Plug(plug)
+        } else if let Some(trunk) = options.recipe.as_deref().and_then(trunk_for_recipe) {
+            // The recipe names the trunk; the load must agree, or the
+            // adapter would land on the wrong transformer.
+            match (trunk, options.ref2va) {
+                (PikaTrunk::Fl2va, true) => {
+                    return Err(msg(
+                        "recipe pika-h3-flex: the FL2VA adapter runs on the base transformer (T2VA/I2VA/L2VA/FL2VA), not Ref2VA; use pika-h3-flex-ref2va".to_string(),
+                    ));
+                }
+                (PikaTrunk::Ref2va, false) => {
+                    return Err(msg(
+                        "recipe pika-h3-flex-ref2va: the Ref2VA adapter needs the Ref2VA trunk (ref2va=true / the pika-h3-flex-ref2va variant)".to_string(),
+                    ));
+                }
+                _ => {}
+            }
+            H3AdapterPlan::Pika(trunk)
         } else if let Some(turbo) = options.recipe.as_deref().and_then(parse_turbo_recipe) {
             let (turbo, forwards) = turbo.map_err(msg)?;
             if options.ref2va {
@@ -1171,6 +1193,53 @@ impl H3LoadPlan {
                 ));
                 Some(fuse)
             }
+            H3AdapterPlan::Pika(trunk) => {
+                let trunk = *trunk;
+                let pika_root = fastvideo_models::settings::env_var_os(
+                    fastvideo_models::h3::pika::PIKA_ROOT_ENV,
+                )
+                .map(std::path::PathBuf::from);
+                let path = fastvideo_models::h3::pika::resolve_adapter(
+                    trunk,
+                    root,
+                    pika_root.as_deref(),
+                    options.adapter.as_deref(),
+                )
+                .map_err(msg)?;
+                let fuse = crate::h3::lora::H3LoraFuse::open(
+                    &map,
+                    &path,
+                    fastvideo_models::h3::pika::PIKA_ALPHA,
+                    1.0,
+                )?;
+                if fuse.pairs_total != fastvideo_models::h3::pika::PIKA_PAIRS
+                    || fuse.rank != fastvideo_models::h3::pika::PIKA_RANK
+                {
+                    return Err(msg(format!(
+                        "pika-h3-flex {}: {} pairs rank {} in {}, expected {} pairs rank {} ({} {})",
+                        trunk.dir(),
+                        fuse.pairs_total,
+                        fuse.rank,
+                        path.display(),
+                        fastvideo_models::h3::pika::PIKA_PAIRS,
+                        fastvideo_models::h3::pika::PIKA_RANK,
+                        fastvideo_models::h3::pika::PIKA_REPO,
+                        trunk.adapter_rel(),
+                    )));
+                }
+                crate::rt::log::info(format_args!(
+                    "h3 pika-h3-flex {}: fuse {} pairs rank={} alpha={} scale={} ({}; {}; licence: {})",
+                    trunk.dir(),
+                    fuse.pairs_total,
+                    fuse.rank,
+                    fuse.alpha,
+                    fuse.effective_scale(),
+                    path.display(),
+                    trunk.release_id(),
+                    fastvideo_models::h3::pika::PIKA_LICENCE
+                ));
+                Some(fuse)
+            }
             H3AdapterPlan::Turbo { turbo, forwards } => {
                 // MiniMax-H3 Turbo LoRA (the MiniMax-H3-Turbo-Lora Space): base
                 // MiniMax-H3 + one adapter folded into the bf16 weights here, before
@@ -1206,7 +1275,10 @@ impl H3LoadPlan {
         // rounding; docs/techniques.md "LongLive-Plug recipes"), the merge
         // for everything else; `FASTVIDEO_H3_LORA_BRANCH` overrides.
         if let Some(fuse) = lora.as_mut() {
-            let plug = matches!(self.adapter, H3AdapterPlan::Plug(_));
+            let plug = matches!(
+                self.adapter,
+                H3AdapterPlan::Plug(_) | H3AdapterPlan::Pika(_)
+            );
             let mode =
                 crate::h3::lora::LoraMode::from_settings(&fastvideo_models::settings::Live, plug)?;
             fuse.set_mode(mode);
