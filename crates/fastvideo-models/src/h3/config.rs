@@ -1201,6 +1201,11 @@ pub const H3_SHORT_EDGE_1080P: usize = 1080;
 pub const H3_CANVAS_SHORT_1080P: usize = 1088;
 /// The 1080P tier's pixel budget: 1088 x 1920, 2.02x [`H3_MAX_PIXELS`].
 pub const H3_MAX_PIXELS_1080P: usize = 1088 * 1920;
+/// Open-H3-Regenerate-2K's output pixel budget: 2560 x 1440 (the 1440
+/// short edge at 16:9; [`super::regen::OUTPUT_MAX_PIXELS`]). Admitted for
+/// that recipe only ([`check_canvas_regen`]); every other H3 path keeps
+/// [`H3_MAX_PIXELS`] (or the 1080P tier's budget).
+pub const H3_MAX_PIXELS_REGEN_2K: usize = 2560 * 1440;
 /// The shortest clip [`H3Geometry`] admits: 4 s, which aligns to 107 frames.
 /// MiniMax's own H3 grid is "107-362 frames in steps of 17" (its `duration`
 /// is 4-15 s); 107 is `17 * 6 + 5`, 32 latents, one VAE decode chunk fewer
@@ -1373,6 +1378,28 @@ pub fn check_canvas_1080p(height: usize, width: usize) -> Result<(), String> {
     check_aspect(height, width)
 }
 
+/// [`check_canvas`] for Open-H3-Regenerate-2K's output canvas only: the
+/// same multiple-of-32 and aspect rules, up to [`H3_MAX_PIXELS_REGEN_2K`]
+/// (2560x1440 at 16:9, 1440x2560 at 9:16, 1440x1440 at 1:1). This admits
+/// the 1440-short-edge canvas for the regen recipe and nothing else; the
+/// pipeline additionally requires the canvas to be exactly the one the
+/// draft's aspect derives ([`super::regen::regen_canvases`]).
+pub fn check_canvas_regen(height: usize, width: usize) -> Result<(), String> {
+    let m = H3_CANVAS_MULTIPLE;
+    if height == 0 || width == 0 || !height.is_multiple_of(m) || !width.is_multiple_of(m) {
+        return Err(format!(
+            "h3 regen: height and width must be positive multiples of {m}, got {height}x{width}"
+        ));
+    }
+    if height * width > H3_MAX_PIXELS_REGEN_2K {
+        return Err(format!(
+            "h3 regen: canvas {height}x{width} is {} pixels, above the Regen-2K budget {H3_MAX_PIXELS_REGEN_2K} (1440x2560)",
+            height * width
+        ));
+    }
+    check_aspect(height, width)
+}
+
 /// The delivered size of a 1080P-tier generation canvas `(height, width)`:
 /// each side of [`H3_CANVAS_SHORT_1080P`] is centre-cropped to
 /// [`H3_SHORT_EDGE_1080P`] (1088x1920 -> 1080x1920, 1088x1088 -> 1080x1080,
@@ -1488,6 +1515,19 @@ impl H3Geometry {
         requested_frames: usize,
     ) -> Result<Self, String> {
         check_canvas_1080p(height, width)?;
+        Self::new(height, width, requested_frames)
+    }
+
+    /// [`Self::new`] validated by [`check_canvas_regen`]: Open-H3-
+    /// Regenerate-2K's 1440-short-edge output canvases (up to 2560 x 1440)
+    /// as well as the trained ones. For that recipe only; the frame count
+    /// is still the caller's to hold to the padded draft's 124.
+    pub fn checked_regen(
+        height: usize,
+        width: usize,
+        requested_frames: usize,
+    ) -> Result<Self, String> {
+        check_canvas_regen(height, width)?;
         Self::new(height, width, requested_frames)
     }
 
@@ -1613,6 +1653,30 @@ mod tests {
         assert_eq!(delivered_1080p(1920, 1088), (1920, 1080));
         assert_eq!(delivered_1080p(1088, 1088), (1080, 1080));
         assert_eq!(delivered_1080p(960, 2176), (960, 2176));
+    }
+
+    #[test]
+    fn regen_canvas_admits_only_the_2k_budget() {
+        // The released output canvases, which every other check refuses.
+        for (h, w) in [(1440, 2560), (2560, 1440), (1440, 1440), (960, 3840)] {
+            assert!(check_canvas_regen(h, w).is_ok(), "{h}x{w}");
+            assert!(
+                check_canvas(h, w).is_err(),
+                "{h}x{w} is above the trained cap"
+            );
+        }
+        let g = H3Geometry::checked_regen(1440, 2560, 124).unwrap();
+        assert_eq!(g.token_grid, (37, 45, 80));
+        assert_eq!(g.audio_latents, 207);
+        // Above the budget, off the multiple, or outside the aspect range.
+        assert!(check_canvas_regen(1440, 2592)
+            .unwrap_err()
+            .contains("Regen-2K budget"));
+        assert!(check_canvas_regen(1440, 2550)
+            .unwrap_err()
+            .contains("multiples"));
+        assert!(check_canvas_regen(512, 2560).is_err());
+        assert!(check_canvas_regen(0, 2560).is_err());
     }
 
     #[test]

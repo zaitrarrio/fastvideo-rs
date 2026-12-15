@@ -4,10 +4,10 @@
 # survives the device weight's rounding (the LongLive-Plug measurement,
 # docs/techniques.md); at rank 576 the branch holds ~5.8 GiB of bf16
 # factors. The draft is produced by the draft tier first (h3-plug-4step,
-# 1344x768, 121 frames, same prompt/seed) and handed over as a video file;
-# until the draft-conditioning generate entry lands
-# (docs/ports/regen2k-integration.md) the arms name the intended CLI shape
-# and the cell is not runnable. Schema: crates/fastvideo-lab/schemas/cell.v1.json.
+# 1344x768, 121 frames, same prompt/seed) and handed over as a video file
+# at {scratch}/h3-regen-draft.mp4 (stage it there before the run; the
+# generate entry is wired host-side, the GPU run is still pending —
+# docs/ports/regen2k-integration.md). Schema: crates/fastvideo-lab/schemas/cell.v1.json.
 schema = 1
 name = "h3-regen-2k"
 description = "Open-H3-Regenerate-2K: rank-576 LoRA branch against merge, 768p draft to 2560x1440, 3 explicit-sigma forwards, base-VAE decode"
@@ -25,7 +25,8 @@ note = "runpod-matrix.sh's default PROMPT and SEED; draft 1344x768x121 from h3-p
 regen_common = ["--prompt", "{prompt}", "--seed", "{seed}", "--text-encoder", "auto",
   "--text-cache", "{scratch}/h3-text-cache", "--text-weights", "{weights}/h3-base", "--warm"]
 regen = ["--mode", "fast", "h3", "gen", "--weights", "{weights}/h3-base", "--h3-recipe", "h3-regen-2k", "--dense",
-  "--height", "{height}", "--width", "{width}", "--clip-dir", "{runs}/{arm}/frames"]
+  "--height", "{height}", "--width", "{width}", "--num-frames", "124",
+  "--draft-video", "{scratch}/h3-regen-draft.mp4", "--clip-dir", "{runs}/{arm}/frames"]
 
 [[arm]]
 name = "regen-branch"

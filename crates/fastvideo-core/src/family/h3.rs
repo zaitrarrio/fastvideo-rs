@@ -106,6 +106,30 @@ fn h3_t2v_unwired(preset: &str, recipe: Option<&str>, conditioned: bool) -> bool
         && !recipe.is_some_and(fastvideo_models::h3::lora::is_sol_h3_rtx_recipe)
 }
 
+/// Open-H3-Regenerate-2K pairing: `--draft-video` and
+/// `--h3-recipe h3-regen-2k` come together, with no FL2VA/Ref2VA inputs.
+fn check_regen_pairing(recipe: Option<&str>, draft: bool, other_conditioning: bool) -> Result<()> {
+    let regen_recipe = recipe.is_some_and(fastvideo_models::h3::regen::is_regen_recipe);
+    if draft && !regen_recipe {
+        return Err(FastVideoError::Message(
+            "--draft-video is Open-H3-Regenerate-2K conditioning; pass --h3-recipe h3-regen-2k"
+                .into(),
+        ));
+    }
+    if regen_recipe && !draft {
+        return Err(FastVideoError::Message(
+            "--h3-recipe h3-regen-2k regenerates a draft; pass --draft-video <clip>".into(),
+        ));
+    }
+    if draft && other_conditioning {
+        return Err(FastVideoError::Message(
+            "regenerate-2k takes no --image/--last-image/--ref: the draft and the prompt are the conditioning"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 fn run(
     variant: &Variant,
     options: &AvGenerateOptions,
@@ -116,7 +140,13 @@ fn run(
     let o = &options.family.h3;
     let has_refs = !req.references().is_empty();
     let has_fl2va = req.first_image().is_some() || req.last_image().is_some();
-    if h3_t2v_unwired(variant.preset, o.recipe.as_deref(), has_refs || has_fl2va) {
+    let has_draft = req.draft_video().is_some();
+    check_regen_pairing(o.recipe.as_deref(), has_draft, has_refs || has_fl2va)?;
+    if h3_t2v_unwired(
+        variant.preset,
+        o.recipe.as_deref(),
+        has_refs || has_fl2va || has_draft,
+    ) {
         return Err(FastVideoError::NotImplemented {
             component: "minimax_h3".into(),
             detail: "base MiniMax-H3 T2AV needs --h3-recipe sol-h3-rtx; or use FastH3 for T2AV, or pass --image/--last-image (FL2VA) / --ref (Ref2VA image/video)".into(),
@@ -153,7 +183,25 @@ fn run(
         if let Some(f) = frames {
             request.num_frames = f as usize;
         }
-        if height.is_some() || width.is_some() || frames.is_some() {
+        if has_draft {
+            // The 16:9 output canvas; the pipeline refuses a canvas that
+            // is not the draft's own 1440-short-edge output.
+            if height.is_none() {
+                request.height = 1440;
+            }
+            if width.is_none() {
+                request.width = 2560;
+            }
+            if frames.is_none() {
+                request.num_frames = fastvideo_models::h3::regen::DRAFT_PADDED_FRAMES;
+            }
+            fastvideo_models::h3::config::H3Geometry::checked_regen(
+                request.height,
+                request.width,
+                request.num_frames,
+            )
+            .map_err(FastVideoError::Message)?;
+        } else if height.is_some() || width.is_some() || frames.is_some() {
             fastvideo_models::h3::config::H3Geometry::checked(
                 request.height,
                 request.width,
@@ -161,6 +209,7 @@ fn run(
             )
             .map_err(FastVideoError::Message)?;
         }
+        request.draft_video = req.draft_video().map(std::path::Path::to_path_buf);
         request.mp4 = options.save_mp4;
         request.first_image = req.first_image().map(std::path::Path::to_path_buf);
         request.last_image = req.last_image().map(std::path::Path::to_path_buf);
@@ -198,7 +247,7 @@ fn run(
         let pipeline_options = H3PipelineOptions {
             recipe,
             text_root: o.text_weights.clone(),
-            ref2va: has_refs || variant.preset == "sol_h3_ref2va",
+            ref2va: !has_draft && (has_refs || variant.preset == "sol_h3_ref2va"),
             adapter: o.adapter.clone(),
             dit_offload: dit_offload(o.dit_offload.as_deref())?,
             taeh3: o.tae_weights.clone(),
@@ -220,7 +269,7 @@ fn run(
     }
     #[cfg(not(feature = "cuda-cudarc"))]
     {
-        let _ = (variant, options, req, hooks, has_refs);
+        let _ = (variant, options, req, hooks, has_refs, has_draft);
         Err(FastVideoError::Message(
             "rebuild with --features cuda-cudarc to generate LTX/H3".into(),
         ))

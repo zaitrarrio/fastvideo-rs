@@ -84,22 +84,19 @@ Total new staging: ~14.4 GB.
 
 ## Remaining implementation (before the GPU run can pass)
 
-1. Draft-conditioning generate entry in the H3 pipeline: draft video
-   (121/124 frames) fit to the draft canvas, base-VAE encode with the
-   fixed posterior seed, normalise, `RegenUpscaler::forward`, initial
-   mix `(1-sigma0) * up + sigma0 * noise`, silent-audio rows, packed
-   layout at the output latent grid, 3 forwards through the existing
-   denoise loop (audio-clean already handled), unpatchify, denormalise,
-   base-VAE decode at 2560x1440, deliver 121 frames silent.
-   Hook points already in place: `RegenDraft::plan`, adapter plan +
-   branch, Sharp in the AdaLN table, `RegenUpscaler`, explicit-sigma
-   schedule. Canvas caps: the request geometry check must admit the
-   1440-short-edge canvas for this recipe only.
-2. Serve-engine task carrying a draft (protocol task name is an
-   integration decision; the family file currently says `extend` as the
-   closest existing task) + engine caps for the 2K canvas.
-3. CLI shape for the cell arms (`lab/cells/h3-regen-2k.toml` names the
-   intended argv; add the draft input flag it needs).
+Done host-side (2026-12-14, this branch): the draft-conditioning generate
+entry in `H3Pipeline::generate_hooked` (draft decode/fit/pad to 124,
+base-VAE encode at the fixed posterior seed, `RegenUpscaler::forward`,
+initial mix, encoded silence, 3 forwards, base-VAE decode cut to 121
+silent frames; recipe/draft pairing and dense-only refusals), the
+1440-short-edge canvas caps for this recipe only, the serve task
+(protocol `Task::Regen`, family tasks `["regen"]`, native
+`draft_video_url` carrying the draft as the single video reference), and
+the CLI flags (`fv-gpucheck h3 gen --draft-video`, `fastvideo generate
+--draft-video`). Host tests cover geometry/sigma/mix/pad/fps, the
+pairing refusals, a stub-draft decode/fit/pad, negotiate canvas/shape,
+and native normalize. What remains is the GPU run below plus the
+shared-file integration above; no GPU number exists yet.
 
 ## GKE verification plan (front-load one full case)
 
@@ -130,13 +127,24 @@ branch-vs-merge arm only if the first case passes):
 
 ## Exclusions / blockers (named)
 
-- No GPU verification yet; host tests only. No completion claimed.
-- Generate entry + serve task pending (above): the variant loads, it
-  cannot be requested end to end yet.
+- No GPU verification yet; host tests only. No completion claimed. The
+  generate entry, serve task and CLI flags are wired host-side; the
+  variant can be requested, it has not run on a GPU.
+- Served steps fixed at the released 3; 2-step / explicit-start grids
+  are host contract only (the verify script's twostep arm stays
+  skipped). Draft-latent input is not wired (draft video only).
+  Torch-RNG noise parity is not claimed.
 - `vae_fast/` decoder not implemented; base-VAE decode only (~30 s at
   2K in the reference).
 - Audio and keyframe/reference carry-over: none; silent output.
 - Dense attention only at 2K (no VSA; labelled).
+- Shared bookkeeping still integration's (not edited on this branch):
+  catalog/variant counts (`variant_counts` fails 42 vs 41 until updated),
+  families-gen, `EMBEDDED_GOLD`, tiers.md, verify-weights.sh, gold cell.
+  The serve capabilities/param goldens could not run here:
+  `crates/fastvideo-serve/tests/compat/serve.toml` is absent on the base
+  commit, so both golden tests fail NotFound before comparing; regenerate
+  them for the `regen` task / `draft_video_url` surface at integration.
 - Branch residency ~5.8 GiB bf16 factors on top of the MXFP8 base;
   bf16 base + branch is expected to exceed 96 GiB (h3-rs merged peaked
   92.5/97.9 GB) — served profile is MXFP8.

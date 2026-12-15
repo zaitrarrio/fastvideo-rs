@@ -22,8 +22,8 @@
 use std::path::{Path, PathBuf};
 
 use super::config::{
-    audio_latent_num_frames, video_latent_num_frames, H3_CANVAS_MULTIPLE, H3_FPS, H3_MAX_PIXELS,
-    H3_SHORT_EDGE,
+    audio_latent_num_frames, video_latent_num_frames, H3Geometry, H3_CANVAS_MULTIPLE, H3_FPS,
+    H3_MAX_PIXELS, H3_MAX_PIXELS_REGEN_2K, H3_SHORT_EDGE,
 };
 use super::lora::SolH3AdapterSpec;
 
@@ -43,7 +43,7 @@ pub const DRAFT_PADDED_FRAMES: usize = 124;
 pub const OUTPUT_FRAMES: usize = DRAFT_FRAMES;
 /// Output short edge; 16:9 is 2560x1440.
 pub const OUTPUT_SHORT_EDGE: usize = 1440;
-pub const OUTPUT_MAX_PIXELS: usize = 2560 * 1440;
+pub const OUTPUT_MAX_PIXELS: usize = H3_MAX_PIXELS_REGEN_2K;
 /// The release's 16:9 output canvas `(height, width)`.
 pub const OUTPUT_SIZE: (usize, usize) = (1440, 2560);
 
@@ -446,6 +446,42 @@ impl RegenPlan {
     pub fn video_tokens(&self) -> usize {
         self.latent_frames * (self.output_latent.0 / 2) * (self.output_latent.1 / 2)
     }
+
+    /// The packed-layout geometry of the refine forwards: the output
+    /// canvas at the padded draft's frame count (124; the decoder's tail
+    /// is cut to [`OUTPUT_FRAMES`] on delivery).
+    pub fn geometry(&self) -> Result<H3Geometry, String> {
+        H3Geometry::checked_regen(
+            self.output_canvas.0,
+            self.output_canvas.1,
+            DRAFT_PADDED_FRAMES,
+        )
+    }
+
+    /// Hold a caller's requested `(height, width, num_frames)` to this
+    /// plan: the canvas is exactly the output canvas the draft's aspect
+    /// derives (a portrait draft does not regenerate onto a landscape
+    /// canvas) and the frame count is the padded draft's. Every refusal
+    /// names the canvas to ask for instead.
+    pub fn check_request(
+        &self,
+        height: usize,
+        width: usize,
+        num_frames: usize,
+    ) -> Result<(), String> {
+        if (height, width) != self.output_canvas {
+            return Err(format!(
+                "h3 regen: this draft regenerates to {}x{} (height x width), not {height}x{width}; ask for the draft's own 1440-short-edge canvas",
+                self.output_canvas.0, self.output_canvas.1
+            ));
+        }
+        if num_frames != DRAFT_PADDED_FRAMES {
+            return Err(format!(
+                "h3 regen: num_frames must be {DRAFT_PADDED_FRAMES} (the padded draft; {OUTPUT_FRAMES} frames are delivered), got {num_frames}"
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// `resolve_upscale_geometry`: the target latent `(h, w)` after 32-pixel
@@ -588,6 +624,70 @@ pub fn silent_audio_samples(sample_rate: usize) -> usize {
     ((DRAFT_PADDED_FRAMES as f64 / H3_FPS as f64) * sample_rate as f64).round() as usize
 }
 
+/// The draft's frame rate must be the model's: 121/124 frames are read as
+/// a 24 fps clip, so a draft at another rate is refused rather than
+/// silently retimed. Half a frame per second of container slack.
+pub fn check_draft_fps(fps: f64) -> Result<(), String> {
+    if !fps.is_finite() || (fps - H3_FPS as f64).abs() > 0.5 {
+        return Err(format!(
+            "h3 regen: the draft must be {H3_FPS} fps, got {fps:.3}"
+        ));
+    }
+    Ok(())
+}
+
+/// Pad packed RGB24 draft frames (`frames` of `height` x `width`) to
+/// [`DRAFT_PADDED_FRAMES`] by holding the last frame; a pre-padded draft
+/// passes through. The count is held to the contract (121 or 124).
+pub fn pad_draft_frames(
+    frames_u8: &[u8],
+    frames: usize,
+    height: usize,
+    width: usize,
+) -> Result<Vec<u8>, String> {
+    if !matches!(frames, DRAFT_FRAMES | DRAFT_PADDED_FRAMES) {
+        return Err(format!(
+            "h3 regen: the draft must hold {DRAFT_FRAMES} frames (or {DRAFT_PADDED_FRAMES} pre-padded), got {frames}"
+        ));
+    }
+    let frame_bytes = height * width * 3;
+    if frame_bytes == 0 || frames_u8.len() != frames * frame_bytes {
+        return Err(format!(
+            "h3 regen: {} draft bytes for {frames} frames of {height}x{width}",
+            frames_u8.len()
+        ));
+    }
+    let mut out = frames_u8.to_vec();
+    let last = frames_u8[(frames - 1) * frame_bytes..].to_vec();
+    for _ in frames..DRAFT_PADDED_FRAMES {
+        out.extend_from_slice(&last);
+    }
+    Ok(out)
+}
+
+/// The initial video rows: `(1 - sigma0) * upscaled + sigma0 * noise` over
+/// patchified rows (the upscaled draft latent and the seeded noise, same
+/// layout). Host f32, the order the pipeline mixes in.
+pub fn mix_initial_rows(
+    plan: &RegenPlan,
+    upscaled_rows: &[f32],
+    noise_rows: &[f32],
+) -> Result<Vec<f32>, String> {
+    if upscaled_rows.len() != noise_rows.len() {
+        return Err(format!(
+            "h3 regen: upscaled rows hold {} values, noise rows {}",
+            upscaled_rows.len(),
+            noise_rows.len()
+        ));
+    }
+    let (keep, noise) = plan.initial_mix();
+    Ok(upscaled_rows
+        .iter()
+        .zip(noise_rows)
+        .map(|(u, n)| keep * u + noise * n)
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -727,5 +827,56 @@ mod tests {
         assert!(is_regen_recipe("h3-regen-2k") && is_regen_recipe("regen"));
         assert!(!is_regen_recipe("h3-plug-4step"));
         assert_eq!(silent_audio_samples(32000), 165333);
+    }
+
+    #[test]
+    fn plan_geometry_and_request_check() {
+        let plan = RegenDraft::new("a fox", 1344, 768, 7).plan().unwrap();
+        let g = plan.geometry().unwrap();
+        assert_eq!((g.height, g.width, g.num_frames), (1440, 2560, 124));
+        assert_eq!(g.latent_frames, plan.latent_frames);
+        assert_eq!(g.audio_latents, plan.audio_latents);
+        assert_eq!(g.video_rows(), plan.video_tokens());
+        assert!(plan.check_request(1440, 2560, 124).is_ok());
+        // The draft canvas, the transposed canvas and a wrong length refuse.
+        assert!(plan
+            .check_request(768, 1344, 124)
+            .unwrap_err()
+            .contains("1440x2560"));
+        assert!(plan.check_request(2560, 1440, 124).is_err());
+        assert!(plan
+            .check_request(1440, 2560, 121)
+            .unwrap_err()
+            .contains("124"));
+        // A portrait draft derives the portrait canvas and geometry.
+        let plan = RegenDraft::new("a fox", 768, 1344, 7).plan().unwrap();
+        assert_eq!(plan.output_canvas, (2560, 1440));
+        assert_eq!(plan.geometry().unwrap().token_grid, (37, 80, 45));
+        assert!(plan.check_request(2560, 1440, 124).is_ok());
+    }
+
+    #[test]
+    fn draft_fps_pad_and_mix() {
+        assert!(check_draft_fps(24.0).is_ok());
+        assert!(check_draft_fps(23.976).is_ok());
+        assert!(check_draft_fps(12.0).unwrap_err().contains("24 fps"));
+        assert!(check_draft_fps(f64::NAN).is_err());
+
+        // 121 frames of 2x1: the last frame repeats to 124.
+        let frame = |v: u8| [v; 6];
+        let mut draft: Vec<u8> = (0..121u8).flat_map(frame).collect();
+        let padded = pad_draft_frames(&draft, 121, 2, 1).unwrap();
+        assert_eq!(padded.len(), 124 * 6);
+        assert_eq!(&padded[121 * 6..], &[120u8; 18]);
+        draft.extend_from_slice(&[9u8; 18]);
+        assert_eq!(pad_draft_frames(&draft, 124, 2, 1).unwrap(), draft);
+        assert!(pad_draft_frames(&draft, 122, 2, 1).is_err());
+        assert!(pad_draft_frames(&draft[..6], 121, 2, 1).is_err());
+
+        let plan = RegenDraft::new("a fox", 1344, 768, 7).plan().unwrap();
+        let mixed = mix_initial_rows(&plan, &[1.0, 0.0], &[0.0, 1.0]).unwrap();
+        assert!((mixed[0] - 0.090625).abs() < 1e-6);
+        assert!((mixed[1] - 0.909375).abs() < 1e-6);
+        assert!(mix_initial_rows(&plan, &[1.0], &[0.0, 1.0]).is_err());
     }
 }

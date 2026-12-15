@@ -7,12 +7,18 @@ the base model's VAE decode. Silent output: encoded silence only
 conditions the DiT.
 
 Status: host semantics, recipe contract, adapter branch, Sharp AdaLN
-folding and the upscaler device entry are implemented and host-tested
-(2026-12-14). The draft-conditioning generate entry (draft video/latent
-in, 2K clip out through the serve engine) and every GPU number are
-pending; see `docs/ports/regen2k-integration.md` for the exact remaining
-work and the GKE verification plan. Nothing here is verified on a GPU in
-this repository yet, and no completion is claimed from host tests.
+folding, the upscaler device entry and the draft-conditioning generate
+entry are implemented and host-tested (2026-12-14): draft decode/fit/pad,
+base-VAE encode, latent upscale, initial-state mix, encoded silence,
+3 forwards, base-VAE 2K decode cut to 121 silent frames, wired through
+`H3Pipeline::generate_hooked`, the protocol task `regen` (native
+`draft_video_url`, one draft video reference), `fv-gpucheck h3 gen
+--draft-video` and `fastvideo generate --draft-video`. Every GPU number
+is still pending; see `docs/ports/regen2k-integration.md` for the GKE
+verification plan. Nothing here is verified on a GPU in this repository
+yet, and no completion is claimed from host tests. Licence: MiniMax H3
+Community License, territory excludes US/EU/UK/South Korea; no
+commercial-readiness claim.
 
 ## Sources
 
@@ -136,11 +142,14 @@ folded into the LoRA, LMS Sharp); see the release README.
 
 ## Not implemented / exclusions
 
-- The draft-conditioning generate entry: draft video decode + fit + VAE
-  encode (or draft-latent input), silent-audio encode, initial-state
-  mix, 2K decode with the 121-frame cut, and the serve-engine task that
-  carries a draft. Until it lands the variant loads but cannot be
-  requested end to end.
+- Draft-latent input (a pre-encoded latent instead of a draft video):
+  not wired; the entry takes a draft video only.
+- The 2-step and explicit-start grids are host contract only; the served
+  recipe is fixed at the released 3 forwards (the Sharp/AdaLN table is
+  built for that ladder), so no steps knob is served.
+- Torch-RNG noise parity: the initial mix uses this repo's seeded noise
+  rows, as elsewhere in H3; oracle comparison is visual/metric, not
+  bit-exact.
 - `vae_fast/` fast decoder (above).
 - Audio carry-over, keyframe/reference carry-over.
 - VSA at 2K (not trained; dense only, labelled as such).

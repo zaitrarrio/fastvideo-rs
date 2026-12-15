@@ -76,9 +76,8 @@ run_arm() { # run_arm <arm> <draft> <height> <width> [env...]
   local dir="$OUT/$arm"; mkdir -p "$dir"
   log "arm $arm: draft=$draft -> ${w}x${h}"
   local t0; t0=$(date +%s)
-  # NOTE: --draft-video is the pending generate-entry flag
-  # (docs/ports/regen2k-integration.md "Remaining implementation" 1/3);
-  # until it lands this arm fails fast and the log says so.
+  # --draft-video: the draft-conditioning entry (host-wired; this run is
+  # its GPU gate — docs/ports/regen2k-integration.md).
   env "$@" "$FV_GPUCHECK" --keep-going --mode fast --techniques h3/regen_2k_dense \
     h3 gen --weights "$WEIGHTS/h3-base" --h3-recipe h3-regen-2k --dense \
     --height "$h" --width "$w" --num-frames 124 \

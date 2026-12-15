@@ -1715,9 +1715,10 @@ weights = "${weights}/h3-base"
 # curve AdaLN branches, 3 Euler forwards on explicit sigmas, base-VAE
 # decode. Silent output (encoded silence conditions the DiT). Untiered.
 # Licence: MiniMax H3 Community License, territory excludes US/EU/UK/South
-# Korea. The draft-conditioning serving entry is integration work
-# (docs/ports/regen2k-integration.md); tasks name the closest protocol task
-# until a draft task exists.
+# Korea; no commercial-readiness claim. Served as task "regen" (native
+# `draft_video_url`): exactly one draft video reference, 124 frames in,
+# 121 silent frames out. GPU verification pending
+# (docs/ports/regen2k-integration.md).
 [[variants]]
 id = "h3-regen-2k"
 served_names = ["regen-2k"]
@@ -1762,7 +1763,7 @@ guidance_2 = false
 flow_shift = false
 
 [variants.serving]
-tasks = ["extend"]
+tasks = ["regen"]
 frames_default = 124
 
 [variants.engine]

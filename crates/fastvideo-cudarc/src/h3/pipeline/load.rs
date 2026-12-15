@@ -1614,6 +1614,7 @@ impl H3LoadPlan {
             load_timings,
             booking: std::sync::Mutex::new(booking),
             vdn: self.vdn.map(|c| c.transform),
+            regen_weights: self.regen,
             vsa_fp4,
             #[cfg(feature = "cuda")]
             graphs: std::sync::Mutex::new(None),
