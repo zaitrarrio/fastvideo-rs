@@ -210,7 +210,7 @@ impl Block {
     }
 }
 
-struct Upscaler {
+pub(crate) struct Upscaler {
     conv_in: Conv3d,
     embed_in: Linear,
     embed_up: Linear,
@@ -222,7 +222,7 @@ struct Upscaler {
 }
 
 impl Upscaler {
-    fn load(path: &Path) -> Result<Self> {
+    pub(crate) fn load(path: &Path) -> Result<Self> {
         let map = WeightMap::open_files(&[path.to_path_buf()])?;
         let root = if map.has_tensor("conv_in.weight") {
             ""
@@ -330,7 +330,12 @@ impl Upscaler {
         })
     }
 
-    fn forward(&self, x: &CudaTensor, scale: f32, target: [usize; 3]) -> Result<CudaTensor> {
+    pub(crate) fn forward(
+        &self,
+        x: &CudaTensor,
+        scale: f32,
+        target: [usize; 3],
+    ) -> Result<CudaTensor> {
         if x.rank() != 5 {
             return Err(msg(format!(
                 "h3 upscaler: expected NCDHW, got {:?}",

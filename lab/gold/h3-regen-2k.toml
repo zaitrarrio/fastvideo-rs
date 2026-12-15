@@ -1,0 +1,111 @@
+# Gold standard of `h3-regen-2k` (h3, untiered): docs/adr/0009-gold-standard-files.md.
+# Every number is copied from the [[source]] that cites it; absent numbers are listed under [[gap]].
+# `fv-lab run gold` (plan D1/D3) fills [last_validated] and replaces these with its own run record.
+# Open-H3-Regenerate-2K: a 768p draft (1344x768, 121 frames) regenerated at
+# 2560x1440 through the 3-D latent upscaler, the rank-576 LoRA as an
+# unmerged branch, the Sharp curve AdaLN branches, 3 Euler forwards on
+# explicit sigmas [0.909375, 6/7, 2/3, 0], base-VAE decode, silent output.
+# Licence: MiniMax H3 Community License; territory excludes US/EU/UK/South
+# Korea (separate MiniMax authorization needed there), royalty-free
+# commercial use in-territory to $20M/yr, "MiniMax H3" display in commercial
+# UI, no improving another AI model with outputs/weights, hosted generation
+# needs safeguards + a violation-report mechanism. Not commercial-ready.
+
+schema = 1
+
+[model]
+variant = "h3-regen-2k"
+family = "h3"
+profile = "h3/regen_2k_dense"
+
+[tier]
+gpu = "RTX PRO 6000 Blackwell"
+sm = 120
+vram_gib = 96
+offer = "runpod: NVIDIA RTX PRO 6000 Blackwell Server Edition, EU-RO-1 (plan §1: the gold-standard GPU)"
+
+[workload]
+width = 2560
+height = 1440
+frames = 124
+fps = 24
+steps = 3
+prompt_set = "scripts/gpu/prompts-eval.json (the five gate prompts)"
+note = "No gold run yet: the variant landed 2026-12-14 (host semantics, contract, adapter branch, Sharp AdaLN, upscaler entry); the draft-conditioning generate entry and the GKE GPU run are pending (docs/ports/regen2k-integration.md). The reference repository's run (h3-rs, docs/runs/2026-11-12-runpod-pro6000-variants, its own binary, LoRA merged) took 3 x 98.8-99.6 s forwards + 160 s prepare + 30.7 s base-VAE decode at 2560x1440 on this GPU class; not a fastvideo-rs number. frames counts the padded 124 the pipeline encodes; 121 are delivered."
+
+[latency]
+
+[quality]
+
+[cost]
+usd_per_hr = 2.49
+
+[[source]]
+fields = []
+path = "docs/ports/h3-regen-2k.md"
+heading = "Open-H3-Regenerate-2K"
+date = "2026-12-14"
+note = "The recipe, draft contract, weight layout and licence. Not a D2 source; named here so D3 knows where to look."
+
+[[source]]
+fields = ["cost.usd_per_hr"]
+path = "docs/perf/h3-nvfp4-tier-options.md"
+heading = "H3 NVFP4 tier: three speed / quality options (2026-10-14)"
+date = "2026-10-14"
+note = "RTX PRO 6000 at $2.49/hr in EU-RO-1, the most recent dated price of the class. usd_per_clip = usd_per_hr x latency.p50_s / 3600, derived once a gold run gives p50_s."
+
+[[gap]]
+field = "latency.p50_s"
+why = "no gold run of this variant yet; the h3-rs reference (~450 s end to end on the Server Edition, LoRA merged) is another binary and is not copied"
+
+[[gap]]
+field = "latency.min_s"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "latency.max_s"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "latency.denoise_s"
+why = "no gold run yet; 3 dense forwards at 37x45x80 video tokens plus the rank-576 branch, unmeasured here"
+
+[[gap]]
+field = "latency.decode_s"
+why = "no gold run yet; base-VAE decode at 2560x1440 was 30.7 s in the h3-rs reference, unmeasured here"
+
+[[gap]]
+field = "latency.load_s"
+why = "no gold run yet; the FP32 LoRA (12.45 GB) and Sharp branches (1.24 GB) read at load"
+
+[[gap]]
+field = "latency.peak_gib"
+why = "no gold run yet; MXFP8 base + ~5.8 GiB bf16 branch factors + 2K activations, unmeasured here"
+
+[[gap]]
+field = "latency.fps"
+why = "a clip, not a stream"
+
+[[gap]]
+field = "latency.ttff_s"
+why = "a clip, not a stream"
+
+[[gap]]
+field = "quality.psnr_vs_upstream_min_db"
+why = "no measurement against the release's PyTorch run or the h3-rs oracle yet; lab/cells/h3-regen-2k.toml is the comparison cell"
+
+[[gap]]
+field = "quality.lpips_vs_upstream_max"
+why = "no measurement yet"
+
+[[gap]]
+field = "quality.sharpness_ratio"
+why = "no measurement yet"
+
+[[gap]]
+field = "quality.jitter_ratio"
+why = "no measurement yet"
+
+[[gap]]
+field = "cost.usd_per_clip"
+why = "derived from latency.p50_s, which has no gold run yet"

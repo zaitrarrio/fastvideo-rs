@@ -776,6 +776,20 @@ impl AdaLnTable {
         schedule: &H3JointSchedule,
         lora: &mut Option<super::lora::H3LoraFuse>,
     ) -> Result<Self> {
+        Self::precompute_with_sharp(cfg, map, schedule, lora, None)
+    }
+
+    /// [`Self::precompute_with`], plus Open-H3-Regenerate-2K's Sharp curve
+    /// branches: each block's projection output row at model time `t` gets
+    /// `curve_B * curve_A * interp(adaln_t_table, t)` added before the
+    /// `1 + scale` fold ([`fastvideo_models::h3::regen::SharpCurve`]).
+    pub fn precompute_with_sharp(
+        cfg: &H3TransformerConfig,
+        map: &WeightMap,
+        schedule: &H3JointSchedule,
+        lora: &mut Option<super::lora::H3LoraFuse>,
+        sharp: Option<&fastvideo_models::h3::regen::SharpCurve>,
+    ) -> Result<Self> {
         let steps = schedule.num_steps();
         let (hidden, te) = (cfg.hidden_size, cfg.time_embed_dim);
         // Row 2i is the video timestep of step i, row 2i + 1 the audio one;
@@ -816,7 +830,7 @@ impl AdaLnTable {
         let mut keyframe_mods = vec![0f32; cfg.num_layers * MODALITY_NUM * slice];
         for b in 0..cfg.num_layers {
             let prefix = format!("transformer_blocks.{b}.adaln_proj.linear");
-            let y: Vec<f32> = match (&factorized, &s) {
+            let mut y: Vec<f32> = match (&factorized, &s) {
                 (Some(f), _) => f.project(map, &prefix, cfg.adaln_out_dim(), 2 * steps + 1)?,
                 (None, Some(s)) => {
                     let proj = load_linear(map, &prefix, te, cfg.adaln_out_dim(), true, lora)?;
@@ -827,6 +841,9 @@ impl AdaLnTable {
                 }
                 (None, None) => unreachable!("full-rank AdaLN always has its input"),
             };
+            if let Some(curve) = sharp {
+                curve.add_into(b, &timesteps, &mut y).map_err(msg)?;
+            }
             let width = cfg.adaln_out_dim();
             for i in 0..steps {
                 for tag in [TAG_VIDEO, TAG_TEXT, TAG_AUDIO] {
@@ -3114,6 +3131,35 @@ impl H3Transformer {
         residency: Residency,
         nvfp4: Option<&super::nvfp4::Nvfp4Dit>,
     ) -> Result<Self> {
+        Self::load_with_sharp(
+            cfg,
+            map,
+            schedule,
+            with_gate,
+            adaln_cache,
+            lora,
+            residency,
+            nvfp4,
+            None,
+        )
+    }
+
+    /// [`Self::load_with_nvfp4`], plus the Sharp curve branches folded into
+    /// the AdaLN table (Open-H3-Regenerate-2K). A Sharp table is never read
+    /// from or written to the AdaLN cache: the cache key does not name the
+    /// branches.
+    #[allow(clippy::too_many_arguments)]
+    pub fn load_with_sharp(
+        cfg: H3TransformerConfig,
+        map: &WeightMap,
+        schedule: &H3JointSchedule,
+        with_gate: bool,
+        adaln_cache: Option<&std::path::Path>,
+        lora: &mut Option<super::lora::H3LoraFuse>,
+        residency: Residency,
+        nvfp4: Option<&super::nvfp4::Nvfp4Dit>,
+        sharp: Option<&fastvideo_models::h3::regen::SharpCurve>,
+    ) -> Result<Self> {
         if cfg.rotary_dim() > cfg.attention_head_dim || !cfg.freq_dim.is_multiple_of(2) {
             return Err(msg(format!(
                 "h3 dit: {} rotary channels of a {}-wide head",
@@ -3134,8 +3180,11 @@ impl H3Transformer {
             None => QuantMode::from_env().map_err(msg)?,
         };
         // The AdaLN projections are evaluated in bf16 under the recipes too.
-        let table = with_quant_act(quant, || {
-            AdaLnTable::load_or_precompute_with(&cfg, map, schedule, adaln_cache, lora)
+        let table = with_quant_act(quant, || match sharp {
+            Some(curve) => {
+                AdaLnTable::precompute_with_sharp(&cfg, map, schedule, lora, Some(curve))
+            }
+            None => AdaLnTable::load_or_precompute_with(&cfg, map, schedule, adaln_cache, lora),
         })?;
         let plan = H3QuantPlan::new(quant, cfg.num_layers, cfg.num_refiner_layers);
         // A ModelOpt NVFP4 DiT keeps its attention bf16 in the file: unless it

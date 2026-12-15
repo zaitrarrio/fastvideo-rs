@@ -537,6 +537,7 @@ fn contract_from_inference_json(path: &Path) -> Result<H3InferenceContract> {
             vsa_tile_size: 64,
             dense,
             sigma_source: H3SigmaSource::Dmd,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -682,6 +683,7 @@ fn pdd_contract_from_json(
         vsa_tile_size: tile,
         dense: vsa <= 0.0,
         sigma_source: H3SigmaSource::Pdd,
+        explicit_sigmas: Vec::new(),
         fresh_noise: false,
         pdd: Some(pdd),
         vsa_ref_keep_rate: f("vsa_ref_keep_rate"),
@@ -919,7 +921,10 @@ pub fn denoise(
             audio = fresh_noise_step(&schedule.audio, step, &audio, &v_audio, rng.as_mut())?;
         } else {
             video = scheduler_step(&schedule.video, step, &video, &v_video)?;
-            audio = scheduler_step(&schedule.audio, step, &audio, &v_audio)?;
+            // Regen-2K: the silent audio is clean conditioning, never stepped.
+            if !schedule.audio_clean {
+                audio = scheduler_step(&schedule.audio, step, &audio, &v_audio)?;
+            }
         }
         if dumping {
             crate::rt::dump::tensor(&format!("video_vel_step{:02}", step + 1), &v_video)?;
@@ -1052,6 +1057,9 @@ fn dit_tree_identity(
         }
     } else if name.is_some_and(|r| PlugRecipe::named(r).is_some() || is_pika_recipe(r)) {
         // Branch adapters are not in a pre-quantized tree.
+        return Ok(None);
+    } else if name.is_some_and(fastvideo_models::h3::regen::is_regen_recipe) {
+        // The rank-576 branch + Sharp AdaLN deltas have no stored tree form.
         return Ok(None);
     } else if name.is_some_and(|r| parse_turbo_recipe(r).is_some()) {
         // Turbo LoRAs: merged at load, no pre-quantized tree (yet).

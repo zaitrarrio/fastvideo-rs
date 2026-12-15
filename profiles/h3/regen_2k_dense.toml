@@ -1,0 +1,21 @@
+# Open-H3-Regenerate-2K served as a family variant (families/h3.toml
+# `h3-regen-2k`): base MiniMax-H3 with the rank-576 LoRA run as an unmerged
+# branch at forward time (FASTVIDEO_H3_LORA_BRANCH, default on for this
+# recipe), the base quantized to MXFP8 alone, bf16 activations, dense
+# attention (no VSA), 3 Euler forwards on the released explicit sigmas.
+# docs/ports/h3-regen-2k.md.
+
+[id]
+name = "regen_2k_dense"
+family = "minimax_h3"
+description = "Open-H3-Regenerate-2K: 768p draft to 2560x1440, rank-576 LoRA branch + Sharp curve, dense attention, MXFP8."
+
+[pipeline]
+model = "h3"
+recipe = "h3-regen-2k"
+
+[techniques.dense_attention]
+
+[techniques.mxfp8]
+
+[techniques.bf16_activations]

@@ -1708,3 +1708,75 @@ text_weights = "${weights}/h3-base"
 warmup = false
 warmup_blocking = false
 weights = "${weights}/h3-base"
+
+# Open-H3-Regenerate-2K (docs/ports/h3-regen-2k.md): a 768p draft (121
+# frames) regenerated at a 1440 short edge (2560x1440 at 16:9) through the
+# 3-D latent upscaler, the rank-576 LoRA as an unmerged branch, the Sharp
+# curve AdaLN branches, 3 Euler forwards on explicit sigmas, base-VAE
+# decode. Silent output (encoded silence conditions the DiT). Untiered.
+# Licence: MiniMax H3 Community License, territory excludes US/EU/UK/South
+# Korea. The draft-conditioning serving entry is integration work
+# (docs/ports/regen2k-integration.md); tasks name the closest protocol task
+# until a draft task exists.
+[[variants]]
+id = "h3-regen-2k"
+served_names = ["regen-2k"]
+public_names = ["MiniMax-H3-Regenerate-2K"]
+resident_default = true
+recipe_name = "h3-regen-2k"
+trees = ["h3-base", "open-h3-regenerate-2k"]
+
+[variants.gpu]
+min_vram_gib = 96
+min_sm = 89
+needs = ["fp8"]
+
+[variants.caps.frames]
+step = 17
+offset = 5
+min = 124
+max = 124
+
+[variants.caps.canvas]
+multiple = 32
+max_area = 3686400
+aspect = [0.25, 4.0]
+short_edges = [1440]
+
+[variants.caps.fps]
+allowed = [24]
+default = 24
+
+[variants.caps.refs]
+images = 0
+videos = 1
+audios = 0
+total = 1
+
+[variants.caps.knobs]
+seed = true
+negative = false
+steps = false
+guidance = false
+guidance_2 = false
+flow_shift = false
+
+[variants.serving]
+tasks = ["extend"]
+frames_default = 124
+
+[variants.engine]
+dense = true
+family = "h3"
+hd_1080p = false
+i2v_encoder = "auto"
+profile = "h3/regen_2k_dense"
+recipe = "h3-regen-2k"
+ref2va = false
+short_edge = 1440
+steps = 3
+text_encoder = "auto"
+text_weights = "${weights}/h3-base"
+warmup = false
+warmup_blocking = false
+weights = "${weights}/h3-base"

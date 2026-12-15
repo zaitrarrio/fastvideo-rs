@@ -652,6 +652,12 @@ pub enum H3SigmaSource {
     /// `linspace(0.999, 0, pdd_steps + 1)` fine grid at
     /// [`H3PddContract::step_indices`] (see [`super::schedule::H3PddPlan`]).
     Pdd,
+    /// Explicit sigma points ([`H3InferenceContract::explicit_sigmas`]),
+    /// handed to the scheduler as-is: Open-H3-Regenerate-2K's released
+    /// three-step refine grid ([`super::regen::REGEN_SIGMAS_3`]). The audio
+    /// rows are clean conditioning (timestep 1, never stepped), not a
+    /// second ladder.
+    Explicit,
 }
 
 /// The PDD fields of a `fastvideo_inference.json` (FastH3 Omni:
@@ -715,6 +721,9 @@ pub struct H3InferenceContract {
     /// Dense attention without `to_gate_compress` / VSA (Preview Dense, Sol-H3 1-GPU).
     pub dense: bool,
     pub sigma_source: H3SigmaSource,
+    /// Sigma points for [`H3SigmaSource::Explicit`] (`forwards + 1` values,
+    /// strictly decreasing to 0); empty for every other source.
+    pub explicit_sigmas: Vec<f64>,
     /// The LongLive-Plug H3 few-step student's transition
     /// (`fresh_noise_scheduler_4step.py`): predict `x0 = x + sigma v`, then
     /// draw fresh noise for the next point, `x' = t' x0 + (1 - t') n`, video
@@ -748,6 +757,7 @@ impl H3InferenceContract {
             vsa_tile_size: 128,
             dense: false,
             sigma_source: H3SigmaSource::Pdd,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: Some(H3PddContract {
                 step_indices: (0..=32).step_by(4).collect(),
@@ -770,6 +780,7 @@ impl H3InferenceContract {
             vsa_tile_size: 64,
             dense: false,
             sigma_source: H3SigmaSource::Dmd,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -791,6 +802,7 @@ impl H3InferenceContract {
             vsa_tile_size: 64,
             dense: false,
             sigma_source: H3SigmaSource::Dmd,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -811,6 +823,7 @@ impl H3InferenceContract {
             vsa_tile_size: 64,
             dense: true,
             sigma_source: H3SigmaSource::Dmd,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -828,6 +841,7 @@ impl H3InferenceContract {
         Self {
             dmd_denoising_steps: Vec::new(),
             sigma_source: H3SigmaSource::Uniform,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -841,6 +855,7 @@ impl H3InferenceContract {
         Self {
             dmd_denoising_steps: Vec::new(),
             sigma_source: H3SigmaSource::Uniform,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -871,6 +886,7 @@ impl H3InferenceContract {
             vsa_tile_size: 64,
             dense: true,
             sigma_source: H3SigmaSource::Uniform,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -892,6 +908,7 @@ impl H3InferenceContract {
             vsa_tile_size: 64,
             dense: false,
             sigma_source: H3SigmaSource::Uniform,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -916,6 +933,7 @@ impl H3InferenceContract {
             vsa_tile_size: 64,
             dense: true,
             sigma_source: H3SigmaSource::Uniform,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -983,7 +1001,34 @@ impl H3InferenceContract {
             vsa_tile_size: 64,
             dense: true,
             sigma_source: H3SigmaSource::Dmd,
+            explicit_sigmas: Vec::new(),
             fresh_noise: true,
+            pdd: None,
+            vsa_ref_keep_rate: None,
+        }
+    }
+
+    /// Open-H3-Regenerate-2K (`h3-regen-2k`, [`super::regen`]): base
+    /// MiniMax-H3 plus the rank-576 LoRA as an unmerged branch and the Sharp
+    /// curve AdaLN branches, three Euler forwards on the released explicit
+    /// sigmas, guidance 1.0, dense attention (no VSA: the refiner was not
+    /// trained with it; the release's `standard_fwd` is dense BF16). The
+    /// shifts are inert — explicit sigmas are handed over as-is and the
+    /// audio rows are clean silent conditioning.
+    pub fn regen_2k() -> Self {
+        Self {
+            dmd_denoising_steps: Vec::new(),
+            num_inference_steps: super::regen::REGEN_SIGMAS_3.len(),
+            transformer_forwards: super::regen::REGEN_SIGMAS_3.len() - 1,
+            video_scheduler_shift: 12.0,
+            audio_scheduler_shift: 3.0,
+            guidance_scale: 1.0,
+            vsa_sparsity: 0.0,
+            vsa_tile_size: 64,
+            dense: true,
+            sigma_source: H3SigmaSource::Explicit,
+            explicit_sigmas: super::regen::REGEN_SIGMAS_3.to_vec(),
+            fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
         }
@@ -1008,6 +1053,7 @@ impl H3InferenceContract {
             vsa_tile_size: 64,
             dense: true,
             sigma_source: H3SigmaSource::Uniform,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -1057,10 +1103,11 @@ impl H3InferenceContract {
             n if super::pika::is_pika_recipe(n) => Ok(Self::pika_h3_flex()),
             n if is_omni_recipe(n) => Ok(Self::fasth3_omni()),
             "h3-plug-cfg" => Ok(Self::plug_h3_cfg()),
+            n if super::regen::is_regen_recipe(n) => Ok(Self::regen_2k()),
             "sol-h3" | "sol_h3" | "sol-h3-t2v" | "sol-h3-i2v" | "sol-h3-ref2va"
             | "sol_h3_ref2va" => Ok(Self::sol_h3()),
             other => Err(format!(
-                "unknown H3 recipe '{other}' (8step|trim-8step|trim-8step-nvfp4[-fp4attn]|v2-nvfp4|4step-vsa-nvfp4|4step-vsa|4step-dense|sol-h3|sol-h3-spark|sol-h3-rtx|base|base-<N>step|h3-plug-4step|h3-plug-cfg|larry-turbo[-<N>step]|lightx2v-turbo[-<N>step]|lightx2v-turbo-v0.1[-<N>step]|vdn-h3-<N>step|fasth3-omni-8step|pika-h3-flex|pika-h3-flex-ref2va)"
+                "unknown H3 recipe '{other}' (8step|trim-8step|trim-8step-nvfp4[-fp4attn]|v2-nvfp4|4step-vsa-nvfp4|4step-vsa|4step-dense|sol-h3|sol-h3-spark|sol-h3-rtx|base|base-<N>step|h3-plug-4step|h3-plug-cfg|h3-regen-2k|larry-turbo[-<N>step]|lightx2v-turbo[-<N>step]|lightx2v-turbo-v0.1[-<N>step]|vdn-h3-<N>step|fasth3-omni-8step|pika-h3-flex|pika-h3-flex-ref2va)"
             )),
         }
     }

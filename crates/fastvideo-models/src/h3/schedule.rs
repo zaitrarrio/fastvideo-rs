@@ -395,6 +395,10 @@ pub struct H3JointSchedule {
     pub audio: H3Schedule,
     /// Step with fresh re-noising ([`H3InferenceContract::fresh_noise`]).
     pub fresh_noise: bool,
+    /// The audio rows are clean conditioning at timestep 1, never stepped
+    /// (Open-H3-Regenerate-2K's encoded silence; `audio` then mirrors the
+    /// video ladder only so step counts agree and must not be stepped).
+    pub audio_clean: bool,
 }
 
 impl H3JointSchedule {
@@ -427,6 +431,11 @@ impl H3JointSchedule {
                     H3Schedule::from_sigmas(contract.audio_scheduler_shift, a.sigmas_f32())?,
                 )
             }
+            super::config::H3SigmaSource::Explicit => {
+                let sigmas: Vec<f32> = contract.explicit_sigmas.iter().map(|&s| s as f32).collect();
+                let video = H3Schedule::from_sigmas(contract.video_scheduler_shift, sigmas)?;
+                (video.clone(), video)
+            }
         };
         if contract.num_inference_steps != video.sigmas.len()
             || contract.transformer_forwards != video.num_steps()
@@ -437,6 +446,7 @@ impl H3JointSchedule {
             video,
             audio,
             fresh_noise: contract.fresh_noise,
+            audio_clean: contract.sigma_source == super::config::H3SigmaSource::Explicit,
         })
     }
 
@@ -486,7 +496,11 @@ impl H3JointSchedule {
         }
         Ok(H3RowTimesteps::new(
             self.video.timesteps[i],
-            self.audio.timesteps[i],
+            if self.audio_clean {
+                1.0
+            } else {
+                self.audio.timesteps[i]
+            },
         ))
     }
 }
@@ -797,5 +811,30 @@ mod tests {
         let flipped = H3RowTimesteps::new(0.75, 0.5);
         assert_eq!((flipped.video_index, flipped.audio_index), (1, 0));
         assert_eq!(flipped.adaln_rows(), [3, 4, 2]);
+    }
+    #[test]
+    fn regen_explicit_ladder_keeps_audio_clean() {
+        let c = H3InferenceContract::named("h3-regen-2k").unwrap();
+        assert!(c.dense && c.vsa_sparsity == 0.0 && !c.fresh_noise);
+        assert_eq!((c.num_inference_steps, c.transformer_forwards), (4, 3));
+        let j = H3JointSchedule::from_contract(&c).unwrap();
+        assert!(j.audio_clean && j.num_steps() == 3);
+        assert_eq!(
+            j.video.sigmas,
+            super::super::regen::REGEN_SIGMAS_3
+                .iter()
+                .map(|&s| s as f32)
+                .collect::<Vec<_>>()
+        );
+        for i in 0..3 {
+            let r = j.row_timesteps(i).unwrap();
+            // Video/text at 1 - sigma, audio clean at 1.
+            assert_eq!(r.timesteps, vec![j.video.timesteps[i], 1.0]);
+            assert_eq!((r.video_index, r.audio_index), (0, 1));
+        }
+        // Euler ratios of the explicit grid.
+        let c0 = j.video.step_coeffs(0).unwrap();
+        assert!((c0.ratio - (6.0 / 7.0) / 0.909375).abs() < 1e-6);
+        assert_eq!(j.video.step_coeffs(2).unwrap().ratio, 0.0);
     }
 }
