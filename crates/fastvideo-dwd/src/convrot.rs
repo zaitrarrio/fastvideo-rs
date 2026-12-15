@@ -49,7 +49,7 @@ pub fn rotate_row(row: &mut [f32], group: usize) {
         let mut stride = 1;
         while stride < group {
             for base in 0..group {
-                if (base / stride) % 4 != 0 {
+                if !(base / stride).is_multiple_of(4) {
                     continue;
                 }
                 let x = [
