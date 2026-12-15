@@ -223,13 +223,85 @@ impl CfStream {
         }
         let detail = cf_errors(&body);
         let hint = if status == 401 || status == 403 || detail.contains("10000") {
-            ": the API token needs the Account > Stream > Edit permission and Stream must be enabled on the account (docs/serve/stream-outputs.md)"
+            self.refusal_hint().await
         } else {
-            ""
+            String::new()
         };
         Err(ApiError::internal(format!(
             "Cloudflare Stream {what}: HTTP {status}: {detail}{hint}"
         )))
+    }
+
+    /// `GET {path}` with the token: `Ok(status)` from a verify answer,
+    /// `Err(Some(detail))` when Cloudflare refused it with its own errors,
+    /// `Err(None)` when there was no Cloudflare answer to read.
+    async fn verify_at(&self, path: &str) -> Result<String, Option<String>> {
+        let url = format!("{}{path}", self.s.api_base.trim_end_matches('/'));
+        let resp = self
+            .http
+            .get(url)
+            .bearer_auth(&self.s.api_token)
+            .send()
+            .await
+            .map_err(|_| None)?;
+        let ok = resp.status().is_success();
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
+        if let (true, Some(st)) = (ok, body.pointer("/result/status").and_then(Value::as_str)) {
+            return Ok(st.to_owned());
+        }
+        let has_errors = body
+            .get("errors")
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty());
+        Err(has_errors.then(|| cf_errors(&body)))
+    }
+
+    /// Why Cloudflare refused the token, from its `tokens/verify` (a user
+    /// token, then an account-owned one): the Stream API answers every
+    /// refusal with `10000 Authentication error`, whether the token lacks
+    /// the permission, expired, was rolled or is filtered to client IPs
+    /// (a new pod has another address, so the last one shows up as "fails
+    /// after a restart"). Codes and messages only; never the token.
+    async fn refusal_hint(&self) -> String {
+        const DOC: &str = "(docs/serve/stream-outputs.md)";
+        let user = self.verify_at("/user/tokens/verify").await;
+        let verdict = match user {
+            Ok(st) => Ok(st),
+            Err(first) => match self
+                .verify_at(&format!("/accounts/{}/tokens/verify", self.s.account_id))
+                .await
+            {
+                Ok(st) => Ok(st),
+                Err(second) => {
+                    // The more telling refusal: one naming a location (an
+                    // IP filter) first, else any Cloudflare error.
+                    let all: Vec<String> = [first, second].into_iter().flatten().collect();
+                    Err(all
+                        .iter()
+                        .find(|d| d.to_ascii_lowercase().contains("location"))
+                        .or_else(|| all.first())
+                        .cloned())
+                }
+            },
+        };
+        match verdict {
+            Ok(st) if st == "active" => format!(
+                ": Cloudflare says the token is active, so it lacks the Account > Stream > Edit permission on account {}, or Stream is not enabled on that account {DOC}",
+                self.s.account_id
+            ),
+            Ok(st) => format!(
+                ": Cloudflare says the token is {st}: make a new one with Account > Stream > Edit, no expiry and no IP filter, and replace the one this server reads as FV_CF_STREAM_API_TOKEN (the Studio Worker's CF_STREAM_API_TOKEN secret; then start a new pod) {DOC}"
+            ),
+            Err(Some(d)) if d.to_ascii_lowercase().contains("location") => format!(
+                ": the token is filtered to client IPs and this host is not one of them (tokens/verify: {d}); every new pod has another address, so remove the token's Client IP Address Filtering {DOC}"
+            ),
+            Err(Some(d)) => format!(
+                ": Cloudflare refuses the token itself (tokens/verify: {d}): it was deleted or rolled, or it is filtered to client IPs; replace the one this server reads as FV_CF_STREAM_API_TOKEN (the Studio Worker's CF_STREAM_API_TOKEN secret; then start a new pod) {DOC}"
+            ),
+            Err(None) => format!(
+                ": the API token needs the Account > Stream > Edit permission and Stream must be enabled on the account; check too that it has not expired and has no IP filter {DOC}"
+            ),
+        }
     }
 
     /// Creates the live input `name`.
