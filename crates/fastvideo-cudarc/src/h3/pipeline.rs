@@ -342,6 +342,15 @@ pub struct H3PipelineOptions {
     /// profiles from one process (`[engine] swap`) loads each with its own,
     /// under its own load-time settings (`settings::scope_model`).
     pub profile: Option<Option<fastvideo_models::techniques::Profile>>,
+    /// An explicit ladder in place of the contract's (a caller that drives
+    /// its own sampler through [`H3Pipeline::parts`], e.g. a two-stage run
+    /// whose forwards the AdaLN table must cover). `None`: the contract's.
+    pub schedule: Option<H3JointSchedule>,
+    /// A ComfyUI-layout LoRA file (`<module>.lora_A.weight` / `.lora_B`
+    /// pairs only, alpha = rank) at [`Self::adapter_strength`] (default 1),
+    /// an unmerged branch unless `FASTVIDEO_H3_LORA_BRANCH=0`. Refused beside
+    /// a recipe that brings its own adapter.
+    pub lora: Option<PathBuf>,
 }
 
 /// The NVFP4 DiT file a load reads ([`H3PipelineOptions::nvfp4_dit`]).
@@ -1147,6 +1156,19 @@ fn resolve_taeh3(explicit: Option<&Path>, settings: &dyn Source) -> Option<PathB
 }
 
 /// Everything but the text encoder, resident: load once, generate many times.
+/// What [`H3Pipeline::parts`] lends a caller-driven sampler.
+pub struct H3Parts<'a> {
+    pub cfg: &'a H3TransformerConfig,
+    pub schedule: &'a H3JointSchedule,
+    pub model: &'a H3Transformer,
+    /// `None` when the decoders are streamed (loaded per decode).
+    pub audio_vae: Option<&'a H3AudioDecoder>,
+    /// Where [`load_audio_decoder`] finds the audio VAE when it is streamed.
+    pub audio_vae_dir: PathBuf,
+    /// Dense attention (no VSA gate).
+    pub dense: bool,
+}
+
 pub struct H3Pipeline {
     root: PathBuf,
     /// The video VAE this pipeline decodes and encodes with, resolved at load
@@ -1712,6 +1734,59 @@ impl H3Pipeline {
 
     pub fn options(&self) -> &H3PipelineOptions {
         &self.options
+    }
+
+    /// The loaded parts, for a caller that runs its own sampler over this
+    /// pipeline's DiT (forward `step` reads row `step` of the AdaLN table of
+    /// [`H3Parts::schedule`]).
+    pub fn parts(&self) -> H3Parts<'_> {
+        H3Parts {
+            cfg: &self.cfg,
+            schedule: &self.schedule,
+            model: &self.model,
+            audio_vae: self.audio_vae.as_ref(),
+            audio_vae_dir: audio_vae_dir(&self.root, self.options.text_root.as_deref()),
+            dense: self.options.dense,
+        }
+    }
+
+    /// A text-only prompt's conditioning through the refiner: `(refined
+    /// rows, token count)`. The encoder as [`Self::generate`] uses it for a
+    /// T2AV request (cache, resident, else streamed), without its release of
+    /// an `auto` encoder.
+    pub fn refined_text(&self, prompt: &str) -> Result<(CudaTensor, usize)> {
+        let encoder_slot = self.text_encoder.lock().expect("h3 text encoder");
+        let resident_choice = matches!(
+            self.options.text_encoder,
+            TextEncoderChoice::ResidentBf16
+                | TextEncoderChoice::ResidentFp8
+                | TextEncoderChoice::Recovered8b
+        );
+        let resident = match encoder_slot.as_deref() {
+            Some(encoder) if resident_choice => Some(encoder as &dyn HiddenStateEncoder),
+            _ => None,
+        };
+        let tokenizer_root = if matches!(self.options.text_encoder, TextEncoderChoice::Recovered8b)
+        {
+            self.root.as_path()
+        } else {
+            self.options.text_root.as_deref().unwrap_or(&self.root)
+        };
+        let streamed = self
+            .options
+            .text_encoder
+            .precision()
+            .unwrap_or(crate::llm::WeightPrecision::Native);
+        let text = super::text::encode_prompt_with_at(
+            tokenizer_root,
+            prompt,
+            self.options.text_cache.as_deref(),
+            resident,
+            streamed,
+        )?;
+        drop(encoder_slot);
+        let n = text.ids.len();
+        Ok((self.refiner.forward(&text.hidden)?, n))
     }
 
     /// Where the refiner and DiT blocks live for this pipeline.
@@ -2451,7 +2526,8 @@ fn load_video_decoder_from(
 }
 
 /// `dir` is the `audio_vae/` directory ([`audio_vae_dir`]).
-fn load_audio_decoder(dir: &Path) -> Result<H3AudioDecoder> {
+/// H3's audio VAE decoder from `dir`.
+pub fn load_audio_decoder(dir: &Path) -> Result<H3AudioDecoder> {
     load_audio_decoder_from(dir, None)
 }
 
