@@ -246,7 +246,7 @@ impl UltraFrame {
         }
         drop(layout);
         tm.stage2_s = t0.elapsed().as_secs_f64();
-        let vae_frames = if std::env::var("FASTVIDEO_DWD_VAE").is_ok_and(|v| v == "1") {
+        let vae_frames = if fastvideo_models::settings::env_var("FASTVIDEO_DWD_VAE").is_ok_and(|v| v == "1") {
             Some(self.vae_frames(cfg, &video, &g2)?)
         } else {
             None
