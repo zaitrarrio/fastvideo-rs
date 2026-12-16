@@ -1973,7 +1973,27 @@ mod tests {
                 assert_eq!(r.recipe.as_deref(), Some(m.recipe_name.as_str()));
                 continue;
             }
-            if !caps.supports(Task::T2V) {
+            if caps.tasks.iter().copied().collect::<Vec<_>>() == vec![Task::Regen] {
+                // Open-H3-Regenerate-2K regenerates one draft video.
+                req.task = Task::Regen;
+                req.references = vec![Reference {
+                    kind: MediaKind::Video,
+                    media: MediaRef::parse("https://e.x/draft.mp4", "references").unwrap(),
+                }];
+                staged.references = vec![(
+                    MediaKind::Video,
+                    StagedMedia {
+                        path: "/stage/draft.mp4".into(),
+                        mime: "video/mp4".into(),
+                        bytes: 1,
+                        probe: MediaProbe {
+                            width: Some(1344),
+                            height: Some(768),
+                            ..Default::default()
+                        },
+                    },
+                )];
+            } else if !caps.supports(Task::T2V) {
                 // Ref2VA models serve reference-to-video only.
                 assert_eq!(
                     caps.tasks.iter().copied().collect::<Vec<_>>(),
