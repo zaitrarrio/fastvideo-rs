@@ -60,6 +60,11 @@ pub struct H3TransformerConfig {
     /// VSA and the AdaLN table are block-index independent), so it is checked
     /// for consistency and logged, never used to index anything.
     pub kept_block_indices: Vec<usize>,
+    /// PDD output heads (`pdd_steps` of FastH3 Omni's
+    /// `transformer_ref/config.json`, 32): `proj_out` / `audio_proj_out` are
+    /// `pdd_steps` times as wide, grid-major (rows `j*out..(j+1)*out` are
+    /// head `j`). `None`: one head.
+    pub pdd_steps: Option<usize>,
 }
 
 /// The source blocks `FastVideo/FastVideo-FastH3-Trim-8-Step` keeps
@@ -161,6 +166,7 @@ impl H3TransformerConfig {
             adaln_rank: None,
             source_num_layers: 50,
             kept_block_indices: (0..50).collect(),
+            pdd_steps: None,
         }
     }
 
@@ -641,6 +647,53 @@ pub enum H3SigmaSource {
     Dmd,
     /// `linspace(1, 0, num_inference_steps)` then the modality shift.
     Uniform,
+    /// FastH3 Omni's Parallel Decoding Distillation grid (FastVideo
+    /// `fastvideo/layers/pdd.py`): the node sigmas of a shifted
+    /// `linspace(0.999, 0, pdd_steps + 1)` fine grid at
+    /// [`H3PddContract::step_indices`] (see [`super::schedule::H3PddPlan`]).
+    Pdd,
+}
+
+/// The PDD fields of a `fastvideo_inference.json` (FastH3 Omni:
+/// `pdd_steps` 32, `pdd_step_indices` `[0, 4, …, 32]`, `grid_max_t` 0.999).
+/// The transformer then carries `pdd_steps` output heads per modality, and
+/// each forward uses the heads of its block of fine intervals, fused by
+/// their integration weights.
+#[derive(Debug, Clone, PartialEq)]
+pub struct H3PddContract {
+    /// Fine-grid indices of the nodes, `0` first and `pdd_steps` last.
+    pub step_indices: Vec<usize>,
+    pub pdd_steps: usize,
+    /// Upper end of the fine grid (`grid_max_t`, 0.999).
+    pub grid_max_t: f64,
+}
+
+impl H3PddContract {
+    pub fn validate(&self, forwards: usize) -> Result<(), String> {
+        let i = &self.step_indices;
+        if self.pdd_steps == 0 || i.len() < 2 {
+            return Err("h3 pdd: pdd_steps 0 or fewer than 2 step indices".into());
+        }
+        if i[0] != 0 || *i.last().unwrap() != self.pdd_steps || i.windows(2).any(|w| w[0] >= w[1]) {
+            return Err(format!(
+                "h3 pdd: step indices must rise strictly from 0 to pdd_steps {}: {i:?}",
+                self.pdd_steps
+            ));
+        }
+        if i.len() - 1 != forwards {
+            return Err(format!(
+                "h3 pdd: {} blocks for {forwards} transformer forwards",
+                i.len() - 1
+            ));
+        }
+        if !(self.grid_max_t > 0.0 && self.grid_max_t <= 1.0) {
+            return Err(format!(
+                "h3 pdd: grid_max_t {} outside (0, 1]",
+                self.grid_max_t
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// `fastvideo_inference.json` plus the two `scheduler_config.json` shifts: the
@@ -668,9 +721,43 @@ pub struct H3InferenceContract {
     /// then audio per step, none on the terminal step. `false`: the
     /// deterministic `MiniMaxH3Scheduler.step` every other recipe runs.
     pub fresh_noise: bool,
+    /// Parallel Decoding Distillation (FastH3 Omni); with it
+    /// [`Self::sigma_source`] is [`H3SigmaSource::Pdd`].
+    pub pdd: Option<H3PddContract>,
+    /// VSA keep rate of reference-video regions (`vsa_ref_keep_rate`, Omni
+    /// 0.1, policy `p2_multi_region`): each reference video is a region of
+    /// its own with `ceil(rate * tiles)` key tiles per query tile. `None`:
+    /// the single-region plan.
+    pub vsa_ref_keep_rate: Option<f64>,
 }
 
 impl H3InferenceContract {
+    /// `FastVideo/FastVideo-FastH3-Omni-8-Step-V1` `fastvideo_inference.json`:
+    /// Ref2VA, 8 forwards on the PDD grid (`pdd_steps` 32, every 4th fine
+    /// point), video shift 12, audio shift 3, guidance 1, VSA-H3 0.9 at tile
+    /// 128 with reference videos as their own regions at keep 0.1.
+    pub fn fasth3_omni() -> Self {
+        Self {
+            dmd_denoising_steps: Vec::new(),
+            num_inference_steps: 9,
+            transformer_forwards: 8,
+            video_scheduler_shift: 12.0,
+            audio_scheduler_shift: 3.0,
+            guidance_scale: 1.0,
+            vsa_sparsity: 0.9,
+            vsa_tile_size: 128,
+            dense: false,
+            sigma_source: H3SigmaSource::Pdd,
+            fresh_noise: false,
+            pdd: Some(H3PddContract {
+                step_indices: (0..=32).step_by(4).collect(),
+                pdd_steps: 32,
+                grid_max_t: 0.999,
+            }),
+            vsa_ref_keep_rate: Some(0.1),
+        }
+    }
+
     pub fn fasth3_8step() -> Self {
         Self {
             dmd_denoising_steps: vec![999, 874, 749, 624, 500, 375, 250, 125],
@@ -684,6 +771,8 @@ impl H3InferenceContract {
             dense: false,
             sigma_source: H3SigmaSource::Dmd,
             fresh_noise: false,
+            pdd: None,
+            vsa_ref_keep_rate: None,
         }
     }
 
@@ -703,6 +792,8 @@ impl H3InferenceContract {
             dense: false,
             sigma_source: H3SigmaSource::Dmd,
             fresh_noise: false,
+            pdd: None,
+            vsa_ref_keep_rate: None,
         }
     }
 
@@ -721,6 +812,8 @@ impl H3InferenceContract {
             dense: true,
             sigma_source: H3SigmaSource::Dmd,
             fresh_noise: false,
+            pdd: None,
+            vsa_ref_keep_rate: None,
         }
     }
 
@@ -736,6 +829,8 @@ impl H3InferenceContract {
             dmd_denoising_steps: Vec::new(),
             sigma_source: H3SigmaSource::Uniform,
             fresh_noise: false,
+            pdd: None,
+            vsa_ref_keep_rate: None,
             ..Self::fasth3_4step_vsa()
         }
     }
@@ -747,6 +842,8 @@ impl H3InferenceContract {
             dmd_denoising_steps: Vec::new(),
             sigma_source: H3SigmaSource::Uniform,
             fresh_noise: false,
+            pdd: None,
+            vsa_ref_keep_rate: None,
             ..Self::fasth3_4step_dense()
         }
     }
@@ -775,6 +872,8 @@ impl H3InferenceContract {
             dense: true,
             sigma_source: H3SigmaSource::Uniform,
             fresh_noise: false,
+            pdd: None,
+            vsa_ref_keep_rate: None,
         }
     }
 
@@ -794,6 +893,8 @@ impl H3InferenceContract {
             dense: false,
             sigma_source: H3SigmaSource::Uniform,
             fresh_noise: false,
+            pdd: None,
+            vsa_ref_keep_rate: None,
         }
     }
 
@@ -816,6 +917,8 @@ impl H3InferenceContract {
             dense: true,
             sigma_source: H3SigmaSource::Uniform,
             fresh_noise: false,
+            pdd: None,
+            vsa_ref_keep_rate: None,
         }
     }
 
@@ -844,6 +947,8 @@ impl H3InferenceContract {
     pub fn plug_h3_4step() -> Self {
         Self {
             fresh_noise: true,
+            pdd: None,
+            vsa_ref_keep_rate: None,
             ..Self::sol_h3()
         }
     }
@@ -876,6 +981,8 @@ impl H3InferenceContract {
             dense: true,
             sigma_source: H3SigmaSource::Uniform,
             fresh_noise: false,
+            pdd: None,
+            vsa_ref_keep_rate: None,
         }
     }
 
@@ -919,14 +1026,24 @@ impl H3InferenceContract {
             "sol-h3-spark" | "sol_h3_spark" => Ok(Self::sol_h3_spark()),
             "sol-h3-rtx" | "sol_h3_rtx" => Ok(Self::sol_h3_rtx()),
             "h3-plug-4step" => Ok(Self::plug_h3_4step()),
+            n if is_omni_recipe(n) => Ok(Self::fasth3_omni()),
             "h3-plug-cfg" => Ok(Self::plug_h3_cfg()),
             "sol-h3" | "sol_h3" | "sol-h3-t2v" | "sol-h3-i2v" | "sol-h3-ref2va"
             | "sol_h3_ref2va" => Ok(Self::sol_h3()),
             other => Err(format!(
-                "unknown H3 recipe '{other}' (8step|trim-8step|trim-8step-nvfp4[-fp4attn]|v2-nvfp4|4step-vsa-nvfp4|4step-vsa|4step-dense|sol-h3|sol-h3-spark|sol-h3-rtx|base|base-<N>step|h3-plug-4step|h3-plug-cfg|larry-turbo[-<N>step]|lightx2v-turbo[-<N>step]|lightx2v-turbo-v0.1[-<N>step]|vdn-h3-<N>step)"
+                "unknown H3 recipe '{other}' (8step|trim-8step|trim-8step-nvfp4[-fp4attn]|v2-nvfp4|4step-vsa-nvfp4|4step-vsa|4step-dense|sol-h3|sol-h3-spark|sol-h3-rtx|base|base-<N>step|h3-plug-4step|h3-plug-cfg|larry-turbo[-<N>step]|lightx2v-turbo[-<N>step]|lightx2v-turbo-v0.1[-<N>step]|vdn-h3-<N>step|fasth3-omni-8step)"
             )),
         }
     }
+}
+
+/// FastH3 Omni (`FastVideo/FastVideo-FastH3-Omni-8-Step-V1`), the PDD
+/// Ref2VA checkpoint.
+pub fn is_omni_recipe(name: &str) -> bool {
+    matches!(
+        name,
+        "fasth3-omni-8step" | "fasth3-omni" | "omni-8step" | "h3-omni" | "omni"
+    )
 }
 
 /// Forwards of a `base` / `base-<N>step` recipe name (`base` = 49, the
@@ -1925,6 +2042,8 @@ mod tests {
         assert_eq!(
             H3InferenceContract {
                 fresh_noise: false,
+                pdd: None,
+                vsa_ref_keep_rate: None,
                 ..four.clone()
             },
             sol

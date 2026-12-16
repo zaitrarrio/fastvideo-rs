@@ -1,0 +1,89 @@
+# Gold standard of `fastwan-qad-1.3b-sa2` (wan, untiered): docs/adr/0009-gold-standard-files.md.
+# Every number is copied from the [[source]] that cites it; absent numbers are listed under [[gap]].
+# `fv-lab run gold` (plan D1/D3) fills [last_validated] and replaces these with its own run record.
+# FastVideo/FastWan-QAD-1.3B-SA2: the QAD DiT on FastWan2.1's text encoder, tokenizer and VAE (byte-identical upstream),
+# served with FastVideo's own example recipe (examples/inference/optimizations/nvfp4_sa2_wan2_1_1_3b.py:
+# WanT2V480PConfig, FlowUniPC 3 steps, shift 3, guidance 1; NVFP4QATConfig linears and SAGE_ATTN (SageAttention2++) on self-attention).
+# Here: NVFP4 QAT W4A4 linears and SageAttention2-style self-attention (rt::attn_sage: INT8 Q·K, FP8 P·V); TAEHV decode. Untiered and not resident by default; loads by id.
+
+# Where this recipe differs from upstream's (no gap field names these; ADR-0009 gaps are numeric):
+# - SageAttention2 vs SageAttention2++: rt::attn_sage is SageAttention2-style (K smoothed, Q INT8 per 16
+#   rows, K per 64-key tile, P fixed-scale E4M3, V per channel; docs/perf/sage-attention.md), not
+#   upstream's SageAttention2++ kernel: granularity and accumulation differ.
+# - arch: Sage routes only on sm_120 (attn_sage::arch_pays) and for sequences >=
+#   FASTVIDEO_ATTN_SAGE_MIN_SEQ (6144); elsewhere the variant runs bf16 attention.
+# - weight global scale: upstream rounds the NVFP4 per-tensor global scale to bf16 in the GEMM alpha;
+#   here it stays f32.
+
+schema = 1
+
+[model]
+variant = "fastwan-qad-1.3b-sa2"
+family = "wan"
+
+[tier]
+gpu = "RTX PRO 6000 Blackwell"
+sm = 120
+vram_gib = 96
+offer = "runpod: NVIDIA RTX PRO 6000 Blackwell Server Edition, secure cloud (the 2026-12-14 run's pod, $2.69/hr)"
+
+[workload]
+width = 832
+height = 480
+frames = 81
+fps = 16
+steps = 3
+prompt_set = "the gold cell's prompt (runpod-matrix.sh's default), one request per process"
+seeds = [7]
+note = "The gold cell's workload (lab/cells/gold-fastwan-qad-1.3b-sa2.toml) run by hand with the gold cell's fv-gpucheck engine argv, twice, on a pod with no volume (weights from R2 through a presigned plan): the served recipe, 832x480, 81 frames, seed 7. Both runs byte-identical."
+
+[latency]
+measures = "end_to_end"
+p50_s = 2.53
+min_s = 2.53
+max_s = 2.53
+denoise_s = 2.11
+decode_s = 0.42
+load_s = 59.9
+peak_gib = 17.5
+note = "Two runs (denoise 2.11 / 2.11 s, decode+mp4 0.42 / 0.42 s): p50/min/max are denoise + decode+mp4 per run (text excluded, MP4 included), the pipeline's own timings; decode_s is the median decode+mp4. peak_gib is the most nvidia-smi reported for device memory.used (100 ms samples; the Wan pipeline reports no peak). load_s: the engine load of the second run (weights on local disk, page cache warm)."
+
+[quality]
+note = "Clean: a coherent talking man, identity and hands held across 81 frames; a saturated neon-green background and animated gestures, the checkpoint's own look (the QAD checkpoints share it with bf16 kernels, docs/runs README, A/B). No oracle run of the checkpoint: no PSNR / LPIPS against upstream."
+
+[cost]
+usd_per_hr = 2.69
+usd_per_clip = 0.00189
+
+[last_validated]
+
+[[source]]
+fields = ["latency.measures", "latency.p50_s", "latency.min_s", "latency.max_s", "latency.denoise_s", "latency.decode_s", "latency.load_s", "latency.peak_gib", "workload", "cost.usd_per_hr", "cost.usd_per_clip"]
+path = "docs/runs/2026-12-14-runpod-pro6000-fastwan-qad/README.md"
+heading = "Times (RTX PRO 6000 Server Edition, 600 W, 595.112.07)"
+date = "2026-12-14"
+note = "The 2026-12-14 run on branch qad-work: RTX PRO 6000 Blackwell Server Edition, driver 595.112.07, 600 W, secure cloud at $2.69/hr; row `fastwan-qad-1.3b-sa2`. usd_per_clip = usd_per_hr x latency.p50_s / 3600, derived."
+
+[[gap]]
+field = "quality.psnr_vs_upstream_min_db"
+why = "no oracle run of the checkpoint (upstream FastVideo with its quantized kernels); the recipe here also differs from upstream's in the ways the header lists, so an oracle comparison would measure those differences too"
+
+[[gap]]
+field = "quality.lpips_vs_upstream_max"
+why = "no oracle run of the checkpoint"
+
+[[gap]]
+field = "quality.sharpness_ratio"
+why = "no gate run of this variant against a baseline"
+
+[[gap]]
+field = "quality.jitter_ratio"
+why = "no gate run of this variant against a baseline"
+
+[[gap]]
+field = "latency.fps"
+why = "a clip, not a stream"
+
+[[gap]]
+field = "latency.ttff_s"
+why = "a clip, not a stream"

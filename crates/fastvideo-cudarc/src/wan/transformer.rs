@@ -22,6 +22,12 @@ use super::vsa::VsaCtx;
 /// Placeholder so block signatures are the same shape on CPU builds.
 #[cfg(not(feature = "cuda"))]
 pub struct VsaCtx;
+#[cfg(not(feature = "cuda"))]
+impl VsaCtx {
+    fn is_dense_fp4(&self) -> bool {
+        false
+    }
+}
 use super::nn::{self, Linear};
 use super::tensor::{CudaTensor, Result, TensorError};
 use super::weights::{self, WeightMap};
@@ -320,6 +326,11 @@ impl WanAttention {
         }
         let (k, v) = super::nvfp4::maybe_kv(k, v)?;
         if mask.is_none() {
+            if let Some(ctx) = vsa.filter(|c| c.is_dense_fp4()) {
+                if let Some(out) = self.attend_fp4(&q, &k, &v, ctx)? {
+                    return self.to_out.forward(&out.merge_heads()?);
+                }
+            }
             if let Some(out) = self.attend_routed(&q, &k, &v, plan)? {
                 return self.to_out.forward(&out.merge_heads()?);
             }
@@ -333,7 +344,7 @@ impl WanAttention {
         // VSA needs both the tiling for this grid and the checkpoint's gate;
         // without either it is not the configuration the weights were trained
         // for, so fall back to the dense path rather than approximate it.
-        if let (Some(ctx), Some(gate)) = (vsa, gate) {
+        if let (Some(ctx), Some(gate)) = (vsa.filter(|c| !c.is_dense_fp4()), gate) {
             // The gate shares q/k/v's projection input but takes no RoPE and
             // no norm, matching upstream.
             let g = gate
@@ -346,6 +357,55 @@ impl WanAttention {
             }
         }
         self.attend(&q, &k, &v, mask)
+    }
+
+    /// Dense FP4 self-attention ([`super::vsa::fp4_dense_attention_device`],
+    /// single-level P as upstream's `sageattn_blackwell` default); `None`
+    /// when the inputs are not on the device or the head dim is not 128.
+    #[cfg(feature = "cuda")]
+    fn attend_fp4(
+        &self,
+        q: &CudaTensor,
+        k: &CudaTensor,
+        v: &CudaTensor,
+        ctx: &VsaCtx,
+    ) -> Result<Option<CudaTensor>> {
+        let [b, heads, seq, dim] = q.shape[..] else {
+            return Ok(None);
+        };
+        if seq != ctx.seq || dim != super::attn_fp4::HEAD_DIM || k.shape[2] != seq {
+            return Ok(None);
+        }
+        let (Some(qd), Some(kd), Some(vd)) = (q.dev()?, k.dev()?, v.dev()?) else {
+            return Ok(None);
+        };
+        let scale = 1.0 / (dim as f32).sqrt();
+        let out = super::vsa::fp4_dense_attention_device(
+            &qd,
+            &kd,
+            &vd,
+            ctx,
+            b * heads,
+            seq,
+            dim,
+            scale,
+            true,
+        )?;
+        Ok(Some(CudaTensor::from_device_slice(
+            out,
+            vec![b, heads, seq, dim],
+        )?))
+    }
+
+    #[cfg(not(feature = "cuda"))]
+    fn attend_fp4(
+        &self,
+        _q: &CudaTensor,
+        _k: &CudaTensor,
+        _v: &CudaTensor,
+        _ctx: &VsaCtx,
+    ) -> Result<Option<CudaTensor>> {
+        Ok(None)
     }
 
     /// VSA over `[b, heads, seq, dim]` inputs; `None` when the device path is
@@ -803,6 +863,12 @@ const SCALE_MSA: usize = 1;
 const GATE_MSA: usize = 2;
 const SHIFT_FFN: usize = 3;
 const SCALE_FFN: usize = 4;
+
+/// The activation tensor scale of FastVideo's NVFP4 QAT recipe: upstream
+/// quantizes every activation with the static global scale factor
+/// `x_global_sf = 1.0` (`NVFP4QATQuantizeMethod.__init__`), i.e. a decode
+/// scale (`input_scale`, `amax / (6 · 448)`) of 1.
+pub const NVFP4_QAT_ACT_SCALE: f32 = 1.0;
 const GATE_FFN: usize = 5;
 
 #[derive(Debug, Clone)]
@@ -918,6 +984,34 @@ impl WanBlock {
         apply(&mut self.attn2.to_out, vec![q(dim)])?;
         apply(&mut self.ffn.proj, vec![q(cfg.ffn_dim)])?;
         apply(&mut self.ffn.out, vec![q(dim)])
+    }
+
+    /// FastVideo's NVFP4 QAT inference recipe (`nvfp4_qat_config.py`,
+    /// `DEFAULT_FP4_LAYERS`) on the linears it tags in a Wan block: `to_q`,
+    /// `to_k`, `to_v`, `to_out` of both attentions and `ffn.fc_in/fc_out`,
+    /// each with its own weight tensor scale (a fused QKV / KV stack keeps
+    /// one per part) and the static activation scale 1. The I2V image K/V
+    /// and the VSA gate stay bf16 (upstream's names do not match them).
+    #[cfg(feature = "cuda")]
+    fn quantize_nvfp4_qat(&mut self, cfg: &WanVideoArchConfig) -> Result<()> {
+        let dim = cfg.hidden_size();
+        let a = NVFP4_QAT_ACT_SCALE;
+        self.attn1.q_or_qkv.quantize_nvfp4_qat(&[dim; 3], a)?;
+        self.attn1.to_out.quantize_nvfp4_qat(&[dim], a)?;
+        self.attn2.q_or_qkv.quantize_nvfp4_qat(&[dim], a)?;
+        if let Some(kv) = self.attn2.kv.as_mut() {
+            kv.quantize_nvfp4_qat(&[dim; 2], a)?;
+        }
+        self.attn2.to_out.quantize_nvfp4_qat(&[dim], a)?;
+        self.ffn.proj.quantize_nvfp4_qat(&[cfg.ffn_dim], a)?;
+        self.ffn.out.quantize_nvfp4_qat(&[dim], a)
+    }
+
+    #[cfg(not(feature = "cuda"))]
+    fn quantize_nvfp4_qat(&mut self, _cfg: &WanVideoArchConfig) -> Result<()> {
+        Err(TensorError::Message(
+            "the NVFP4 QAT recipe needs a CUDA build".into(),
+        ))
     }
 
     /// `cond.e`: this block's modulation, `timestep_proj + scale_shift_table`
@@ -1108,6 +1202,29 @@ type RotaryCache = std::sync::Arc<
     std::sync::Mutex<std::collections::HashMap<(usize, usize, usize), (CudaTensor, CudaTensor)>>,
 >;
 
+/// Whether a Wan load on this thread runs dense self-attention on FP4
+/// tensor cores: asked for by [`crate::rt::attn_fp4::wan_dense_scope`] and
+/// the kernel loads here (sm_120); asked for but unavailable runs bf16 and
+/// says so once.
+fn fp4_dense_at_load() -> bool {
+    if !crate::rt::attn_fp4::wan_dense_requested() {
+        return false;
+    }
+    #[cfg(feature = "cuda")]
+    if crate::rt::attn_fp4::available() {
+        super::log::info(format_args!(
+            "wan: dense self-attention on FP4 tensor cores (SageAttention3 recipe: Q, K per 16 dims, V, P per 16 keys, E4M3 scales, single-level P)"
+        ));
+        return true;
+    }
+    static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    super::log::info_once(
+        &ONCE,
+        format_args!("wan: FP4 attention requested but its kernel is unavailable here (sm_120 only); using bf16 attention"),
+    );
+    false
+}
+
 #[derive(Debug, Clone)]
 pub struct WanTransformer3D {
     pub cfg: WanVideoArchConfig,
@@ -1131,6 +1248,12 @@ pub struct WanTransformer3D {
     vsa_cache: std::sync::Arc<
         std::sync::Mutex<std::collections::HashMap<(usize, usize, usize), std::sync::Arc<VsaCtx>>>,
     >,
+    /// Dense self-attention on FP4 tensor cores (FastWan-QAD-1.3B's
+    /// SageAttention3 recipe), fixed at load by
+    /// [`crate::rt::attn_fp4::wan_dense_scope`]; see [`fp4_dense_at_load`].
+    /// Read only by the CUDA path ([`Self::vsa_for`]).
+    #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+    fp4_dense: bool,
     /// Sol TeaCache block residual. Empty unless `FASTVIDEO_WAN_SOL_CACHE=teacache`.
     sol_tea: std::sync::Arc<std::sync::Mutex<Option<SolTeaRuntime>>>,
     /// Sol TaylorSeer lite. Empty unless `FASTVIDEO_WAN_SOL_CACHE=taylorseer`.
@@ -1392,6 +1515,7 @@ impl WanTransformer3D {
             rotary_cache: Default::default(),
             #[cfg(feature = "cuda")]
             vsa_cache: Default::default(),
+            fp4_dense: fp4_dense_at_load(),
             sol_tea: Default::default(),
             sol_taylor: Default::default(),
             sol_a14b: Default::default(),
@@ -1442,6 +1566,8 @@ impl WanTransformer3D {
             let mut block = WanBlock::load(map, &format!("blocks.{i}"), &cfg)?;
             if let Some(kind) = plan.block(i) {
                 block.quantize(kind, &cfg)?;
+            } else if plan.nvfp4() {
+                block.quantize_nvfp4_qat(&cfg)?;
             }
             weights.push(block)?;
         }
@@ -1500,6 +1626,7 @@ impl WanTransformer3D {
             rotary_cache: Default::default(),
             #[cfg(feature = "cuda")]
             vsa_cache: Default::default(),
+            fp4_dense: fp4_dense_at_load(),
             sol_tea: Default::default(),
             sol_taylor: Default::default(),
             sol_a14b: Default::default(),
@@ -2169,6 +2296,21 @@ impl WanTransformer3D {
     /// off, unavailable, or the checkpoint has no gates.
     #[cfg(feature = "cuda")]
     fn vsa_for(&self, t: usize, h: usize, w: usize) -> Result<Option<std::sync::Arc<VsaCtx>>> {
+        if self.fp4_dense {
+            let p = self.cfg.patch_size;
+            let grid = (t / p[0], h / p[1], w / p[2]);
+            let mut map = self.vsa_cache.lock().expect("vsa cache lock");
+            if let Some(ctx) = map.get(&grid) {
+                return Ok(Some(ctx.clone()));
+            }
+            let ctx = std::sync::Arc::new(VsaCtx::dense_fp4(grid)?);
+            super::log::info(format_args!(
+                "fp4 attention: grid {grid:?} tiles {} (all selected)",
+                ctx.plan.num_tiles
+            ));
+            map.insert(grid, ctx.clone());
+            return Ok(Some(ctx));
+        }
         if !super::nn::vsa_enabled() {
             return Ok(None);
         }

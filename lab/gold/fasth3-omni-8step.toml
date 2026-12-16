@@ -1,0 +1,86 @@
+# Gold standard of `fasth3-omni-8step` (h3, untiered): docs/adr/0009-gold-standard-files.md.
+# Every number is copied from the [[source]] that cites it; absent numbers are listed under [[gap]].
+# `fv-lab run gold` (plan D1/D3) fills [last_validated] and replaces these with its own run record.
+# FastH3 Omni (FastVideo/FastVideo-FastH3-Omni-8-Step-V1): reference-to-video with audio, transformer_ref with
+# 32 PDD heads, eight forwards on the PDD grid (indices 0..32 step 4), VSA 0.9 at tile 128 with the reference
+# videos as regions at keep 0.1. Served as fasth3-omni / h3-omni; untiered.
+
+schema = 1
+
+[model]
+variant = "fasth3-omni-8step"
+family = "h3"
+
+[tier]
+gpu = "RTX PRO 6000 Blackwell"
+sm = 120
+vram_gib = 96
+offer = "runpod: NVIDIA RTX PRO 6000 Blackwell Server Edition, SECURE, US-NC-3 (plan §1: the gold-standard GPU)"
+
+[workload]
+width = 1344
+height = 768
+frames = 124
+fps = 24
+prompt_set = "one prompt with one reference image (the frog yoga studio, artifacts/serve/e2e/gpu-check-2026-10-13/director-turbo-image/opening-image.jpg); docs/runs/2026-12-14-runpod-pro6000-fasth3-omni"
+seeds = [1024]
+steps = 8
+note = "fv-gpucheck h3 gen --h3-recipe fasth3-omni-8step on the engine's sm_120 defaults (MXFP8 DiT blocks 2..=46, FP8 text encoder resident, MXFP8 VAE linears, bf16 activations, VSA 0.9 at tile 128). Not the gold cell: the cell's text-only engine request is refused by a ref2v variant."
+
+[latency]
+measures = "gen"
+p50_s = 136.5
+denoise_s = 100.8
+decode_s = 4.95
+load_s = 19.5
+peak_gib = 75.1
+note = "One cold generation (n = 1): e2e_seconds 136.5 = text 26.4 (Qwen3-VL multimodal, the image at 3584x2048) + denoise 100.8 (8 x 12.54-12.62 s) + decode 4.95 (video 4.71, audio 0.24); load 19.5 s from the container disk; max_device_memory_used 76854 MiB. With a reference video as well (sequence 95921 rows): 8 x 31.2 s, denoise 249.7 s, e2e 352.1 s, 90.4 GiB."
+
+[quality]
+note = "Both clips clean, no artifacts; the image clip keeps the reference's subject and set, the image + video clip continues the first clip's scene. AAC 32 kHz stereo, non-silent (mean -20.2 / -23.0 dB); speech content not listened to. No comparison with FastVideo's pipeline on the same noise."
+
+[cost]
+usd_per_hr = 2.69
+usd_per_clip = 0.102
+
+[last_validated]
+# empty: never validated by fv-lab (plan D1); commit, run and date land here.
+
+[[source]]
+fields = ["workload", "latency.measures", "latency.p50_s", "latency.denoise_s", "latency.decode_s", "latency.load_s", "latency.peak_gib", "cost.usd_per_hr", "cost.usd_per_clip"]
+path = "docs/runs/2026-12-14-runpod-pro6000-fasth3-omni/README.md"
+heading = "Clips"
+date = "2026-12-14"
+note = "RTX PRO 6000 Blackwell Server Edition, 595.112.07, 600 W, RunPod US-NC-3 at $2.69/hr, no volume (h3-base from R2, the Omni tree from the Hub). usd_per_clip = usd_per_hr x p50_s / 3600."
+
+[[gap]]
+field = "latency.min_s"
+why = "n = 1"
+
+[[gap]]
+field = "latency.max_s"
+why = "n = 1"
+
+[[gap]]
+field = "quality.psnr_vs_upstream_min_db"
+why = "no comparison against FastVideo's own Omni pipeline on the same noise"
+
+[[gap]]
+field = "quality.lpips_vs_upstream_max"
+why = "no comparison against FastVideo's own Omni pipeline on the same noise"
+
+[[gap]]
+field = "quality.sharpness_ratio"
+why = "no reference decode to compare against"
+
+[[gap]]
+field = "quality.jitter_ratio"
+why = "no reference decode to compare against"
+
+[[gap]]
+field = "latency.fps"
+why = "a clip, not a stream"
+
+[[gap]]
+field = "latency.ttff_s"
+why = "a clip, not a stream"

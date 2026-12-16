@@ -199,7 +199,11 @@ pub static WAN_MODEL_DEFINITIONS: &[WanModelDefinition] = &[
             // is the weights. They must be listed explicitly: their
             // model_index.json says `WanPipeline`, so class matching would
             // resolve them to the UniPC preset and run the wrong sampler on a
-            // 3-step DMD model.
+            // 3-step DMD model. (The served variants, families/wan.toml
+            // `fastwan-qad-*`, run FastVideo's own example recipe instead:
+            // FlowUniPC 3 steps at shift 3, guidance 1; with 3 steps the two
+            // samplers give the same scene, 17.4 dB apart,
+            // docs/runs/2026-12-14-runpod-pro6000-fastwan-qad.)
             "FastVideo/FastWan-QAD-1.3B",
             "FastVideo/FastWan-QAD-1.3B-SA2",
             "FastVideo/FastWan-QAD-FP8-1.3B",

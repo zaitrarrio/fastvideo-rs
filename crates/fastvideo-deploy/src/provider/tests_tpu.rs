@@ -50,6 +50,12 @@ struct FakeTpu {
     create_fails: Cell<bool>,
     ops: Cell<u32>,
     polls: Cell<u32>,
+    /// The node's `fv/url` (the quick tunnel), once announced.
+    tunnel_url: RefCell<Option<String>>,
+    /// Guest-attribute reads before the tunnel's name appears.
+    tunnel_after: Cell<u32>,
+    /// Operation polls lost in transport before one answers.
+    lose_polls: Cell<u32>,
     log: RefCell<Vec<Request>>,
 }
 
@@ -115,12 +121,18 @@ impl FakeTpu {
             (Method::Post, ["projects", "p", "locations", _, "nodes", n])
                 if n.ends_with(":getGuestAttributes") =>
             {
+                let mut items = vec![
+                    json!({"namespace": "fv", "key": "stage", "value": "serving"}),
+                    json!({"namespace": "fv", "key": "log", "value": "fv-serve up\nadmin token fvadm_s3cr3t ok"}),
+                ];
+                if self.tunnel_after.get() > 0 {
+                    self.tunnel_after.set(self.tunnel_after.get() - 1);
+                } else if let Some(u) = self.tunnel_url.borrow().as_ref() {
+                    items.push(json!({"namespace": "fv", "key": "url", "value": u}));
+                }
                 resp(
                     200,
-                    json!({"guestAttributes": [{"queryPath": "fv/", "queryValue": {"items": [
-                        {"namespace": "fv", "key": "stage", "value": "serving"},
-                        {"namespace": "fv", "key": "log", "value": "fv-serve up\nadmin token fvadm_s3cr3t ok"}
-                    ]}}]}),
+                    json!({"guestAttributes": [{"queryPath": "fv/", "queryValue": {"items": items}}]}),
                 )
             }
             _ => resp(
@@ -196,6 +208,14 @@ impl FakeTpu {
 impl Http for FakeTpu {
     fn send(&self, req: &Request) -> Result<Response, SysError> {
         self.log.borrow_mut().push(req.clone());
+        if req.url.starts_with(TPU) && req.url.contains("/operations/") && self.lose_polls.get() > 0
+        {
+            self.lose_polls.set(self.lose_polls.get() - 1);
+            return Err(SysError::Http {
+                url: req.url.clone(),
+                why: "fake: connection reset".into(),
+            });
+        }
         for (base, which) in [(TPU, 0), (COMPUTE, 1)] {
             if let Some(p) = req.url.strip_prefix(base) {
                 if bearer(req).as_deref() != Some(TOKEN) {
@@ -211,6 +231,11 @@ impl Http for FakeTpu {
         }
         if let Some(p) = req.url.strip_prefix(&format!("http://{IP}:8000")) {
             return Ok(self.serve(req, p));
+        }
+        if let Some(t) = self.tunnel_url.borrow().as_ref() {
+            if let Some(p) = req.url.strip_prefix(t.as_str()) {
+                return Ok(self.serve(req, p));
+            }
         }
         Err(SysError::Http {
             url: req.url.clone(),
@@ -259,6 +284,7 @@ fn opts() -> TpuOptions {
         spot: false,
         source_ranges: vec!["198.51.100.7/32".into()],
         service_account: "sa@p.iam.gserviceaccount.com".into(),
+        tunnel: false,
     }
 }
 
@@ -268,10 +294,20 @@ fn provider<'a>(
     tok: &'a StaticToken,
     budget: Option<f64>,
 ) -> GcpTpu<'a> {
+    provider_with(f, clock, tok, budget, opts())
+}
+
+fn provider_with<'a>(
+    f: &'a FakeTpu,
+    clock: &'a FakeClock,
+    tok: &'a StaticToken,
+    budget: Option<f64>,
+    o: TpuOptions,
+) -> GcpTpu<'a> {
     let mut api = GcpApi::new(f, clock, tok, "p", ZONE);
     api.compute = COMPUTE.into();
     api.budget_usd = budget;
-    let mut p = GcpTpu::new(api, opts());
+    let mut p = GcpTpu::new(api, o);
     p.tpu_api = TPU.into();
     p
 }
@@ -420,6 +456,74 @@ fn tpu_up_creates_rule_and_node_smokes_and_deletes_both() {
         assert!(!b.contains(TOKEN));
     }
     assert!(!format!("{p:?}").contains(TOKEN));
+}
+
+#[test]
+fn tpu_tunnel_waits_for_the_announced_name_and_smokes_through_it() {
+    let f = FakeTpu::default();
+    *f.tunnel_url.borrow_mut() = Some("https://fv-abc-1.trycloudflare.com".into());
+    f.tunnel_after.set(3);
+    let clock = FakeClock::at(1_000.0);
+    let tok = StaticToken(TOKEN.into());
+    let p = provider_with(
+        &f,
+        &clock,
+        &tok,
+        Some(20.0),
+        TpuOptions {
+            tunnel: true,
+            ..opts()
+        },
+    );
+    let body = tpu::node_body(&tpu_launch(), &p.options, "p", 1).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(body["metadata"]["fv-tunnel"], "1");
+    let (log, bs) = (Lines::default(), RecBackstop::default());
+    let r = deployer(&p, &clock, &log, &bs)
+        .up(&tpu_launch(), &up_opts())
+        .unwrap_or_else(|e| panic!("{e}: {:?}", log.0.borrow()));
+    assert!(r.ok, "{r:?} {:?}", log.0.borrow());
+    // Nothing went to the node's IP: the probe and the job used the tunnel.
+    let log = f.log.borrow();
+    assert!(log
+        .iter()
+        .all(|q| !q.url.starts_with(&format!("http://{IP}"))));
+    assert!(log
+        .iter()
+        .any(|q| q.url == "https://fv-abc-1.trycloudflare.com/fv/v1/jobs"));
+    assert!(r.deleted && f.nodes.borrow().is_empty());
+}
+
+#[test]
+fn tpu_create_outlives_lost_operation_polls_but_not_a_run_of_them() {
+    let f = FakeTpu::default();
+    f.lose_polls.set(tpu::OP_LOST_POLLS - 1);
+    let clock = FakeClock::at(0.0);
+    let tok = StaticToken(TOKEN.into());
+    let p = provider(&f, &clock, &tok, Some(20.0));
+    p.create(&tpu_launch())
+        .unwrap_or_else(|e| panic!("lost polls ended the create: {e}"));
+    assert_eq!(f.nodes.borrow().len(), 1);
+
+    let f = FakeTpu::default();
+    f.lose_polls.set(tpu::OP_LOST_POLLS);
+    let p = provider(&f, &clock, &tok, Some(20.0));
+    let e = p.create(&tpu_launch()).err().map(|e| e.to_string());
+    assert!(e.is_some_and(|e| e.contains("connection reset")));
+}
+
+#[test]
+fn tpu_tunnel_names_are_quick_tunnels_only() {
+    assert!(tpu::is_tunnel_url("https://fv-abc-1.trycloudflare.com"));
+    for bad in [
+        "http://fv.trycloudflare.com",
+        "https://.trycloudflare.com",
+        "https://evil.com/x.trycloudflare.com",
+        "https://a.b.trycloudflare.com",
+        "https://fv.trycloudflare.com.evil.com",
+        "https://fv.trycloudflare.com/path",
+    ] {
+        assert!(!tpu::is_tunnel_url(bad), "{bad}");
+    }
 }
 
 #[test]

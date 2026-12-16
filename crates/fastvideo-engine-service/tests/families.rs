@@ -208,6 +208,18 @@ fn trees_name_what_the_recipes_read() {
         ),
         ("h3-ref2v-turbo", &["h3-base", "h3-ref2va"][..]),
         (
+            "fasth3-omni-8step",
+            &["fasth3-omni-8step-v1", "h3-base"][..],
+        ),
+        (
+            "fasth3-omni-8step-taeh3",
+            &[
+                "auxiliary/tae/taeh3.safetensors",
+                "fasth3-omni-8step-v1",
+                "h3-base",
+            ][..],
+        ),
+        (
             "h3-plug-4step",
             &["h3-base", "longlive-plug/minimax-h3-few-step"][..],
         ),
@@ -389,7 +401,7 @@ fn variant_counts() {
         .collect();
     eprintln!("variants per family: {counts:?}");
     let total: usize = counts.iter().map(|(_, n)| n).sum();
-    assert_eq!(total, 36);
+    assert_eq!(total, 41);
     assert_eq!(total, catalog(&WeightLayout::default()).unwrap().len());
 }
 

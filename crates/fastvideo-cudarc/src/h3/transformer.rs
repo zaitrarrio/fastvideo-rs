@@ -784,7 +784,12 @@ impl AdaLnTable {
             .flat_map(|i| [schedule.video.timesteps[i], schedule.audio.timesteps[i]])
             .collect();
         timesteps.push(KEYFRAME_NOISE_AUG);
-        let temb_all = time_embeddings(cfg, map, &timesteps, lora)?;
+        let curve = map.has_tensor(ADALN_CURVE_KEY);
+        let temb_all = if curve {
+            curve_rows(cfg, map, &timesteps)?
+        } else {
+            time_embeddings(cfg, map, &timesteps, lora)?
+        };
         let temb: Vec<Vec<f32>> = temb_all[..2 * steps].to_vec();
         // silu in float32, THEN the cast the projection applies.
         let silu: Vec<f32> = temb_all
@@ -795,6 +800,16 @@ impl AdaLnTable {
         // FastH3 Trim (`adaln_rank`): one shared rank-r basis on silu(temb),
         // then each projection on the basis output, all in float16 on the host.
         let factorized = match cfg.adaln_rank {
+            // ComfyUI's curve form: the table rows themselves, no SiLU, f32.
+            Some(rank) if curve => Some(FactorizedAdaLn::curve(
+                temb_all.iter().flatten().copied().collect(),
+                rank,
+            )),
+            None if curve => {
+                return Err(msg(format!(
+                    "h3 adaln: {ADALN_CURVE_KEY} needs adaln_rank (its width) in config.json"
+                )))
+            }
             Some(rank) => {
                 if lora.is_some() {
                     return Err(msg(
@@ -817,7 +832,9 @@ impl AdaLnTable {
         for b in 0..cfg.num_layers {
             let prefix = format!("transformer_blocks.{b}.adaln_proj.linear");
             let y: Vec<f32> = match (&factorized, &s) {
-                (Some(f), _) => f.project(map, &prefix, cfg.adaln_out_dim(), 2 * steps + 1)?,
+                (Some(f), _) => {
+                    f.project(map, &prefix, cfg.adaln_out_dim(), 2 * steps + 1, lora)?
+                }
                 (None, Some(s)) => {
                     let proj = load_linear(map, &prefix, te, cfg.adaln_out_dim(), true, lora)?;
                     let y = proj.forward(s)?;
@@ -866,7 +883,7 @@ impl AdaLnTable {
 
         // Out mods only need the ladder timesteps (video/audio heads), not keyframe.
         let y: Vec<f32> = match (&factorized, &s) {
-            (Some(f), _) => f.project(map, "norm_out.linear", 2 * hidden, 2 * steps)?,
+            (Some(f), _) => f.project(map, "norm_out.linear", 2 * hidden, 2 * steps, lora)?,
             (None, Some(s)) => {
                 let s_ladder = s.narrow(0, 0, 2 * steps)?;
                 let proj = load_linear(map, "norm_out.linear", te, 2 * hidden, true, lora)?;
@@ -1126,8 +1143,73 @@ pub(crate) fn f16_round(x: f32) -> f32 {
 /// (about a second), and the 6.2 MB of factors per block are read once.
 pub(crate) struct FactorizedAdaLn {
     rank: usize,
-    /// `[rows, rank]`: the basis output per timestep row, float16 values.
+    /// `[rows, rank]`: the basis output per timestep row, float16 values
+    /// (the curve form: the interpolated table rows, f32).
     r: Vec<f32>,
+    /// ComfyUI's curve form ([`ADALN_CURVE_KEY`]): the projections run in
+    /// float32 (`adaln_dtype = float32`), not float16.
+    curve: bool,
+}
+
+/// ComfyUI's curve-form H3 checkpoints (`comfy/ldm/minimax/model.py`,
+/// `use_adaln_curves`) replace `time_embedder` and the AdaLN basis by a
+/// table `[grid, rank]` of the curve's coordinates: the AdaLN input at `t` is
+/// the table linearly interpolated at `t · (grid − 1)`, and every block's
+/// `adaln_proj` and `norm_out.linear` run on it in float32 without SiLU.
+pub const ADALN_CURVE_KEY: &str = "adaln_t_table";
+
+/// `torch.lerp(a, b, w)`: `a + w (b − a)` for `w < 0.5`, else
+/// `b − (b − a)(1 − w)`, in float32.
+fn torch_lerp(a: f32, b: f32, w: f32) -> f32 {
+    if w < 0.5 {
+        a + w * (b - a)
+    } else {
+        b - (b - a) * (1.0 - w)
+    }
+}
+
+/// The curve form's AdaLN input at each `t` (`_time_embedding`): `pos =
+/// clamp(t, 0, 1) · (grid − 1)`, `i0 = min(floor(pos), grid − 2)`, then
+/// `lerp(table[i0], table[i0 + 1], pos − i0)`.
+pub fn curve_rows(
+    cfg: &H3TransformerConfig,
+    map: &WeightMap,
+    timesteps: &[f32],
+) -> Result<Vec<Vec<f32>>> {
+    let shape = map
+        .shape(ADALN_CURVE_KEY)
+        .ok_or_else(|| msg(format!("h3 adaln: no {ADALN_CURVE_KEY}")))?;
+    let [grid, width] = shape[..] else {
+        return Err(msg(format!("h3 adaln: {ADALN_CURVE_KEY} is {shape:?}")));
+    };
+    if grid < 2 || Some(width) != cfg.adaln_rank {
+        return Err(msg(format!(
+            "h3 adaln: {ADALN_CURVE_KEY} [{grid}, {width}] for adaln_rank {:?}",
+            cfg.adaln_rank
+        )));
+    }
+    let table = host_f32(map, ADALN_CURVE_KEY, &[grid, width])?;
+    Ok(curve_lerp(&table, grid, width, timesteps))
+}
+
+/// [`curve_rows`] on a host table.
+pub fn curve_lerp(table: &[f32], grid: usize, width: usize, timesteps: &[f32]) -> Vec<Vec<f32>> {
+    timesteps
+        .iter()
+        .map(|&t| {
+            let pos = t.clamp(0.0, 1.0) * (grid - 1) as f32;
+            let i0 = (pos.floor() as usize).min(grid - 2);
+            let w = pos - i0 as f32;
+            let (a, b) = (
+                &table[i0 * width..(i0 + 1) * width],
+                &table[(i0 + 1) * width..(i0 + 2) * width],
+            );
+            a.iter()
+                .zip(b)
+                .map(|(&x, &y)| torch_lerp(x, y, w))
+                .collect()
+        })
+        .collect()
 }
 
 impl FactorizedAdaLn {
@@ -1147,7 +1229,23 @@ impl FactorizedAdaLn {
         crate::rt::log::info(format_args!(
             "h3 adaln: factorized, rank {rank} (shared basis, float16 projections)"
         ));
-        Ok(Self { rank, r })
+        Ok(Self {
+            rank,
+            r,
+            curve: false,
+        })
+    }
+
+    /// The curve form: `r` holds the interpolated table rows `[rows, rank]`.
+    pub(crate) fn curve(r: Vec<f32>, rank: usize) -> Self {
+        crate::rt::log::info(format_args!(
+            "h3 adaln: curve table, rank {rank} (float32 projections)"
+        ));
+        Self {
+            rank,
+            r,
+            curve: true,
+        }
     }
 
     /// `prefix.weight [out, rank]`, `prefix.bias [out]` on the first `rows`
@@ -1158,7 +1256,29 @@ impl FactorizedAdaLn {
         prefix: &str,
         out: usize,
         rows: usize,
+        lora: &mut Option<super::lora::H3LoraFuse>,
     ) -> Result<Vec<f32>> {
+        if self.curve {
+            let mut w = host_f32(map, &format!("{prefix}.weight"), &[out, self.rank])?;
+            let mut b = host_f32(map, &format!("{prefix}.bias"), &[out])?;
+            if let Some(fuse) = lora.as_mut() {
+                fuse.fuse(&format!("{prefix}.weight"), &mut w, &[out, self.rank])?;
+                fuse.fuse(&format!("{prefix}.bias"), &mut b, &[out])?;
+            }
+            return Ok(f32_linear(
+                &self.r[..rows * self.rank],
+                rows,
+                self.rank,
+                &w,
+                Some(&b),
+                out,
+            ));
+        }
+        if lora.is_some() {
+            return Err(msg(
+                "h3 adaln: a factorized (adaln_rank) checkpoint takes no adapter",
+            ));
+        }
         let round = |v: Vec<f32>| -> Vec<f32> { v.into_iter().map(f16_round).collect() };
         let w = round(host_f32(
             map,
@@ -1206,6 +1326,33 @@ fn fp16_linear(
                 .sum::<f64>()
                 + b.map_or(0.0, |b| f64::from(b[o]));
             *d = f16_round(acc as f32);
+        }
+    });
+    y
+}
+
+/// `y = x @ w.T + b` in float32 for `x [rows, k]`: sums in f64, one rounding
+/// to float32 per output (the curve form's float32 `F.linear`).
+fn f32_linear(
+    x: &[f32],
+    rows: usize,
+    k: usize,
+    w: &[f32],
+    b: Option<&[f32]>,
+    out: usize,
+) -> Vec<f32> {
+    use rayon::prelude::*;
+    let mut y = vec![0f32; rows * out];
+    y.par_chunks_mut(out).enumerate().for_each(|(row, dst)| {
+        let xr = &x[row * k..(row + 1) * k];
+        for (o, d) in dst.iter_mut().enumerate() {
+            let acc = w[o * k..(o + 1) * k]
+                .iter()
+                .zip(xr)
+                .map(|(a, c)| f64::from(*a) * f64::from(*c))
+                .sum::<f64>()
+                + b.map_or(0.0, |b| f64::from(b[o]));
+            *d = acc as f32;
         }
     });
     y
@@ -2932,6 +3079,60 @@ impl DeviceLayout {
     }
 }
 
+/// The `pdd_steps`-wide output projections of a PDD transformer
+/// (`PDDReplicatedLinear`, grid-major rows) on the host, and the fused
+/// `(proj_out, audio_proj_out)` of each schedule step once installed
+/// ([`H3Transformer::install_pdd`]).
+struct PddHeads {
+    steps: usize,
+    video: (Vec<f32>, Vec<f32>),
+    audio: (Vec<f32>, Vec<f32>),
+    fused: Vec<(Linear, Linear)>,
+}
+
+impl PddHeads {
+    /// Read `proj_out` / `audio_proj_out` `[steps * out, hidden]` (+ bias) as
+    /// f32 (the bf16 checkpoint values, exactly).
+    fn load(map: &WeightMap, cfg: &H3TransformerConfig, steps: usize) -> Result<Self> {
+        // The shapes are checked by the read: `steps` heads of `[out, hidden]`.
+        let read = |prefix: &str, out: usize| -> Result<(Vec<f32>, Vec<f32>)> {
+            let host = |key: String, shape: &[usize]| -> Result<Vec<f32>> {
+                Ok(crate::rt::weights::cuda_tensor_shaped(map, &key, shape)?
+                    .host_cow()?
+                    .into_owned())
+            };
+            Ok((
+                host(format!("{prefix}.weight"), &[steps * out, cfg.hidden_size])?,
+                host(format!("{prefix}.bias"), &[steps * out])?,
+            ))
+        };
+        Ok(Self {
+            steps,
+            video: read("proj_out", cfg.video_patch_dim())?,
+            audio: read("audio_proj_out", cfg.audio_in_channels)?,
+            fused: Vec::new(),
+        })
+    }
+
+    /// Head `j` alone, as a placeholder `Linear` (never read by a forward).
+    fn head(&self, audio: bool, j: usize, hidden: usize) -> Result<Linear> {
+        let (w, b) = if audio { &self.audio } else { &self.video };
+        let out = b.len() / self.steps;
+        let mut l = Linear::from_tensors(
+            CudaTensor::from_vec(
+                w[j * out * hidden..(j + 1) * out * hidden].to_vec(),
+                vec![out, hidden],
+            )?,
+            Some(CudaTensor::from_vec(
+                b[j * out..(j + 1) * out].to_vec(),
+                vec![out],
+            )?),
+        )?;
+        l.set_f32_island();
+        Ok(l)
+    }
+}
+
 pub struct H3Transformer {
     cfg: H3TransformerConfig,
     proj_in: Linear,
@@ -2940,6 +3141,10 @@ pub struct H3Transformer {
     norm_out: CudaTensor,
     proj_out: Linear,
     audio_proj_out: Linear,
+    /// FastH3 Omni: the widened PDD heads and their per-step fusions; the
+    /// forward then reads `fused[step]` instead of `proj_out` /
+    /// `audio_proj_out` (which hold head 0 only as placeholders).
+    pdd: Option<PddHeads>,
     table: AdaLnTable,
     /// `norm_out` modulation `[steps * 2 * 2, hidden]` resident on the device:
     /// row `(2 * step + audio) * 2` is the shift, the next row `1 + scale`.
@@ -3153,6 +3358,50 @@ impl H3Transformer {
             l.set_f32_island();
             l
         };
+        let (proj_out, audio_proj_out, pdd) = match cfg.pdd_steps {
+            None => (
+                island(load_linear(
+                    map,
+                    "proj_out",
+                    cfg.hidden_size,
+                    cfg.video_patch_dim(),
+                    true,
+                    lora,
+                )?),
+                island(load_linear(
+                    map,
+                    "audio_proj_out",
+                    cfg.hidden_size,
+                    cfg.audio_in_channels,
+                    true,
+                    lora,
+                )?),
+                None,
+            ),
+            Some(steps) => {
+                if lora.as_ref().is_some_and(|f| {
+                    [
+                        "proj_out.weight",
+                        "proj_out.bias",
+                        "audio_proj_out.weight",
+                        "audio_proj_out.bias",
+                    ]
+                    .iter()
+                    .any(|k| f.touches(k))
+                }) {
+                    return Err(msg("h3 dit: an adapter on a PDD transformer's heads"));
+                }
+                let heads = PddHeads::load(map, &cfg, steps)?;
+                crate::rt::log::info(format_args!(
+                    "h3 dit: {steps} PDD heads per modality (fused per step at install)"
+                ));
+                (
+                    heads.head(false, 0, cfg.hidden_size)?,
+                    heads.head(true, 0, cfg.hidden_size)?,
+                    Some(heads),
+                )
+            }
+        };
         Ok(Self {
             proj_in: island(load_linear(
                 map,
@@ -3172,22 +3421,9 @@ impl H3Transformer {
             )?),
             blocks,
             norm_out: pinned_weight(map, "norm_out.norm.weight", &[cfg.hidden_size], lora)?,
-            proj_out: island(load_linear(
-                map,
-                "proj_out",
-                cfg.hidden_size,
-                cfg.video_patch_dim(),
-                true,
-                lora,
-            )?),
-            audio_proj_out: island(load_linear(
-                map,
-                "audio_proj_out",
-                cfg.hidden_size,
-                cfg.audio_in_channels,
-                true,
-                lora,
-            )?),
+            proj_out,
+            audio_proj_out,
+            pdd,
             out_mods: pinned(
                 table.out_mods.clone(),
                 vec![table.out_mods.len() / cfg.hidden_size, cfg.hidden_size],
@@ -3206,6 +3442,9 @@ impl H3Transformer {
     /// norm and the AdaLN table (the projections it was built from are not
     /// resident and are not stored).
     pub fn export(&self, w: &mut super::dit_tree::TreeWriter) -> Result<()> {
+        if self.pdd.is_some() {
+            return Err(msg("h3 dit: a PDD transformer is not exported to a tree"));
+        }
         w.linear("proj_in", &self.proj_in)?;
         w.linear("audio_proj_in", &self.audio_proj_in)?;
         w.linear("proj_out", &self.proj_out)?;
@@ -3235,6 +3474,11 @@ impl H3Transformer {
                 cfg.rotary_dim(),
                 cfg.attention_head_dim
             )));
+        }
+        if cfg.pdd_steps.is_some() {
+            return Err(msg(
+                "h3 dit: a pre-quantized tree of a PDD transformer is not supported",
+            ));
         }
         let quant = QuantMode::from_env().map_err(msg)?;
         let table = AdaLnTable::from_tree(&cfg, r, schedule)?;
@@ -3279,6 +3523,7 @@ impl H3Transformer {
                 cfg.hidden_size,
                 cfg.audio_in_channels,
             )?),
+            pdd: None,
             out_mods: pinned(
                 table.out_mods.clone(),
                 vec![table.out_mods.len() / cfg.hidden_size, cfg.hidden_size],
@@ -3290,6 +3535,59 @@ impl H3Transformer {
             quant,
             cfg,
         })
+    }
+
+    /// FastH3 Omni: fuse each schedule step's block of PDD heads
+    /// (`PDDReplicatedLinear._fused_params`: the block's normalised
+    /// integration weights in f32, `einsum` over the heads in f32) into one
+    /// f32-island `proj_out` / `audio_proj_out` per step. Required before a
+    /// forward of a PDD transformer; refused on any other.
+    pub fn install_pdd(
+        &mut self,
+        video: &fastvideo_models::h3::schedule::H3PddPlan,
+        audio: &fastvideo_models::h3::schedule::H3PddPlan,
+    ) -> Result<()> {
+        use fastvideo_models::h3::schedule::pdd_fuse_heads;
+        let hidden = self.cfg.hidden_size;
+        let Some(heads) = self.pdd.as_mut() else {
+            return Err(msg(
+                "h3 dit: PDD heads installed on a transformer without pdd_steps",
+            ));
+        };
+        if video.weights.len() != heads.steps || audio.weights.len() != heads.steps {
+            return Err(msg(format!(
+                "h3 dit: a {}-interval PDD plan for {} heads",
+                video.weights.len(),
+                heads.steps
+            )));
+        }
+        let fuse = |(w, b): &(Vec<f32>, Vec<f32>),
+                    plan: &fastvideo_models::h3::schedule::H3PddPlan,
+                    i: usize|
+         -> Result<Linear> {
+            let (start, _) = plan.block(i);
+            let coeffs = plan.fused_weights(i);
+            let fw = pdd_fuse_heads(w, heads.steps, start, &coeffs).map_err(msg)?;
+            let fb = pdd_fuse_heads(b, heads.steps, start, &coeffs).map_err(msg)?;
+            let out = fb.len();
+            let mut l = Linear::from_tensors(
+                CudaTensor::from_vec(fw, vec![out, hidden])?,
+                Some(CudaTensor::from_vec(fb, vec![out])?),
+            )?;
+            l.set_f32_island();
+            Ok(l)
+        };
+        let mut fused = Vec::with_capacity(video.num_steps());
+        for i in 0..video.num_steps() {
+            fused.push((fuse(&heads.video, video, i)?, fuse(&heads.audio, audio, i)?));
+        }
+        heads.fused = fused;
+        Ok(())
+    }
+
+    /// Whether this is a PDD transformer (FastH3 Omni).
+    pub fn is_pdd(&self) -> bool {
+        self.pdd.is_some()
     }
 
     /// Install RTX TeaCache with the run script's parameters. The default
@@ -3587,7 +3885,16 @@ impl H3Transformer {
                 "h3 dit: VSA needs to_gate_compress; load the transformer with the gate",
             ));
         }
-        if matches!(mode, AttnMode::Vsa(_) | AttnMode::SolVsa { .. }) && want_a > 0 {
+        // A segment plan (`H3Vsa::with_segments`: Omni's tile 128 with the
+        // reference regions) follows the packed order, interleaved condition
+        // audio included (`ref2va_vsa_segments`); the contiguous 64-tile plan
+        // does not.
+        let segment_plan = match mode {
+            AttnMode::Vsa(v) | AttnMode::SolVsa { vsa: v, .. } => v.plan().is_general(),
+            _ => false,
+        };
+        if matches!(mode, AttnMode::Vsa(_) | AttnMode::SolVsa { .. }) && want_a > 0 && !segment_plan
+        {
             return Err(msg("h3 dit: interleaved Ref2VA condition audio needs dense attention (VSA prefix assumes contiguous layout)"));
         }
         let seq = l.sequence_length();
@@ -3797,9 +4104,21 @@ impl H3Transformer {
             proj.forward(&n.mul(&scale)?.add(&shift)?)?
                 .reshape(vec![range.len, proj.out_dim()])
         };
+        let (proj_out, audio_proj_out) = match &self.pdd {
+            None => (&self.proj_out, &self.audio_proj_out),
+            Some(heads) => {
+                let (v, a) = heads.fused.get(step).ok_or_else(|| {
+                    msg(format!(
+                        "h3 dit: no fused PDD heads for step {step} ({} installed)",
+                        heads.fused.len()
+                    ))
+                })?;
+                (v, a)
+            }
+        };
         Ok((
-            head(l.video, false, &self.proj_out)?,
-            head(l.audio, true, &self.audio_proj_out)?,
+            head(l.video, false, proj_out)?,
+            head(l.audio, true, audio_proj_out)?,
         ))
     }
 }
@@ -3808,6 +4127,21 @@ impl H3Transformer {
 pub(crate) mod tests {
     use super::*;
     use fastvideo_models::h3::schedule::H3RowTimesteps;
+
+    #[test]
+    fn curve_lerp_clamps_and_interpolates_like_torch() {
+        // grid 3, width 2: rows [0, 10], [2, 20], [4, 40].
+        let table = [0.0, 10.0, 2.0, 20.0, 4.0, 40.0];
+        let rows = curve_lerp(&table, 3, 2, &[-1.0, 0.0, 0.25, 0.5, 0.875, 1.0, 2.0]);
+        assert_eq!(rows[0], vec![0.0, 10.0]);
+        assert_eq!(rows[1], vec![0.0, 10.0]);
+        assert_eq!(rows[2], vec![1.0, 15.0]);
+        assert_eq!(rows[3], vec![2.0, 20.0]);
+        assert_eq!(rows[4], vec![3.5, 35.0]);
+        // t = 1 lands on the last row through the second segment (i0 = grid − 2).
+        assert_eq!(rows[5], vec![4.0, 40.0]);
+        assert_eq!(rows[6], vec![4.0, 40.0]);
+    }
 
     pub(crate) fn tiny_cfg() -> H3TransformerConfig {
         H3TransformerConfig {
@@ -3832,6 +4166,7 @@ pub(crate) mod tests {
             adaln_rank: None,
             source_num_layers: 2,
             kept_block_indices: vec![0, 1],
+            pdd_steps: None,
         }
     }
 
@@ -4058,6 +4393,104 @@ pub(crate) mod tests {
 
     fn seeded(n: usize, k: f32) -> Vec<f32> {
         (0..n).map(|i| (i as f32 * k + 0.3).sin()).collect()
+    }
+
+    /// FastH3 Omni's PDD heads: with head `j` = `(1 + j / 16)` times the
+    /// plain head, each step's fused head is the plain one times
+    /// `sum_j c_j (1 + j / 16)` over its block, so the forward is the plain
+    /// forward scaled by that factor (weight and bias alike).
+    #[test]
+    fn pdd_heads_fuse_each_steps_block_of_heads() {
+        use fastvideo_models::h3::config::H3InferenceContract;
+        use fastvideo_models::h3::schedule::H3JointSchedule as Joint;
+        let steps = 32usize;
+        let cfg = tiny_cfg();
+        let pdd_cfg = H3TransformerConfig {
+            pdd_steps: Some(steps),
+            ..cfg.clone()
+        };
+        let base = weights();
+        let widened = WeightMap::generated(move |key, shape| {
+            let head = key.starts_with("proj_out.") || key.starts_with("audio_proj_out.");
+            if !head {
+                let probe = weights();
+                return get(&probe, key, shape);
+            }
+            let per = shape[0] / steps;
+            let mut one = shape.to_vec();
+            one[0] = per;
+            let plain = get(&weights(), key, &one);
+            (0..steps)
+                .flat_map(|j| plain.iter().map(move |&x| x * (1.0 + j as f32 / 16.0)))
+                .collect()
+        });
+        let contract = H3InferenceContract::fasth3_omni();
+        let schedule = Joint::from_contract(&contract).unwrap();
+        let (pv, pa) = Joint::pdd_plans(&contract).unwrap().unwrap();
+        let plain = H3Transformer::load(cfg.clone(), &base, &schedule, false).unwrap();
+        let mut pdd = H3Transformer::load(pdd_cfg.clone(), &widened, &schedule, false).unwrap();
+        assert!(pdd.is_pdd() && !plain.is_pdd());
+        let layout = H3PackedLayout::new(2, (2, 2, 4), 1, cfg.patch_size).unwrap();
+        let dl = DeviceLayout::new(&cfg, layout.clone()).unwrap();
+        let (nv, na, nt) = (layout.video.len, layout.audio.len, layout.text.len);
+        let video = CudaTensor::from_vec(
+            seeded(nv * cfg.video_patch_dim(), 0.41),
+            vec![nv, cfg.video_patch_dim()],
+        )
+        .unwrap();
+        let audio = CudaTensor::from_vec(
+            seeded(na * cfg.audio_in_channels, 0.23),
+            vec![na, cfg.audio_in_channels],
+        )
+        .unwrap();
+        let text = CudaTensor::from_vec(
+            seeded(nt * cfg.hidden_size, 0.57),
+            vec![1, nt, cfg.hidden_size],
+        )
+        .unwrap();
+        let run = |m: &H3Transformer, step: usize| {
+            m.forward(
+                step,
+                &video,
+                &audio,
+                &text,
+                &dl,
+                AttnMode::Dense,
+                None,
+                None,
+                None,
+            )
+        };
+        assert!(
+            run(&pdd, 0).is_err(),
+            "a PDD forward needs its installed heads"
+        );
+        pdd.install_pdd(&pv, &pa).unwrap();
+        for step in [0usize, 5] {
+            let (gv, ga) = run(&pdd, step).unwrap();
+            let (wv, wa) = run(&plain, step).unwrap();
+            for ((got, want), plan) in [(gv, wv), (ga, wa)].iter().zip([&pv, &pa]) {
+                let (start, _) = plan.block(step);
+                let factor: f32 = plan
+                    .fused_weights(step)
+                    .iter()
+                    .enumerate()
+                    .map(|(j, c)| c * (1.0 + (start + j) as f32 / 16.0))
+                    .sum();
+                for (g, w) in got
+                    .host_cow()
+                    .unwrap()
+                    .iter()
+                    .zip(want.host_cow().unwrap().iter())
+                {
+                    let w = w * factor;
+                    assert!(
+                        (g - w).abs() <= 1e-4 * (1.0 + w.abs()),
+                        "step {step}: {g} vs {w}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

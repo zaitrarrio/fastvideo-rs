@@ -1227,6 +1227,71 @@ warmup_blocking = false
 weights = "${weights}/h3-base"
 
 [[variants]]
+id = "fasth3-omni-8step"
+served_names = ["fasth3-omni", "h3-omni"]
+resident_default = true
+recipe_name = "fasth3-omni-8step"
+trees = ["fasth3-omni-8step-v1", "h3-base"]
+
+[variants.gpu]
+min_vram_gib = 80
+min_sm = 80
+
+[variants.caps.frames]
+step = 17
+offset = 5
+min = 107
+max = 362
+
+[variants.caps.canvas]
+multiple = 32
+max_area = 1032192
+aspect = [0.25, 4.0]
+short_edges = [768, 480]
+
+[variants.caps.fps]
+allowed = [24]
+default = 24
+
+[variants.caps.refs]
+images = 9
+videos = 3
+audios = 3
+total = 12
+
+[variants.caps.knobs]
+seed = true
+negative = false
+steps = false
+guidance = false
+guidance_2 = false
+flow_shift = false
+
+[variants.serving]
+tasks = ["ref2v"]
+frames_default = 124
+
+[variants.serving.audio]
+native_rate = 32000
+channels = 2
+
+[variants.engine]
+dense = false
+family = "h3"
+hd_1080p = false
+i2v_encoder = "auto"
+recipe = "fasth3-omni-8step"
+ref2va = true
+ref_weights = "${weights}/fasth3-omni-8step-v1"
+short_edge = 768
+steps = 8
+text_encoder = "auto"
+text_weights = "${weights}/h3-base"
+warmup = false
+warmup_blocking = false
+weights = "${weights}/h3-base"
+
+[[variants]]
 id = "fasth3-v2-nvfp4-taeh3"
 served_names = ["h3-v2-nvfp4-preview"]
 public_names = ["MiniMax-H3-V2-NVFP4-Preview"]
@@ -1421,6 +1486,72 @@ recipe = "4step-vsa"
 ref2va = false
 short_edge = 768
 steps = 4
+taeh3 = "${tae}/taeh3.safetensors"
+text_encoder = "auto"
+text_weights = "${weights}/h3-base"
+warmup = false
+warmup_blocking = false
+weights = "${weights}/h3-base"
+
+[[variants]]
+id = "fasth3-omni-8step-taeh3"
+served_names = ["h3-omni-preview"]
+resident_default = true
+recipe_name = "fasth3-omni-8step-taeh3"
+trees = ["auxiliary/tae/taeh3.safetensors", "fasth3-omni-8step-v1", "h3-base"]
+
+[variants.gpu]
+min_vram_gib = 80
+min_sm = 80
+
+[variants.caps.frames]
+step = 17
+offset = 5
+min = 107
+max = 362
+
+[variants.caps.canvas]
+multiple = 32
+max_area = 1032192
+aspect = [0.25, 4.0]
+short_edges = [768, 480]
+
+[variants.caps.fps]
+allowed = [24]
+default = 24
+
+[variants.caps.refs]
+images = 9
+videos = 3
+audios = 3
+total = 12
+
+[variants.caps.knobs]
+seed = true
+negative = false
+steps = false
+guidance = false
+guidance_2 = false
+flow_shift = false
+
+[variants.serving]
+tasks = ["ref2v"]
+frames_default = 124
+
+[variants.serving.audio]
+native_rate = 32000
+channels = 2
+
+[variants.engine]
+dense = false
+family = "h3"
+hd_1080p = false
+i2v_encoder = "auto"
+recipe = "fasth3-omni-8step"
+ref2va = true
+ref_weights = "${weights}/fasth3-omni-8step-v1"
+short_edge = 768
+steps = 8
 taeh3 = "${tae}/taeh3.safetensors"
 text_encoder = "auto"
 text_weights = "${weights}/h3-base"

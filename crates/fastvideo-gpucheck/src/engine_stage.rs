@@ -77,6 +77,11 @@ pub fn run(report: &mut Report, a: &Args<'_>) -> StageResult<()> {
     let cat = cuda::catalog(&layout).map_err(|e| anyhow::anyhow!("{e}"))?;
     let mut model =
         cuda::find(&cat, a.model).ok_or_else(|| anyhow::anyhow!("unknown model {}", a.model))?;
+    // The stage loads its one model resident, whatever the served default:
+    // a variant that is not resident by default (`resident_default = false`,
+    // loaded on demand in swap mode) was refused at submit ("not resident on
+    // this server") with nothing loaded.
+    model.resident = true;
     match &mut model.recipe {
         CudaRecipe::H3(r) => {
             if let Some(t) = a.text_encoder {

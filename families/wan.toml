@@ -418,6 +418,241 @@ kind = "dmd"
 steps = 3
 
 [[variants]]
+id = "fastwan-qad-1.3b"
+served_names = ["FastVideo/FastWan-QAD-1.3B"]
+resident_default = false
+recipe_name = "fastwan-qad-1.3b-unipc3-nvfp4-fp4attn-taehv"
+trees = ["auxiliary/tae/taew2_1.safetensors", "fastwan-qad-1.3b", "fastwan21-1.3b"]
+
+[variants.gpu]
+min_vram_gib = 24
+min_sm = 100
+
+[variants.caps.frames]
+step = 4
+offset = 1
+min = 9
+max = 129
+
+[variants.caps.canvas]
+multiple = 16
+max_area = 399360
+aspect = [0.25, 4.0]
+short_edges = [480]
+
+[variants.caps.fps]
+allowed = [16, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60]
+default = 16
+
+[variants.caps.refs]
+images = 0
+videos = 0
+audios = 0
+total = 0
+
+[variants.caps.knobs]
+seed = true
+negative = false
+steps = true
+guidance = false
+guidance_2 = false
+flow_shift = true
+
+[variants.serving]
+tasks = ["t2v"]
+frames_default = 81
+fps_container_only = true
+
+[variants.engine]
+# FastWan-QAD (NVFP4 QAT): FastVideo's own inference for this checkpoint
+# (examples/inference/optimizations/nvfp4_qat_wan2_1_1_3b.py) resolves it to WanT2V480PConfig:
+# FlowUniPC, 3 steps, shift 3, guidance 1, NVFP4QATConfig linears
+# and ATTN_QAT_INFER (SageAttention3 FP4) attention. Its DiT is the only
+# file that differs from FastWan2.1-T2V-1.3B (text encoder, tokenizer and VAE
+# are byte-identical upstream), so `dit` reads the QAD tree beside
+# fastwan21-1.3b. Here: NVFP4 W4A4
+# linears on self- and cross-attention and FFN; FP4 self-attention on sm_120
+# (cross-attention stays bf16). Gaps: lab/gold/fastwan-qad-1.3b.toml.
+attention = "fp4"
+decoder = "taehv"
+default = [832, 480, 81, 16]
+dit = "${weights}/fastwan-qad-1.3b/transformer"
+family = "wan"
+flow_shift = 3.0
+frames_max = 129
+i2v = false
+linears = "nvfp4"
+max_area = 399360
+multiple = 16
+negative = "Bright tones, overexposed, static, blurred details, subtitles, style, works, paintings, images, static, overall gray, worst quality, low quality, JPEG compression residue, ugly, incomplete, extra fingers, poorly drawn hands, poorly drawn faces, deformed, disfigured, misshapen limbs, fused fingers, still picture, messy background, three legs, many people in the background, walking backwards"
+preset = "fast_wan_t2v_480p"
+short_edges = [480]
+tae_dir = "${tae}"
+vsa = false
+weights = "${weights}/fastwan21-1.3b"
+
+[variants.engine.sampler]
+kind = "unipc"
+steps = 3
+guidance = 1.0
+
+[[variants]]
+id = "fastwan-qad-1.3b-sa2"
+served_names = ["FastVideo/FastWan-QAD-1.3B-SA2"]
+resident_default = false
+recipe_name = "fastwan-qad-1.3b-sa2-unipc3-nvfp4-sage2-taehv"
+trees = ["auxiliary/tae/taew2_1.safetensors", "fastwan-qad-1.3b-sa2", "fastwan21-1.3b"]
+
+[variants.gpu]
+min_vram_gib = 24
+min_sm = 100
+
+[variants.caps.frames]
+step = 4
+offset = 1
+min = 9
+max = 129
+
+[variants.caps.canvas]
+multiple = 16
+max_area = 399360
+aspect = [0.25, 4.0]
+short_edges = [480]
+
+[variants.caps.fps]
+allowed = [16, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60]
+default = 16
+
+[variants.caps.refs]
+images = 0
+videos = 0
+audios = 0
+total = 0
+
+[variants.caps.knobs]
+seed = true
+negative = false
+steps = true
+guidance = false
+guidance_2 = false
+flow_shift = true
+
+[variants.serving]
+tasks = ["t2v"]
+frames_default = 81
+fps_container_only = true
+
+[variants.engine]
+# FastWan-QAD (NVFP4 QAT with SageAttention2): FastVideo's own inference for this checkpoint
+# (examples/inference/optimizations/nvfp4_sa2_wan2_1_1_3b.py) resolves it to WanT2V480PConfig:
+# FlowUniPC, 3 steps, shift 3, guidance 1, NVFP4QATConfig linears
+# and SAGE_ATTN (SageAttention2++) self-attention. Its DiT is the only
+# file that differs from FastWan2.1-T2V-1.3B (text encoder, tokenizer and VAE
+# are byte-identical upstream), so `dit` reads the QAD tree beside
+# fastwan21-1.3b. Here: NVFP4 W4A4
+# linears; rt::attn_sage's SageAttention2-style self-attention on sm_120. Gaps: lab/gold/fastwan-qad-1.3b-sa2.toml.
+attention = "sage2"
+decoder = "taehv"
+default = [832, 480, 81, 16]
+dit = "${weights}/fastwan-qad-1.3b-sa2/transformer"
+family = "wan"
+flow_shift = 3.0
+frames_max = 129
+i2v = false
+linears = "nvfp4"
+max_area = 399360
+multiple = 16
+negative = "Bright tones, overexposed, static, blurred details, subtitles, style, works, paintings, images, static, overall gray, worst quality, low quality, JPEG compression residue, ugly, incomplete, extra fingers, poorly drawn hands, poorly drawn faces, deformed, disfigured, misshapen limbs, fused fingers, still picture, messy background, three legs, many people in the background, walking backwards"
+preset = "fast_wan_t2v_480p"
+short_edges = [480]
+tae_dir = "${tae}"
+vsa = false
+weights = "${weights}/fastwan21-1.3b"
+
+[variants.engine.sampler]
+kind = "unipc"
+steps = 3
+guidance = 1.0
+
+[[variants]]
+id = "fastwan-qad-fp8-1.3b"
+served_names = ["FastVideo/FastWan-QAD-FP8-1.3B"]
+resident_default = false
+recipe_name = "fastwan-qad-fp8-1.3b-unipc3-w8a8-sage2-taehv"
+trees = ["auxiliary/tae/taew2_1.safetensors", "fastwan-qad-fp8-1.3b", "fastwan21-1.3b"]
+
+[variants.gpu]
+min_vram_gib = 24
+min_sm = 89
+
+[variants.caps.frames]
+step = 4
+offset = 1
+min = 9
+max = 129
+
+[variants.caps.canvas]
+multiple = 16
+max_area = 399360
+aspect = [0.25, 4.0]
+short_edges = [480]
+
+[variants.caps.fps]
+allowed = [16, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60]
+default = 16
+
+[variants.caps.refs]
+images = 0
+videos = 0
+audios = 0
+total = 0
+
+[variants.caps.knobs]
+seed = true
+negative = false
+steps = true
+guidance = false
+guidance_2 = false
+flow_shift = true
+
+[variants.serving]
+tasks = ["t2v"]
+frames_default = 81
+fps_container_only = true
+
+[variants.engine]
+# FastWan-QAD (FP8): FastVideo's own inference for this checkpoint
+# (examples/inference/optimizations/fp8_wan2_1_1_3b.py) resolves it to WanT2V480PConfig:
+# FlowUniPC, 3 steps, shift 3, guidance 1, FP8Config(granularity="tensor")
+# linears and SAGE_ATTN self-attention. Its DiT is the only
+# file that differs from FastWan2.1-T2V-1.3B (text encoder, tokenizer and VAE
+# are byte-identical upstream), so `dit` reads the QAD tree beside
+# fastwan21-1.3b. Here: tensorwise FP8
+# W8A8 linears; rt::attn_sage's SageAttention2-style self-attention on sm_120. Gaps: lab/gold/fastwan-qad-fp8-1.3b.toml.
+attention = "sage2"
+decoder = "taehv"
+default = [832, 480, 81, 16]
+dit = "${weights}/fastwan-qad-fp8-1.3b/transformer"
+family = "wan"
+flow_shift = 3.0
+frames_max = 129
+i2v = false
+linears = "w8a8"
+max_area = 399360
+multiple = 16
+negative = "Bright tones, overexposed, static, blurred details, subtitles, style, works, paintings, images, static, overall gray, worst quality, low quality, JPEG compression residue, ugly, incomplete, extra fingers, poorly drawn hands, poorly drawn faces, deformed, disfigured, misshapen limbs, fused fingers, still picture, messy background, three legs, many people in the background, walking backwards"
+preset = "fast_wan_t2v_480p"
+short_edges = [480]
+tae_dir = "${tae}"
+vsa = false
+weights = "${weights}/fastwan21-1.3b"
+
+[variants.engine.sampler]
+kind = "unipc"
+steps = 3
+guidance = 1.0
+
+[[variants]]
 id = "sfwan21-1.3b"
 resident_default = true
 recipe_name = "sfwan21-1.3b-causal"

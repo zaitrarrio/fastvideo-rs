@@ -1,0 +1,231 @@
+{
+  "activations": "bf16",
+  "attention": {
+    "dense_video_calls": 0,
+    "forwards": 8,
+    "per_forward": [
+      {
+        "dense": 0,
+        "dense_layers": [],
+        "forward": 0,
+        "layers": 50,
+        "pisa": 0,
+        "sol": 0,
+        "step": 0,
+        "tau_calls": {},
+        "vsa": 50
+      },
+      {
+        "dense": 0,
+        "dense_layers": [],
+        "forward": 1,
+        "layers": 50,
+        "pisa": 0,
+        "sol": 0,
+        "step": 1,
+        "tau_calls": {},
+        "vsa": 50
+      },
+      {
+        "dense": 0,
+        "dense_layers": [],
+        "forward": 2,
+        "layers": 50,
+        "pisa": 0,
+        "sol": 0,
+        "step": 2,
+        "tau_calls": {},
+        "vsa": 50
+      },
+      {
+        "dense": 0,
+        "dense_layers": [],
+        "forward": 3,
+        "layers": 50,
+        "pisa": 0,
+        "sol": 0,
+        "step": 3,
+        "tau_calls": {},
+        "vsa": 50
+      },
+      {
+        "dense": 0,
+        "dense_layers": [],
+        "forward": 4,
+        "layers": 50,
+        "pisa": 0,
+        "sol": 0,
+        "step": 4,
+        "tau_calls": {},
+        "vsa": 50
+      },
+      {
+        "dense": 0,
+        "dense_layers": [],
+        "forward": 5,
+        "layers": 50,
+        "pisa": 0,
+        "sol": 0,
+        "step": 5,
+        "tau_calls": {},
+        "vsa": 50
+      },
+      {
+        "dense": 0,
+        "dense_layers": [],
+        "forward": 6,
+        "layers": 50,
+        "pisa": 0,
+        "sol": 0,
+        "step": 6,
+        "tau_calls": {},
+        "vsa": 50
+      },
+      {
+        "dense": 0,
+        "dense_layers": [],
+        "forward": 7,
+        "layers": 50,
+        "pisa": 0,
+        "sol": 0,
+        "step": 7,
+        "tau_calls": {},
+        "vsa": 50
+      }
+    ],
+    "pisa_calls": 0,
+    "pisa_sparsity_calls": {},
+    "sol_calls": 0,
+    "tau_calls": {},
+    "video_calls": 400,
+    "vsa_calls": 400
+  },
+  "decode_s": 5.026291534,
+  "denoise_s": 101.867715963,
+  "dit_offload": null,
+  "dtype": "bfloat16",
+  "e2e_seconds": 137.165983736,
+  "env": {},
+  "ffn_chunking": {
+    "calls": 402,
+    "chunked_calls": 0,
+    "chunks": 402
+  },
+  "generate_wall_s": 137.261381941,
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "gpu_trace": null,
+  "hardware": "1x NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "includes_model_load": false,
+  "inference_time_s": 137.165983736,
+  "load_s": 20.963130444,
+  "max_device_memory_used_mib": 76854,
+  "memory": {
+    "dit_residency": "resident",
+    "stages": [
+      {
+        "end_allocated_gib": 56.42217967659235,
+        "peak_allocated_gib": 59.46728805452585,
+        "peak_reserved_gib": 60.875,
+        "stage": "text"
+      },
+      {
+        "end_allocated_gib": 56.49479816108942,
+        "peak_allocated_gib": 57.293601490557194,
+        "peak_reserved_gib": 60.875,
+        "stage": "refine"
+      },
+      {
+        "end_allocated_gib": 56.43556711822748,
+        "peak_allocated_gib": 71.81502782553434,
+        "peak_reserved_gib": 74.4375,
+        "stage": "denoise"
+      },
+      {
+        "end_allocated_gib": 56.43556711822748,
+        "peak_allocated_gib": 56.567219473421574,
+        "peak_reserved_gib": 56.71875,
+        "stage": "audio_decode"
+      },
+      {
+        "end_allocated_gib": 56.44890520721674,
+        "peak_allocated_gib": 57.8234493508935,
+        "peak_reserved_gib": 58.625,
+        "stage": "video_decode"
+      }
+    ]
+  },
+  "model": "MiniMaxAI/MiniMax-H3",
+  "peak_allocated_gib": 71.81502782553434,
+  "peak_memory_mb": 76224.0,
+  "peak_reserved_gib": 74.4375,
+  "pipeline": "h3",
+  "png_frames_s": 0.095398205,
+  "quantized_linears": {
+    "calls": {
+      "fp8_rows_weight_only": 350,
+      "mxfp8": 1440
+    },
+    "modules": {
+      "mxfp8": 180
+    }
+  },
+  "recipe": "fasth3-omni-8step",
+  "schema_version": "fastvideo-rs.benchmark.v1",
+  "stage_seconds": {
+    "audio_decode": 0.239746311,
+    "denoise": 101.867715963,
+    "png_frames": 0.095398205,
+    "refine": 0.002928916,
+    "text": 26.328815378,
+    "video_decode": 4.786545223,
+    "video_encode_tail": 0.066645712,
+    "video_push": 0.00003117,
+    "video_rgb": 0.11490886998757639,
+    "video_vae": 4.699169589459896,
+    "video_wait": 0.136524169
+  },
+  "step_seconds": [
+    12.642304687500001,
+    12.6959287109375,
+    12.708150390625,
+    12.74024609375,
+    12.758013671875,
+    12.7630966796875,
+    12.777982421875,
+    12.781392578125
+  ],
+  "task": "t2va",
+  "teacache": {
+    "enabled": false
+  },
+  "text_cache": "disabled",
+  "text_encoder": "resident-fp8-multimodal",
+  "text_s": 26.328815378,
+  "timing_note": "total_s = inference_time_s = e2e_seconds = generate_wall_s - png_frames_s (the PNG frames for compare-clips are written after the mp4, outside every timed number); load_s is separate",
+  "timing_scope": "one warm generate() call: text + denoise + decode, the decode through a finished mp4 (x264 encode included, as sol-engine's video_vae_seconds); PNG frames and model load excluded",
+  "total_s": 137.165983736,
+  "vsa": {
+    "calls": 400,
+    "density": 0.48736205055179777,
+    "selected_tiles": 2483913600.0,
+    "total_tiles": 5096649600.0,
+    "video_density": 0.1,
+    "video_selected_tiles": 290304000.0,
+    "video_total_tiles": 2903040000.0
+  },
+  "warm_steady_state": false,
+  "warmup_requests": 0,
+  "workload": {
+    "duration_s": 5,
+    "height": 768,
+    "measured_steps": 8,
+    "num_frames": 124,
+    "prompt_name": "default",
+    "prompt_sha256": "18426550a480542a8642b599898df7e52301566adab28ed643561f9221ec6259",
+    "seed": 1024,
+    "sequence_length": 52130,
+    "task": "t2va",
+    "text_tokens": 7252,
+    "width": 1344
+  }
+}

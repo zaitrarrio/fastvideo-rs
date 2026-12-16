@@ -26,7 +26,7 @@ use super::gcp::{api_error, cap_of, config_and_env, is_ours, labels, mask_tokens
 use super::runpod::PodReach;
 use super::{
     Account, ApiCall, CloudType, Cursor, Instance, InstanceId, InstanceState, Launch, LogPage,
-    Offer, OfferQuery, Provider, ProviderError, ProviderKind, Reach, ReachOptions,
+    Offer, OfferQuery, Probe, Provider, ProviderError, ProviderKind, Reach, ReachOptions,
 };
 use crate::boot::sys::Method;
 
@@ -51,6 +51,8 @@ pub fn runtime_of(accelerator: &str) -> Option<&'static str> {
 pub const STARTUP_SCRIPT: &str = include_str!("../../../../scripts/tpu/serve-startup.sh");
 /// How many operation polls a create or delete may take (×10 s).
 pub const OP_POLLS: u32 = 120;
+/// Consecutive operation polls lost in transport before the wait gives up.
+pub const OP_LOST_POLLS: u32 = 5;
 
 /// Prices ($/hr for the whole node: accelerator, on-demand, Spot, region).
 /// UNVERIFIED: these are deliberately high estimates, not read from a price
@@ -89,6 +91,13 @@ pub struct TpuOptions {
     /// The node's service account: it needs read access to the binary's
     /// bucket and `tpu.nodes.delete` for its own backstop.
     pub service_account: String,
+    /// Also serve through a Cloudflare quick tunnel (`fv-tunnel`): the
+    /// startup script runs a pinned, sha256-checked cloudflared and puts the
+    /// `https://*.trycloudflare.com` name in the guest attribute `fv/url`,
+    /// which [`GcpTpu::reach`] prefers to the node's IP. For callers that
+    /// cannot open plain HTTP to an IP (an egress proxy); the API keys still
+    /// guard every route.
+    pub tunnel: bool,
 }
 
 fn accelerator_of(l: &Launch) -> Result<&str, ProviderError> {
@@ -167,6 +176,7 @@ pub fn node_body(
             "fv-name": l.name,
             "fv-zone": zone,
             "fv-project": project,
+            "fv-tunnel": if o.tunnel { "1" } else { "0" },
         },
     }))
 }
@@ -287,6 +297,7 @@ impl<'a> GcpTpu<'a> {
             })?
             .to_owned();
         let mut cur = op.clone();
+        let mut lost = 0;
         for _ in 0..OP_POLLS {
             if cur.get("done").and_then(Value::as_bool) == Some(true) {
                 if let Some(e) = cur.get("error") {
@@ -302,9 +313,25 @@ impl<'a> GcpTpu<'a> {
                 return Ok(());
             }
             self.api.clock.sleep(Duration::from_secs(10));
-            cur = self
+            // A lost poll is not a lost create: the next poll asks again
+            // (one dropped GET ended the second v6e run). Only a run of them
+            // gives up.
+            match self
                 .api
-                .ok(Method::Get, &format!("{}/{name}", self.tpu_api), None, what)?;
+                .ok(Method::Get, &format!("{}/{name}", self.tpu_api), None, what)
+            {
+                Ok(v) => {
+                    cur = v;
+                    lost = 0;
+                }
+                Err(e @ ProviderError::Transport { .. }) => {
+                    lost += 1;
+                    if lost >= OP_LOST_POLLS {
+                        return Err(e);
+                    }
+                }
+                Err(e) => return Err(e),
+            }
         }
         Err(ProviderError::Transport {
             what: what.to_owned(),
@@ -338,6 +365,46 @@ impl<'a> GcpTpu<'a> {
     }
 
     /// The table price per hour of our live nodes in the API's zone.
+    /// The node's guest attributes in the `fv` namespace (`stage`, `log`,
+    /// `url`), key → value.
+    fn guest_attributes(
+        &self,
+        node: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>, ProviderError> {
+        let url = format!(
+            "{}/{node}:getGuestAttributes",
+            self.nodes_url(&self.api.zone)
+        );
+        let v = self.api.ok(
+            Method::Post,
+            &url,
+            Some(&json!({"queryPath": "fv/"})),
+            "GET guest attributes",
+        )?;
+        let mut out = std::collections::BTreeMap::new();
+        for ga in v
+            .get("guestAttributes")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        {
+            for it in ga
+                .pointer("/queryValue/items")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+            {
+                if let (Some(k), Some(v)) = (
+                    it.get("key").and_then(Value::as_str),
+                    it.get("value").and_then(Value::as_str),
+                ) {
+                    out.insert(k.to_owned(), v.to_owned());
+                }
+            }
+        }
+        Ok(out)
+    }
+
     fn live_spend_per_hr(&self) -> Result<f64, ProviderError> {
         let zone = self.api.zone.clone();
         let v = self.api.ok(
@@ -486,37 +553,16 @@ impl Provider for GcpTpu<'_> {
     /// last 3000 bytes of the startup and fv-serve logs), admin tokens
     /// masked. No cursor: each call is the latest snapshot.
     fn logs(&self, id: &InstanceId, _since: Option<&Cursor>) -> Result<LogPage, ProviderError> {
-        let url = format!(
-            "{}/{}:getGuestAttributes",
-            self.nodes_url(&self.api.zone),
-            id.as_str()
-        );
-        let v = self.api.ok(
-            Method::Post,
-            &url,
-            Some(&json!({"queryPath": "fv/"})),
-            "GET guest attributes",
-        )?;
+        let attrs = self.guest_attributes(id.as_str())?;
         let mut lines = Vec::new();
-        for ga in v
-            .get("guestAttributes")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-        {
-            for it in ga
-                .pointer("/queryValue/items")
-                .and_then(Value::as_array)
-                .map(Vec::as_slice)
-                .unwrap_or_default()
-            {
-                let key = it.get("key").and_then(Value::as_str).unwrap_or("");
-                let val = it.get("value").and_then(Value::as_str).unwrap_or("");
-                if key == "stage" {
-                    lines.push(format!("stage: {}", mask_tokens(val)));
-                } else {
-                    lines.extend(val.lines().map(mask_tokens));
-                }
+        for key in ["stage", "url"] {
+            if let Some(v) = attrs.get(key) {
+                lines.push(format!("{key}: {}", mask_tokens(v)));
+            }
+        }
+        for (key, val) in &attrs {
+            if key != "stage" && key != "url" {
+                lines.extend(val.lines().map(mask_tokens));
             }
         }
         Ok(LogPage { lines, next: None })
@@ -545,6 +591,14 @@ impl Provider for GcpTpu<'_> {
         instance: &Instance,
         opts: &ReachOptions<'_>,
     ) -> Result<Box<dyn Reach + 'b>, ProviderError> {
+        if self.options.tunnel {
+            return Ok(Box::new(TunnelReach {
+                tpu: self,
+                node: instance.id.as_str().to_owned(),
+                key: opts.key.map(str::to_owned),
+                inner: None,
+            }));
+        }
         let base = match &instance.url {
             Some(u) => u.clone(),
             None => {
@@ -584,6 +638,69 @@ impl Provider for GcpTpu<'_> {
     fn bills_at_create(&self) -> bool {
         false
     }
+}
+
+/// [`Reach`] through the node's quick tunnel: until the node announces
+/// `fv/url` every probe is down ("no tunnel yet"), then [`PodReach`] on it.
+struct TunnelReach<'b, 'a> {
+    tpu: &'b GcpTpu<'a>,
+    node: String,
+    key: Option<String>,
+    inner: Option<PodReach<'b>>,
+}
+
+impl<'b> TunnelReach<'b, '_> {
+    fn resolve(&mut self) -> Result<&mut PodReach<'b>, String> {
+        if self.inner.is_none() {
+            let attrs = self
+                .tpu
+                .guest_attributes(&self.node)
+                .map_err(|e| e.to_string())?;
+            let url = attrs
+                .get("url")
+                .filter(|u| is_tunnel_url(u))
+                .ok_or_else(|| format!("{}: no tunnel yet (fv/url)", self.node))?;
+            self.inner = Some(PodReach {
+                http: self.tpu.api.http,
+                base: url.clone(),
+                key: self.key.clone(),
+            });
+        }
+        self.inner.as_mut().ok_or_else(|| "no tunnel".to_owned())
+    }
+}
+
+impl Reach for TunnelReach<'_, '_> {
+    fn ping(&mut self) -> Probe {
+        match self.resolve() {
+            Ok(r) => r.ping(),
+            Err(w) => Probe::Down(w),
+        }
+    }
+
+    fn call(
+        &mut self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<(u16, Value), ProviderError> {
+        self.resolve()
+            .map_err(|why| ProviderError::Decode {
+                what: "guest attributes".into(),
+                why,
+            })?
+            .call(method, path, body, stop)
+    }
+}
+
+/// A quick tunnel's name as the startup script announces it: one
+/// `https://<label>.trycloudflare.com` and nothing else (the node writes
+/// the attribute; anything else is not followed).
+pub fn is_tunnel_url(u: &str) -> bool {
+    u.strip_prefix("https://")
+        .and_then(|h| h.strip_suffix(".trycloudflare.com"))
+        .is_some_and(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
 }
 
 /// The node's service account from a service-account key's `client_email`

@@ -27,6 +27,11 @@
 h3-8step	FastVideo/FastVideo-FastH3-8-Step-V2	3da2ddfe1954d9cda4c05b643dc0f26007a655c5	inferred	hub
 fasth3-trim-8step	FastVideo/FastVideo-FastH3-Trim-8-Step	9edcb6511d5ff8dd1579e8eec8afee77e098b8d8	recorded	hub
 fasth3-trim-8step-nvfp4	FastVideo/FastVideo-FastH3-Trim-Comfy	f66c13dc17391dd4da99242a407918b92bf7d5fc	recorded	hub
+fasth3-omni-8step-v1	FastVideo/FastVideo-FastH3-Omni-8-Step-V1	53e0d26a1691aa473b6262d8196a8feb2c297df0	recorded	hub
+fasth3-trim-8step-fp8	FastVideo/FastVideo-FastH3-Trim-8-Step-FP8	0a358bc0b5c38fd9f97f2fdcbe11c086df25b754	recorded	hub
+fasth3-qad-v2	FastVideo/FastH3-QAD-v2	a0dc05a76acdba7733c196b67b424889b6a2272b	recorded	hub
+fasth3-omni-fp8	FastVideo/FastH3-Omni-FP8	aa4da103b67bced87d08ae917fc92559eff9c818	recorded	hub
+fasth3-omni-nvfp4-qad	FastVideo/FastH3-Omni-NVFP4-QAD	f01e6a23ac6066aa9eb622cf94b6259442e70ec2	recorded	hub
 fasth3-v2-nvfp4	FastVideo/FastVideo-FastH3-8-Step-V2-NVFP4	0aa5247ba4a5d3f9f4fdb99536d8cf55bdc5e2f0	recorded	hub
 fasth3-4step-vsa-nvfp4	FastVideo/FastVideo-FastH3-4-step-Preview-v1-VSA-DataFree-NVFP4	d7adcabeb19a81bb79cf9c4a04f5e366f1f2e90a	recorded	hub
 vdn-h3-stage-b-2000	OpenVDN/vdn-minimax-h3	2ce18deb1d1c6b115d6bb3732f3750fdbac95173	recorded	hub
@@ -49,6 +54,9 @@ hy15-480-i2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_i2v_step_dis
 hy15-720-t2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-720p_t2v	f4dbc4a1efa4ac8ea56680cdf79d9f455105e814	short	hub
 hy15-720-i2v	hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-720p_i2v_distilled	a1d10cf3af7978bf090b0ab3d8cd79b143444e23	short	hub
 fastwan21-1.3b	FastVideo/FastWan2.1-T2V-1.3B-Diffusers	25e7ed7f41fd8ce2fdd108688c65e8caf0ce3aef	short	hub
+fastwan-qad-1.3b	FastVideo/FastWan-QAD-1.3B	621c6aeb900f9f9a2ebb9ea9ed74c0daf31d5e6a	recorded	hub
+fastwan-qad-1.3b-sa2	FastVideo/FastWan-QAD-1.3B-SA2	112c08946e8d52fabadb1a6b7c07be593ad6aa1f	recorded	hub
+fastwan-qad-fp8-1.3b	FastVideo/FastWan-QAD-FP8-1.3B	3de0eec0e2562923d38a87344127a86a35a3c11d	recorded	hub
 wan22-ti2v-5b	Wan-AI/Wan2.2-TI2V-5B-Diffusers	b8fff7315c768468a5333511427288870b2e9635	short	hub
 fastwan22-ti2v-5b	FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers	3e187042a324f6f5fb68fd22110a78725253de8f	recorded	hub
 wan21-t2v-14b	Wan-AI/Wan2.1-T2V-14B-Diffusers	38ec498cb3208fb688890f8cc7e94ede2cbd7f68	short	hub
@@ -100,3 +108,6 @@ avatar-rs/kandinsky-s2v-1.0-lite-distill	kandinskylab/Kandinsky-S2V-1.0-Lite-dis
 avatar-rs/ditto-talkinghead	digital-avatar/ditto-talkinghead	e4a2f60328ee7c32af585ac4b3cce299e4c8e254	recorded	hub
 avatar-rs/ampixa-talkinghead	ampixa/talkinghead	4b65dd2b5df7c69264302a086d09dd999f26a185	recorded	hub
 avatar-rs/avtr-1	avaturn-live/avtr-1	4c9bd5550f2617d0409ac602f75378502f675731	recorded	hub
+dwd-ultraframe	Relic-Studios/DWD-UltraFrame	d4f51936b78ff73c3509d5bde561562fc192fa4a	recorded	hub
+h3-latent-upscaler	Alissonerdx/Minimax-H3-ComfyUI	5a2770de134c2f006790dddcb9ecaad3d88836f2	recorded	hub
+minimax-h3-comfy	Comfy-Org/MiniMax-H3	4b53a35191437de05370da548e59aeabe2a5a09a	recorded	hub

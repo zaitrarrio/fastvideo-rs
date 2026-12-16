@@ -38,6 +38,11 @@ export const EU_TREES = [
   "h3-8step",
   "ltx25-int8",
   "ltx25-int4",
+  "fasth3-omni-8step-v1",
+  "fasth3-trim-8step-fp8",
+  "fasth3-qad-v2",
+  "fasth3-omni-fp8",
+  "fasth3-omni-nvfp4-qad",
 ] as const;
 // END GENERATED
 
