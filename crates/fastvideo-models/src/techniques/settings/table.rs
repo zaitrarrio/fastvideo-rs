@@ -263,8 +263,6 @@ mod rows {
             "Dump named intermediate tensors here (parity runs)."),
         row("FASTVIDEO_DUMP_OPS", Env, Text, "block indices whose ops are dumped", Value("0"), Runtime, "debug", Process,
             "Blocks whose per-op tensors are dumped."),
-        row("FASTVIDEO_DWD_VAE", Env, Flag, "`1` (anything else is off)", Value("0"), H3, "debug", Request,
-            "DWD UltraFrame: also decode stage 2's latents through the base VAE into `vae.y4m`, a reference for the DWD head."),
         row("FASTVIDEO_ESRGAN_BUDGET_GIB", Env, Text, "a positive number of GiB (trimmed; anything else is unset)", Value("2"), Runtime, "upscaler", Call,
             "Device-memory budget of one batch of the Real-ESRGAN upscaler's activations (`rt::esrgan`, docs/ports/upscaler.md)."),
         row("FASTVIDEO_ESRGAN_WEIGHTS", Env, Text, "a path (empty = unset)", Computed("`$FASTVIDEO_TAE_DIR/realesr-animevideov3.pth`, else `auxiliary/upscalers/realesr-animevideov3.pth` under the weights roots"), Runtime, "upscaler", Call,

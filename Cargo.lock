@@ -1149,8 +1149,6 @@ dependencies = [
  "anyhow",
  "clap",
  "fastvideo-core",
- "fastvideo-cudarc",
- "fastvideo-dwd",
  "fastvideo-models",
  "fastvideo-tpu",
  "serde",
@@ -1220,21 +1218,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
-]
-
-[[package]]
-name = "fastvideo-dwd"
-version = "0.1.1"
-dependencies = [
- "fastvideo-cudarc",
- "fastvideo-loader",
- "fastvideo-models",
- "half",
- "rand 0.9.5",
- "rand_distr",
- "rayon",
- "safetensors",
- "serde_json",
 ]
 
 [[package]]

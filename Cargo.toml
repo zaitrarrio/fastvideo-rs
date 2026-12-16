@@ -39,9 +39,6 @@ members = [
     # Google TPU runtime (docs/adr/0025): PJRT C API (libtpu, dlopen) +
     # StableHLO programs. No CUDA; builds everywhere.
     "crates/fastvideo-tpu",
-    # DWD UltraFrame (AGPL-3.0-or-later, as its node pack and weights are):
-    # nothing depends on it unless `fastvideo-cli`'s `dwd` feature is on.
-    "crates/fastvideo-dwd",
 ]
 
 [workspace.package]
@@ -126,7 +123,6 @@ fastvideo-dispatch-proto = { path = "crates/fastvideo-dispatch-proto" }
 fastvideo-manifest = { path = "crates/fastvideo-manifest" }
 fastvideo-lab = { path = "crates/fastvideo-lab" }
 fastvideo-tpu = { path = "crates/fastvideo-tpu" }
-fastvideo-dwd = { path = "crates/fastvideo-dwd" }
 
 # ---- fastvideo-manifest (docs/adr/0005..0007) --------------------------------
 blake3 = "1"
