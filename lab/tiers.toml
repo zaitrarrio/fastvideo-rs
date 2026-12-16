@@ -365,6 +365,8 @@ cells = [
   "gold-ltx25-distill-sol-nvfp4-taehv",
   "gold-ltx25-distill-sol",
   "gold-ltx25-ref2v",
+  "gold-pika-h3-flex-ref2va",
+  "gold-pika-h3-flex",
   "gold-sfwan21-1.3b",
   "gold-sol-h3",
   "gold-vdn-h3-8step",

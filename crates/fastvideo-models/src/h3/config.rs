@@ -961,6 +961,34 @@ impl H3InferenceContract {
         Self::base(50)
     }
 
+    /// Pika H3 Flex (`Pika-Labs/Pika-H3-Flex`, [`super::pika`]): base
+    /// MiniMax-H3 plus the rank-128 task adapter as an unmerged branch,
+    /// six forwards on the re-noise ladder — knots 1000/750/500/250/100/40
+    /// (the manifests' knot list without its terminal 0) as DMD rungs
+    /// under shifts 12 / 3, each step predicting `x0` and re-noising to
+    /// the next knot ([`Self::fresh_noise`], the same transition the
+    /// LongLive-Plug 4-step student runs; h3-rs `StepRule::Renoise`).
+    /// Dense attention (the release ships no VSA gate), no CFG. The same
+    /// contract serves both trunks; the recipe name picks the adapter
+    /// (`pika-h3-flex` FL2VA, `pika-h3-flex-ref2va` Ref2VA).
+    pub fn pika_h3_flex() -> Self {
+        Self {
+            dmd_denoising_steps: super::pika::PIKA_KNOTS.to_vec(),
+            num_inference_steps: 7,
+            transformer_forwards: 6,
+            video_scheduler_shift: super::pika::PIKA_VIDEO_SHIFT,
+            audio_scheduler_shift: super::pika::PIKA_AUDIO_SHIFT,
+            guidance_scale: 1.0,
+            vsa_sparsity: 0.0,
+            vsa_tile_size: 64,
+            dense: true,
+            sigma_source: H3SigmaSource::Dmd,
+            fresh_noise: true,
+            pdd: None,
+            vsa_ref_keep_rate: None,
+        }
+    }
+
     /// MiniMax-H3 Turbo LoRA recipes ([`super::turbo_lora`]): base
     /// MiniMax-H3 with the adapter folded in, `forwards` evaluations on the
     /// uniform grid `linspace(1, 0, forwards + 1)` (diffusers
@@ -1026,12 +1054,13 @@ impl H3InferenceContract {
             "sol-h3-spark" | "sol_h3_spark" => Ok(Self::sol_h3_spark()),
             "sol-h3-rtx" | "sol_h3_rtx" => Ok(Self::sol_h3_rtx()),
             "h3-plug-4step" => Ok(Self::plug_h3_4step()),
+            n if super::pika::is_pika_recipe(n) => Ok(Self::pika_h3_flex()),
             n if is_omni_recipe(n) => Ok(Self::fasth3_omni()),
             "h3-plug-cfg" => Ok(Self::plug_h3_cfg()),
             "sol-h3" | "sol_h3" | "sol-h3-t2v" | "sol-h3-i2v" | "sol-h3-ref2va"
             | "sol_h3_ref2va" => Ok(Self::sol_h3()),
             other => Err(format!(
-                "unknown H3 recipe '{other}' (8step|trim-8step|trim-8step-nvfp4[-fp4attn]|v2-nvfp4|4step-vsa-nvfp4|4step-vsa|4step-dense|sol-h3|sol-h3-spark|sol-h3-rtx|base|base-<N>step|h3-plug-4step|h3-plug-cfg|larry-turbo[-<N>step]|lightx2v-turbo[-<N>step]|lightx2v-turbo-v0.1[-<N>step]|vdn-h3-<N>step|fasth3-omni-8step)"
+                "unknown H3 recipe '{other}' (8step|trim-8step|trim-8step-nvfp4[-fp4attn]|v2-nvfp4|4step-vsa-nvfp4|4step-vsa|4step-dense|sol-h3|sol-h3-spark|sol-h3-rtx|base|base-<N>step|h3-plug-4step|h3-plug-cfg|larry-turbo[-<N>step]|lightx2v-turbo[-<N>step]|lightx2v-turbo-v0.1[-<N>step]|vdn-h3-<N>step|fasth3-omni-8step|pika-h3-flex|pika-h3-flex-ref2va)"
             )),
         }
     }
@@ -2067,6 +2096,33 @@ mod tests {
             .filter(|n| n.starts_with("h3-"))
         {
             assert!(H3InferenceContract::named(name).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn pika_contract_is_the_six_forward_renoise_ladder() {
+        use super::super::schedule::H3JointSchedule;
+        for name in ["pika-h3-flex", "pika-h3-flex-ref2va"] {
+            let c = H3InferenceContract::named(name).unwrap();
+            assert_eq!(c, H3InferenceContract::pika_h3_flex());
+            assert_eq!((c.num_inference_steps, c.transformer_forwards), (7, 6));
+            assert_eq!(c.dmd_denoising_steps, vec![1000, 750, 500, 250, 100, 40]);
+            assert_eq!(
+                (c.video_scheduler_shift, c.audio_scheduler_shift),
+                (12.0, 3.0)
+            );
+            assert!(c.dense && c.vsa_sparsity == 0.0 && c.fresh_noise);
+            let s = H3JointSchedule::from_contract(&c).unwrap();
+            assert!(s.fresh_noise);
+            assert_eq!(s.num_steps(), 6);
+            // Knot 1000 shifts to sigma 1 (t = 0); terminal sigma is 0.
+            assert_eq!(s.video.sigmas[0], 1.0);
+            assert_eq!(*s.video.sigmas.last().unwrap(), 0.0);
+            assert_eq!(*s.audio.sigmas.last().unwrap(), 0.0);
+            // Sigmas strictly decrease on both modalities.
+            for sched in [&s.video, &s.audio] {
+                assert!(sched.sigmas.windows(2).all(|w| w[0] > w[1]));
+            }
         }
     }
 }

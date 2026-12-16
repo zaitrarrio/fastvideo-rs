@@ -34,6 +34,8 @@ Tier `gold`, commit `7e580e5`, ended 2026-10-26: 2 runs rendered as one run set 
 | `h3-plug-cfg` | - | not measured (no arm in the run set) | - | - | - | - | - | - | - | - | - | - | never |
 | `h3-ref2v-max` | max | not measured (failed: exit 2) | - | - | - | - | - | - | - | - | - | - | never |
 | `h3-ref2v-turbo` | turbo | not measured (failed: exit 2) | - | - | - | - | - | - | - | - | - | - | never |
+| `pika-h3-flex-ref2va` | - | not measured (no arm in the run set) | - | - | - | - | - | - | - | - | - | - | never |
+| `pika-h3-flex` | - | not measured (no arm in the run set) | - | - | - | - | - | - | - | - | - | - | never |
 | `sol-h3` | max | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 832x480x124, 4 steps | same | 8.86 job | 0.45 | 5.98 | 2.11 | 178.1 | 54.5 | 0.00613 | 2026-10-26 `7e580e5`, 0 d before the run set |
 | `vdn-h3-8step` | - | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 1344x768x124, 8 steps | same | 183.02 job | 105.85 | 71.90 | 4.85 | 221.2 | 53.5 | 0.12659 | 2026-10-26 `7e580e5`, 0 d before the run set |
 | `vdn-h3` | - | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 1344x768x124, 50 steps | same | 561.52 job | 106.38 | 449.86 | 4.88 | 220.9 | 53.5 | 0.38838 | 2026-10-26 `7e580e5`, 0 d before the run set |

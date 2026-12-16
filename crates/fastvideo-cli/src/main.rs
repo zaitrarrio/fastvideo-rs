@@ -11,8 +11,6 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 mod tpu;
-#[cfg(feature = "dwd")]
-mod ultraframe;
 
 fn write_sidecar(dir: Option<&str>, name: &str, value: &serde_json::Value) {
     let Some(dir) = dir.filter(|d| !d.is_empty()) else {
@@ -64,10 +62,6 @@ enum Commands {
     /// Google TPU (PJRT / libtpu): device info, op checks, the Wan DiT
     /// (docs/adr/0025-tpu-runtime.md).
     Tpu(tpu::TpuArgs),
-    /// DWD UltraFrame (Relic-Studios/DWD-UltraFrame, AGPL-3.0-or-later):
-    /// convert the ComfyUI base + adapter, run the two-stage clip.
-    #[cfg(feature = "dwd")]
-    Ultraframe(ultraframe::UltraframeArgs),
 }
 
 #[derive(clap::Args)]
@@ -321,8 +315,6 @@ fn main() -> Result<()> {
         .map_err(|e| anyhow::anyhow!("technique profile: {e}"))?;
     match cli.command {
         Commands::Tpu(args) => tpu::run(args)?,
-        #[cfg(feature = "dwd")]
-        Commands::Ultraframe(args) => ultraframe::run(args)?,
         Commands::ListModels => {
             for (family, variant) in registered() {
                 for id in variant.hub_ids {
