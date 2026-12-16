@@ -122,6 +122,8 @@ impl H3Model {
             // The process's profile (`fv-gpucheck quantize-dit` builds under
             // it); serving passes the model's own (`load`).
             profile: None,
+            schedule: None,
+            lora: None,
         })
     }
 

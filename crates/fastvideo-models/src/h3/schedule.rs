@@ -213,7 +213,9 @@ pub fn pdd_fuse_heads(
 }
 
 impl H3Schedule {
-    fn from_sigmas(shift: f64, sigmas: Vec<f32>) -> Result<Self, String> {
+    /// Explicit sigmas (strictly decreasing, ending at `0.0`); the model is
+    /// conditioned on `t = 1 − σ` at each but the last.
+    pub fn from_sigmas(shift: f64, sigmas: Vec<f32>) -> Result<Self, String> {
         let decreasing = sigmas.windows(2).all(|w| w[1] < w[0]);
         if sigmas.len() < 2 || !decreasing || sigmas[sigmas.len() - 1] != 0.0 {
             return Err(

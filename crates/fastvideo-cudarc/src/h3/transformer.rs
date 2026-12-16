@@ -798,7 +798,12 @@ impl AdaLnTable {
             .flat_map(|i| [schedule.video.timesteps[i], schedule.audio.timesteps[i]])
             .collect();
         timesteps.push(KEYFRAME_NOISE_AUG);
-        let temb_all = time_embeddings(cfg, map, &timesteps, lora)?;
+        let curve = map.has_tensor(ADALN_CURVE_KEY);
+        let temb_all = if curve {
+            curve_rows(cfg, map, &timesteps)?
+        } else {
+            time_embeddings(cfg, map, &timesteps, lora)?
+        };
         let temb: Vec<Vec<f32>> = temb_all[..2 * steps].to_vec();
         // silu in float32, THEN the cast the projection applies.
         let silu: Vec<f32> = temb_all
@@ -809,6 +814,16 @@ impl AdaLnTable {
         // FastH3 Trim (`adaln_rank`): one shared rank-r basis on silu(temb),
         // then each projection on the basis output, all in float16 on the host.
         let factorized = match cfg.adaln_rank {
+            // ComfyUI's curve form: the table rows themselves, no SiLU, f32.
+            Some(rank) if curve => Some(FactorizedAdaLn::curve(
+                temb_all.iter().flatten().copied().collect(),
+                rank,
+            )),
+            None if curve => {
+                return Err(msg(format!(
+                    "h3 adaln: {ADALN_CURVE_KEY} needs adaln_rank (its width) in config.json"
+                )))
+            }
             Some(rank) => {
                 if lora.is_some() {
                     return Err(msg(
@@ -831,7 +846,9 @@ impl AdaLnTable {
         for b in 0..cfg.num_layers {
             let prefix = format!("transformer_blocks.{b}.adaln_proj.linear");
             let mut y: Vec<f32> = match (&factorized, &s) {
-                (Some(f), _) => f.project(map, &prefix, cfg.adaln_out_dim(), 2 * steps + 1)?,
+                (Some(f), _) => {
+                    f.project(map, &prefix, cfg.adaln_out_dim(), 2 * steps + 1, lora)?
+                }
                 (None, Some(s)) => {
                     let proj = load_linear(map, &prefix, te, cfg.adaln_out_dim(), true, lora)?;
                     let y = proj.forward(s)?;
@@ -883,7 +900,7 @@ impl AdaLnTable {
 
         // Out mods only need the ladder timesteps (video/audio heads), not keyframe.
         let y: Vec<f32> = match (&factorized, &s) {
-            (Some(f), _) => f.project(map, "norm_out.linear", 2 * hidden, 2 * steps)?,
+            (Some(f), _) => f.project(map, "norm_out.linear", 2 * hidden, 2 * steps, lora)?,
             (None, Some(s)) => {
                 let s_ladder = s.narrow(0, 0, 2 * steps)?;
                 let proj = load_linear(map, "norm_out.linear", te, 2 * hidden, true, lora)?;
@@ -1143,8 +1160,73 @@ pub(crate) fn f16_round(x: f32) -> f32 {
 /// (about a second), and the 6.2 MB of factors per block are read once.
 pub(crate) struct FactorizedAdaLn {
     rank: usize,
-    /// `[rows, rank]`: the basis output per timestep row, float16 values.
+    /// `[rows, rank]`: the basis output per timestep row, float16 values
+    /// (the curve form: the interpolated table rows, f32).
     r: Vec<f32>,
+    /// ComfyUI's curve form ([`ADALN_CURVE_KEY`]): the projections run in
+    /// float32 (`adaln_dtype = float32`), not float16.
+    curve: bool,
+}
+
+/// ComfyUI's curve-form H3 checkpoints (`comfy/ldm/minimax/model.py`,
+/// `use_adaln_curves`) replace `time_embedder` and the AdaLN basis by a
+/// table `[grid, rank]` of the curve's coordinates: the AdaLN input at `t` is
+/// the table linearly interpolated at `t · (grid − 1)`, and every block's
+/// `adaln_proj` and `norm_out.linear` run on it in float32 without SiLU.
+pub const ADALN_CURVE_KEY: &str = "adaln_t_table";
+
+/// `torch.lerp(a, b, w)`: `a + w (b − a)` for `w < 0.5`, else
+/// `b − (b − a)(1 − w)`, in float32.
+fn torch_lerp(a: f32, b: f32, w: f32) -> f32 {
+    if w < 0.5 {
+        a + w * (b - a)
+    } else {
+        b - (b - a) * (1.0 - w)
+    }
+}
+
+/// The curve form's AdaLN input at each `t` (`_time_embedding`): `pos =
+/// clamp(t, 0, 1) · (grid − 1)`, `i0 = min(floor(pos), grid − 2)`, then
+/// `lerp(table[i0], table[i0 + 1], pos − i0)`.
+pub fn curve_rows(
+    cfg: &H3TransformerConfig,
+    map: &WeightMap,
+    timesteps: &[f32],
+) -> Result<Vec<Vec<f32>>> {
+    let shape = map
+        .shape(ADALN_CURVE_KEY)
+        .ok_or_else(|| msg(format!("h3 adaln: no {ADALN_CURVE_KEY}")))?;
+    let [grid, width] = shape[..] else {
+        return Err(msg(format!("h3 adaln: {ADALN_CURVE_KEY} is {shape:?}")));
+    };
+    if grid < 2 || Some(width) != cfg.adaln_rank {
+        return Err(msg(format!(
+            "h3 adaln: {ADALN_CURVE_KEY} [{grid}, {width}] for adaln_rank {:?}",
+            cfg.adaln_rank
+        )));
+    }
+    let table = host_f32(map, ADALN_CURVE_KEY, &[grid, width])?;
+    Ok(curve_lerp(&table, grid, width, timesteps))
+}
+
+/// [`curve_rows`] on a host table.
+pub fn curve_lerp(table: &[f32], grid: usize, width: usize, timesteps: &[f32]) -> Vec<Vec<f32>> {
+    timesteps
+        .iter()
+        .map(|&t| {
+            let pos = t.clamp(0.0, 1.0) * (grid - 1) as f32;
+            let i0 = (pos.floor() as usize).min(grid - 2);
+            let w = pos - i0 as f32;
+            let (a, b) = (
+                &table[i0 * width..(i0 + 1) * width],
+                &table[(i0 + 1) * width..(i0 + 2) * width],
+            );
+            a.iter()
+                .zip(b)
+                .map(|(&x, &y)| torch_lerp(x, y, w))
+                .collect()
+        })
+        .collect()
 }
 
 impl FactorizedAdaLn {
@@ -1164,7 +1246,23 @@ impl FactorizedAdaLn {
         crate::rt::log::info(format_args!(
             "h3 adaln: factorized, rank {rank} (shared basis, float16 projections)"
         ));
-        Ok(Self { rank, r })
+        Ok(Self {
+            rank,
+            r,
+            curve: false,
+        })
+    }
+
+    /// The curve form: `r` holds the interpolated table rows `[rows, rank]`.
+    pub(crate) fn curve(r: Vec<f32>, rank: usize) -> Self {
+        crate::rt::log::info(format_args!(
+            "h3 adaln: curve table, rank {rank} (float32 projections)"
+        ));
+        Self {
+            rank,
+            r,
+            curve: true,
+        }
     }
 
     /// `prefix.weight [out, rank]`, `prefix.bias [out]` on the first `rows`
@@ -1175,7 +1273,29 @@ impl FactorizedAdaLn {
         prefix: &str,
         out: usize,
         rows: usize,
+        lora: &mut Option<super::lora::H3LoraFuse>,
     ) -> Result<Vec<f32>> {
+        if self.curve {
+            let mut w = host_f32(map, &format!("{prefix}.weight"), &[out, self.rank])?;
+            let mut b = host_f32(map, &format!("{prefix}.bias"), &[out])?;
+            if let Some(fuse) = lora.as_mut() {
+                fuse.fuse(&format!("{prefix}.weight"), &mut w, &[out, self.rank])?;
+                fuse.fuse(&format!("{prefix}.bias"), &mut b, &[out])?;
+            }
+            return Ok(f32_linear(
+                &self.r[..rows * self.rank],
+                rows,
+                self.rank,
+                &w,
+                Some(&b),
+                out,
+            ));
+        }
+        if lora.is_some() {
+            return Err(msg(
+                "h3 adaln: a factorized (adaln_rank) checkpoint takes no adapter",
+            ));
+        }
         let round = |v: Vec<f32>| -> Vec<f32> { v.into_iter().map(f16_round).collect() };
         let w = round(host_f32(
             map,
@@ -1223,6 +1343,33 @@ fn fp16_linear(
                 .sum::<f64>()
                 + b.map_or(0.0, |b| f64::from(b[o]));
             *d = f16_round(acc as f32);
+        }
+    });
+    y
+}
+
+/// `y = x @ w.T + b` in float32 for `x [rows, k]`: sums in f64, one rounding
+/// to float32 per output (the curve form's float32 `F.linear`).
+fn f32_linear(
+    x: &[f32],
+    rows: usize,
+    k: usize,
+    w: &[f32],
+    b: Option<&[f32]>,
+    out: usize,
+) -> Vec<f32> {
+    use rayon::prelude::*;
+    let mut y = vec![0f32; rows * out];
+    y.par_chunks_mut(out).enumerate().for_each(|(row, dst)| {
+        let xr = &x[row * k..(row + 1) * k];
+        for (o, d) in dst.iter_mut().enumerate() {
+            let acc = w[o * k..(o + 1) * k]
+                .iter()
+                .zip(xr)
+                .map(|(a, c)| f64::from(*a) * f64::from(*c))
+                .sum::<f64>()
+                + b.map_or(0.0, |b| f64::from(b[o]));
+            *d = acc as f32;
         }
     });
     y
@@ -4029,6 +4176,21 @@ impl H3Transformer {
 pub(crate) mod tests {
     use super::*;
     use fastvideo_models::h3::schedule::H3RowTimesteps;
+
+    #[test]
+    fn curve_lerp_clamps_and_interpolates_like_torch() {
+        // grid 3, width 2: rows [0, 10], [2, 20], [4, 40].
+        let table = [0.0, 10.0, 2.0, 20.0, 4.0, 40.0];
+        let rows = curve_lerp(&table, 3, 2, &[-1.0, 0.0, 0.25, 0.5, 0.875, 1.0, 2.0]);
+        assert_eq!(rows[0], vec![0.0, 10.0]);
+        assert_eq!(rows[1], vec![0.0, 10.0]);
+        assert_eq!(rows[2], vec![1.0, 15.0]);
+        assert_eq!(rows[3], vec![2.0, 20.0]);
+        assert_eq!(rows[4], vec![3.5, 35.0]);
+        // t = 1 lands on the last row through the second segment (i0 = grid − 2).
+        assert_eq!(rows[5], vec![4.0, 40.0]);
+        assert_eq!(rows[6], vec![4.0, 40.0]);
+    }
 
     pub(crate) fn tiny_cfg() -> H3TransformerConfig {
         H3TransformerConfig {

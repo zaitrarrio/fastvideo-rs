@@ -102,3 +102,6 @@ avatar-rs/kandinsky-s2v-1.0-lite-distill	kandinskylab/Kandinsky-S2V-1.0-Lite-dis
 avatar-rs/ditto-talkinghead	digital-avatar/ditto-talkinghead	e4a2f60328ee7c32af585ac4b3cce299e4c8e254	recorded	hub
 avatar-rs/ampixa-talkinghead	ampixa/talkinghead	4b65dd2b5df7c69264302a086d09dd999f26a185	recorded	hub
 avatar-rs/avtr-1	avaturn-live/avtr-1	4c9bd5550f2617d0409ac602f75378502f675731	recorded	hub
+dwd-ultraframe	Relic-Studios/DWD-UltraFrame	d4f51936b78ff73c3509d5bde561562fc192fa4a	recorded	hub
+h3-latent-upscaler	Alissonerdx/Minimax-H3-ComfyUI	5a2770de134c2f006790dddcb9ecaad3d88836f2	recorded	hub
+minimax-h3-comfy	Comfy-Org/MiniMax-H3	4b53a35191437de05370da548e59aeabe2a5a09a	recorded	hub

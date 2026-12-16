@@ -46,6 +46,9 @@ export const HUB_TREES: Record<string, HubTree> = {
   "wan21-t2v-14b": { repo: "Wan-AI/Wan2.1-T2V-14B-Diffusers", revision: "38ec498cb3208fb688890f8cc7e94ede2cbd7f68", globs: ["scheduler/*","tokenizer/*","text_encoder/*","transformer/*","vae/*"] },
   "sfwan21-1.3b": { repo: "wlsaidhi/SFWan2.1-T2V-1.3B-Diffusers", revision: "4b44356635ae5e927ca552a220f768022be76004", globs: ["scheduler/*","tokenizer/*","text_encoder/*","transformer/*","vae/*"] },
   "sana-video-2b-480p": { repo: "Efficient-Large-Model/SANA-Video_2B_480p_diffusers", revision: "db5f398b13ca086d09a50ce156c20527773841b1", globs: ["model_index.json","scheduler/*","tokenizer/*","text_encoder/*","transformer/*","vae/*"] },
+  "dwd-ultraframe": { repo: "Relic-Studios/DWD-UltraFrame", revision: "d4f51936b78ff73c3509d5bde561562fc192fa4a", globs: ["DWD_Ultraframe.safetensors"] },
+  "h3-latent-upscaler": { repo: "Alissonerdx/Minimax-H3-ComfyUI", revision: "5a2770de134c2f006790dddcb9ecaad3d88836f2", globs: ["latent_upscaler/h3_upscaler_lms_v0.1.safetensors"] },
+  "minimax-h3-comfy": { repo: "Comfy-Org/MiniMax-H3", revision: "4b53a35191437de05370da548e59aeabe2a5a09a", globs: ["diffusion_models/minimax_h3_ref2va_pruned_bf16.safetensors"] },
   "qwen3-vl-4b-instruct-gguf": { repo: "Qwen/Qwen3-VL-4B-Instruct-GGUF", revision: "1cd86afb9a95c410a6038ab3b40d8b578c892266", globs: ["Qwen3VL-4B-Instruct-Q8_0.gguf","mmproj-Qwen3VL-4B-Instruct-F16.gguf","README.md"] },
   "auxiliary/upscalers/seedvr2": { repo: "numz/SeedVR2_comfyUI", revision: "09ced71023636e9bc8cdf9cdecfb2625d1e691e8", globs: ["seedvr2_ema_3b_fp16.safetensors","ema_vae_fp16.safetensors"] },
   "auxiliary/upscalers/flashvsr-v1.1": { repo: "JunhaoZhuang/FlashVSR-v1.1", revision: "27561b186ded3402d7c975f4fd722e2885b6135f", globs: ["diffusion_pytorch_model_streaming_dmd.safetensors","LQ_proj_in.ckpt","TCDecoder.ckpt","Wan2.1_VAE.pth","config.json"] },
@@ -598,5 +601,14 @@ export const HUB_SHA256: Record<string, [string, number | null, string[]][]> = {
     ["transformer_ref/diffusion_pytorch_model-00006-of-00006.safetensors", 1561345392, ["9f29cc3a8276e7a37b1d00e30ff66b6fbbc89f95f2afc1365553092f8767ae85"]],
     ["transformer_ref/diffusion_pytorch_model.safetensors.index.json", 34166, ["da4016ceeaa9d23f6152d71b8befbde91c445ccdf6957c4a3a88944740929921"]],
     ["transformer_ref/nvfp4_weights.safetensors", 11921994548, ["0aa22e8e1de4a2b0f3bcb276579014833c3803eceb937e98c11bf77c095d39b0"]],
+  ],
+  "dwd-ultraframe": [
+    ["DWD_Ultraframe.safetensors", 2736748824, ["037677e5c852617980ff188f781745bac0bd95de836ab8dd8884032451167bda"]],
+  ],
+  "h3-latent-upscaler": [
+    ["latent_upscaler/h3_upscaler_lms_v0.1.safetensors", 690593048, ["40d4228227146245ef2b65480b647c50222465ca125de5880f192e3259e40d59"]],
+  ],
+  "minimax-h3-comfy": [
+    ["diffusion_models/minimax_h3_ref2va_pruned_bf16.safetensors", 40225724176, ["37c0da793e20ca735272ec2be655f08a2e10f97a3ec8fdfb40f5b39a736ed6fe"]],
   ],
 };

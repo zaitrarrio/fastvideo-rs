@@ -511,6 +511,8 @@ pub fn run(report: &mut Report, stage: &Stage) -> StageResult<()> {
                 vdn_shared: None,
                 // The process's profile (--techniques).
                 profile: None,
+                schedule: None,
+                lora: None,
             };
             // Open-H3-Regenerate-2K: the draft and the recipe come
             // together; the canvas defaults to the draft's
