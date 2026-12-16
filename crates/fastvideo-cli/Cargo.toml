@@ -16,10 +16,6 @@ clap.workspace = true
 fastvideo-core.workspace = true
 fastvideo-models.workspace = true
 fastvideo-tpu.workspace = true
-# DWD UltraFrame (AGPL-3.0-or-later): only with the `dwd` feature, and a
-# binary built with it is covered by the AGPL.
-fastvideo-dwd = { workspace = true, optional = true }
-fastvideo-cudarc = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
@@ -31,8 +27,6 @@ sha2.workspace = true
 default = []
 cuda = ["cuda-cudarc"]
 cuda-cudarc = ["fastvideo-core/cuda-cudarc"]
-# `fastvideo ultraframe` (crates/fastvideo-dwd, AGPL-3.0-or-later).
-dwd = ["dep:fastvideo-dwd", "dep:fastvideo-cudarc"]
 
 [lints]
 workspace = true
