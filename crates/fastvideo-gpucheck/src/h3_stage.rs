@@ -167,9 +167,10 @@ pub enum Stage {
         /// fps (124 is the shortest clip; the GB10 480p cell runs 124).
         #[arg(long)]
         num_frames: Option<usize>,
-        /// Canvas height in pixels (default 768). With `--width`: multiples of
+        /// Canvas height in pixels (default 768; with `--draft-video`, the
+        /// draft's 1440-short-edge output). With `--width`: multiples of
         /// 32, at most 768 x 1344 pixels, aspect 1:4 to 4:1 (832x480 is the
-        /// 480p cell).
+        /// 480p cell); Regen-2K admits up to 2560 x 1440.
         #[arg(long)]
         height: Option<usize>,
         /// Canvas width in pixels (default 1344).
@@ -276,6 +277,13 @@ pub enum Stage {
         /// the extension). Any `--ref` loads `transformer_ref/` (Ref2VA).
         #[arg(long = "ref")]
         references: Vec<PathBuf>,
+        /// Open-H3-Regenerate-2K draft video (121 or 124 frames at 24 fps,
+        /// e.g. an `h3-plug-4step` clip at 1344x768). Needs
+        /// `--h3-recipe h3-regen-2k`; the canvas defaults to the draft's
+        /// 1440-short-edge output (2560x1440 at 16:9) and `--num-frames`
+        /// to 124 (121 delivered, silent).
+        #[arg(long)]
+        draft_video: Option<PathBuf>,
         /// Root holding `transformer_ref/` and the Ref2VA turbo adapter when
         /// it is not `--weights` (e.g. `$W/h3-ref2va`).
         #[arg(long)]
@@ -456,6 +464,7 @@ pub fn run(report: &mut Report, stage: &Stage) -> StageResult<()> {
             taeh3_weights,
             h3_recipe,
             references,
+            draft_video,
             ref_root,
             device,
             upscale,
@@ -505,12 +514,44 @@ pub fn run(report: &mut Report, stage: &Stage) -> StageResult<()> {
                 schedule: None,
                 lora: None,
             };
+            // Open-H3-Regenerate-2K: the draft and the recipe come
+            // together; the canvas defaults to the draft's
+            // 1440-short-edge output and the frames to the padded 124.
+            let regen = draft_video.is_some();
+            let recipe_is_regen = h3_recipe
+                .as_deref()
+                .is_some_and(fastvideo_models::h3::regen::is_regen_recipe);
+            if regen != recipe_is_regen {
+                return Err(anyhow::anyhow!(
+                    "h3 gen: --draft-video and --h3-recipe h3-regen-2k come together (draft: {}, recipe: {:?})",
+                    draft_video.is_some(),
+                    h3_recipe
+                )
+                .into());
+            }
+            let (mut height, mut width, mut num_frames) = (*height, *width, *num_frames);
+            if let Some(draft) = draft_video {
+                if !references.is_empty() || prompts.is_some() || *oversize_canvas {
+                    return Err(anyhow::anyhow!(
+                        "h3 gen: --draft-video takes no --ref, --prompts or --oversize-canvas"
+                    )
+                    .into());
+                }
+                let (dw, dh, _) = fastvideo_cudarc::h3::media::probe_video(draft)
+                    .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+                let (_, output) = fastvideo_models::h3::regen::regen_canvases(dw, dh)
+                    .map_err(|e| anyhow::anyhow!(e))?;
+                height.get_or_insert(output.0);
+                width.get_or_insert(output.1);
+                num_frames.get_or_insert(fastvideo_models::h3::regen::DRAFT_PADDED_FRAMES);
+            }
             let canvas = GenCanvas {
                 seconds: *seconds,
-                num_frames: *num_frames,
-                height: *height,
-                width: *width,
+                num_frames,
+                height,
+                width,
                 oversize: *oversize_canvas,
+                regen,
             };
             let (set, multi) = match prompts {
                 Some(file) => (crate::benchmark::load_prompts(file, *seed)?, true),
@@ -535,6 +576,7 @@ pub fn run(report: &mut Report, stage: &Stage) -> StageResult<()> {
                 arms,
                 options,
                 references,
+                draft_video.as_deref(),
                 *warm,
                 *compare_text_encoders,
                 device,
@@ -1571,6 +1613,21 @@ pub struct GenCanvas {
     /// `h3 gen --oversize-canvas`: [`H3Geometry::new`] instead of
     /// [`H3Geometry::checked`] (no pixel cap; test path only).
     pub oversize: bool,
+    /// `h3 gen --draft-video` with `--h3-recipe h3-regen-2k`: the
+    /// 1440-short-edge output canvas ([`H3Geometry::checked_regen`]).
+    pub regen: bool,
+}
+
+/// Frames a finished clip must deliver for a geometry of `geometry_frames`.
+/// Regen-2K decodes the padded 124-frame geometry but drops the padded tail,
+/// delivering [`fastvideo_models::h3::regen::OUTPUT_FRAMES`] (121) by design;
+/// every other H3 case delivers its full geometry (124 for the 5 s clip).
+fn delivered_frames(regen: bool, geometry_frames: usize) -> usize {
+    if regen {
+        fastvideo_models::h3::regen::OUTPUT_FRAMES
+    } else {
+        geometry_frames
+    }
 }
 
 impl GenCanvas {
@@ -1589,6 +1646,17 @@ impl GenCanvas {
         }
         if self.height.is_some() != self.width.is_some() {
             anyhow::bail!("h3 gen: pass --height and --width together");
+        }
+        if self.regen {
+            return H3Request::sized_regen(
+                prompt,
+                self.height.unwrap_or(1440),
+                self.width.unwrap_or(2560),
+                self.num_frames
+                    .unwrap_or(fastvideo_models::h3::regen::DRAFT_PADDED_FRAMES),
+                seed,
+            )
+            .map_err(|e| anyhow::anyhow!(e));
         }
         if self.oversize {
             let (height, width) = (
@@ -1639,6 +1707,7 @@ fn gen(
     arms: &[String],
     options: fastvideo_cudarc::h3::pipeline::H3PipelineOptions,
     references: &[PathBuf],
+    draft_video: Option<&Path>,
     warm: bool,
     compare_text_encoders: bool,
     device: &str,
@@ -1669,6 +1738,7 @@ fn gen(
     let mut request = canvas.request(prompt, seed)?;
     request.mp4 = mp4;
     request.references = refs.clone();
+    request.draft_video = draft_video.map(Path::to_path_buf);
     {
         use fastvideo_models::h3::memory::{plan, H3PlanOptions};
         let g = fastvideo_models::h3::config::H3Geometry::new(
@@ -1757,6 +1827,7 @@ fn gen(
             "attention": attention,
             "techniques": techniques_json,
             "height": request.height, "width": request.width, "num_frames": request.num_frames,
+            "draft_video": draft_video.map(|p| p.display().to_string()),
             "text_cache": options.text_cache, "text_weights": options.text_root,
             "video_vae": if options.taeh3.is_some() { "taeh3" } else { "official" },
             "prompt_set": multi.then(|| prompts.iter().map(|p| json!({"name": p.name, "seed": p.seed})).collect::<Vec<_>>()),
@@ -1799,6 +1870,7 @@ fn gen(
             "text_cache": out.text_cache.as_str(),
             "text_encoder": out.text_encoder,
             "refine_s": t.refine_s,
+            "draft_s": t.draft_s,
             "denoise_s": t.denoise_s,
             "step_s": t.step_s,
             "audio_decode_s": t.audio_decode_s,
@@ -1891,6 +1963,7 @@ fn gen(
                 };
                 let mut request = prompt_canvas.request(&spec.prompt, spec.seed)?;
                 request.references = refs.clone();
+                request.draft_video = draft_video.map(Path::to_path_buf);
                 request.mp4 = mp4;
                 let clip_dir_owned = if multi {
                     clip_dir.join(&spec.name)
@@ -2058,11 +2131,12 @@ fn gen(
                 json!({"expected": "hit (or disabled)"}),
             )?;
                 }
+                let expected_frames = delivered_frames(canvas.regen, out.geometry.num_frames);
                 report.check(
                     ck("frames"),
-                    out.frames == out.geometry.num_frames,
+                    out.frames == expected_frames,
                     json!({"decoded": out.frames}),
-                    json!({"expected": out.geometry.num_frames}),
+                    json!({"expected": expected_frames}),
                 )?;
                 // A finite, non-constant picture: the cheapest statement that the clip is not garbage.
                 let probe = out
@@ -2407,4 +2481,22 @@ fn i2v_text_parity(
         values,
         json!({"differing_elements": 0}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::delivered_frames;
+    use fastvideo_models::h3::regen::{DRAFT_PADDED_FRAMES, OUTPUT_FRAMES};
+
+    #[test]
+    fn regen_delivers_121_of_the_padded_124() {
+        assert_eq!(OUTPUT_FRAMES, 121);
+        assert_eq!(delivered_frames(true, DRAFT_PADDED_FRAMES), 121);
+    }
+
+    #[test]
+    fn other_cases_deliver_the_full_geometry() {
+        assert_eq!(delivered_frames(false, 124), 124);
+        assert_eq!(delivered_frames(false, 243), 243);
+    }
 }

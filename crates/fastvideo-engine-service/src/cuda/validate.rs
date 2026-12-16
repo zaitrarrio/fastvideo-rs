@@ -34,13 +34,48 @@ impl CudaModel {
 /// H3: `H3Request::sized` / `sized_1080p` (the canvas check, 768x1344 or
 /// with the 1080P tier 1088x1920, and the 17n+5 grid within 4..15 s), and
 /// the transformer the pipeline loaded (`transformer_ref/` serves
-/// reference-to-video only).
+/// reference-to-video only). Open-H3-Regenerate-2K (`h3-regen-2k`) serves
+/// the regen task only: one draft video, the 1440-short-edge canvas
+/// budget, exactly the padded 124 frames.
 pub fn h3(r: &H3Recipe, job: &ResolvedJob) -> Result<H3Geometry, ApiError> {
     let (h, w, n) = (
         job.height as usize,
         job.width as usize,
         job.num_frames as usize,
     );
+    let regen_recipe = fastvideo_models::h3::regen::is_regen_recipe(&r.recipe);
+    if regen_recipe != (job.task == Task::Regen) {
+        return Err(ApiError::invalid_param(
+            "task",
+            if regen_recipe {
+                "this H3 model regenerates a draft video only (task regen)"
+            } else {
+                "task regen is served by the h3-regen-2k model only"
+            },
+        ));
+    }
+    if regen_recipe {
+        if n != fastvideo_models::h3::regen::DRAFT_PADDED_FRAMES {
+            return Err(ApiError::invalid_param(
+                "num_frames",
+                "regenerate-2k runs exactly 124 frames (121 delivered)",
+            ));
+        }
+        if job.references.len() != 1 || job.references[0].0 != MediaKind::Video {
+            return Err(ApiError::invalid_param(
+                "references",
+                "regenerate-2k takes exactly one draft video",
+            ));
+        }
+        if !job.keyframes.is_empty() || job.audio_in.is_some() || job.edit.is_some() {
+            return Err(ApiError::invalid_param(
+                "task",
+                "regenerate-2k takes no keyframes, input audio or source edit",
+            ));
+        }
+        return H3Geometry::checked_regen(h, w, n)
+            .map_err(|e| ApiError::invalid(format!("h3: {e}")));
+    }
     let g = if r.hd_1080p {
         H3Geometry::checked_1080p(h, w, n)
     } else {

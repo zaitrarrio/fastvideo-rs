@@ -11,7 +11,6 @@ use rand_distr::StandardNormal;
 use rayon::prelude::*;
 
 use crate::rt::nn::{self, sinusoidal_timesteps, Linear};
-use crate::rt::ops::host as host_ops;
 use crate::rt::tensor::{CudaTensor, Result};
 use crate::rt::weights::{cuda_tensor_shaped, WeightMap};
 
@@ -31,30 +30,12 @@ fn rms_w(map: &WeightMap, prefix: &str, dim: usize) -> Result<CudaTensor> {
     Ok(w)
 }
 
-/// Permute at any rank. Device `gather_nd` only covers rank ≤ 6; higher ranks
-/// (pixel-shuffle / patchify) rearrange on host without tripping `host_fallback`.
+/// Permute at any rank (pixel-shuffle / patchify geometries are rank 7–8).
+/// `CudaTensor::permute` plans these as device gathers at any rank
+/// (`rt::ops::permute_plan`); this used to rearrange rank > 6 on the host,
+/// a silent D2H/re-upload roundtrip per call.
 fn permute_any(x: &CudaTensor, dims: &[usize]) -> Result<CudaTensor> {
-    let rank = x.rank();
-    if dims.len() != rank || dims.iter().any(|&d| d >= rank) {
-        return Err(msg(format!("invalid permute {dims:?} for {:?}", x.shape)));
-    }
-    let mut seen = vec![false; rank];
-    if dims.iter().any(|&d| std::mem::replace(&mut seen[d], true)) {
-        return Err(msg(format!("permute dims not a permutation: {dims:?}")));
-    }
-    if dims.iter().enumerate().all(|(i, &d)| i == d) {
-        return Ok(x.clone());
-    }
-    let out_shape: Vec<usize> = dims.iter().map(|&d| x.shape[d]).collect();
-    let non_one: Vec<usize> = dims.iter().copied().filter(|&d| x.shape[d] != 1).collect();
-    if non_one.windows(2).all(|w| w[0] < w[1]) {
-        return x.reshape(out_shape);
-    }
-    if rank <= 6 {
-        return x.permute(dims);
-    }
-    let out = host_ops::permute(&x.host_cow()?, &x.shape, dims);
-    CudaTensor::from_vec(out, out_shape)
+    x.permute(dims)
 }
 
 /// Space-to-depth on H/W: `[B,C,F,H,W] → [B, C·p², F, H/p, W/p]` with channel

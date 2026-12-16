@@ -138,6 +138,13 @@ pub struct NativeBody {
     /// pixels) and frame rate.
     #[serde(default)]
     pub video_url: Option<String>,
+    /// Open-H3-Regenerate-2K draft video (https URL or data URI; 121 or
+    /// 124 frames at 24 fps, e.g. a 1344x768 clip): regenerate it at a
+    /// 1440-pixel short edge, silent (`Task::Regen`, model `regen-2k`).
+    /// Takes no image, reference, audio or edit fields; with no size the
+    /// canvas follows the draft's aspect.
+    #[serde(default)]
+    pub draft_video_url: Option<String>,
     /// Retake: regenerate `[start_s, end_s)` seconds of `video_url` (2 to
     /// 20 s; clamped to the video) with `prompt`; the rest is kept.
     #[serde(default)]
@@ -203,6 +210,12 @@ impl SubmitEndpoint for NativeSubmit {
             return Err(ApiError::invalid_param(
                 "prompt",
                 "`prompt` must not be empty",
+            ));
+        }
+        if b.video_url.is_some() && b.draft_video_url.is_some() {
+            return Err(ApiError::invalid_param(
+                "draft_video_url",
+                "`draft_video_url` (regenerate-2k) and `video_url` (retake / extend) are different tasks; give one",
             ));
         }
         if b.video_url.is_some() {
@@ -286,6 +299,28 @@ impl SubmitEndpoint for NativeSubmit {
             reference_lora_strength: b.reference_lora_strength,
             ..Default::default()
         };
+        if let Some(u) = b.draft_video_url {
+            for (set, field) in [
+                (b.image_url.is_some(), "image_url"),
+                (b.last_image_url.is_some(), "last_image_url"),
+                (!b.reference_urls.is_empty(), "reference_urls"),
+                (b.audio_url.is_some(), "audio_url"),
+            ] {
+                if set {
+                    return Err(ApiError::invalid_param(
+                        field,
+                        format!(
+                            "regenerate-2k takes no `{field}`: the draft and the prompt are the conditioning"
+                        ),
+                    ));
+                }
+            }
+            r.task = Task::Regen;
+            r.references.push(Reference {
+                kind: MediaKind::Video,
+                media: media(&u, "draft_video_url")?,
+            });
+        }
         if let Some(u) = b.image_url {
             r.task = Task::I2V;
             r.keyframes.push(Keyframe {
@@ -911,6 +946,46 @@ mod tests {
             &cx,
         );
         assert_eq!(e.unwrap_err().param.as_deref(), Some("audio_url"));
+    }
+
+    #[test]
+    fn draft_video_url_makes_a_regen_request() {
+        let cx = NormalizeCtx::new(time::OffsetDateTime::UNIX_EPOCH);
+        let n = |v: Value| NativeSubmit.normalize(body(v), &cx);
+        let r = n(json!({"model": "regen-2k", "prompt": "a fox", "draft_video_url": "https://e.x/draft.mp4", "seed": 7})).unwrap();
+        assert_eq!(r.task, Task::Regen);
+        assert_eq!(r.references.len(), 1);
+        assert_eq!(r.references[0].kind, MediaKind::Video);
+        assert!(r.keyframes.is_empty() && r.audio_in.is_none() && r.edit.is_none());
+        assert_eq!(r.canvas, CanvasSpec::ModelDefault);
+        for (b, param) in [
+            (
+                json!({"model": "regen-2k", "prompt": "p", "draft_video_url": "https://e.x/d.mp4", "image_url": "https://e.x/i.png"}),
+                "image_url",
+            ),
+            (
+                json!({"model": "regen-2k", "prompt": "p", "draft_video_url": "https://e.x/d.mp4", "reference_urls": ["https://e.x/i.png"]}),
+                "reference_urls",
+            ),
+            (
+                json!({"model": "regen-2k", "prompt": "p", "draft_video_url": "https://e.x/d.mp4", "audio_url": "https://e.x/a.wav"}),
+                "audio_url",
+            ),
+            (
+                json!({"model": "regen-2k", "prompt": "p", "draft_video_url": "https://e.x/d.mp4", "video_url": "https://e.x/v.mp4", "extend_s": 2}),
+                "draft_video_url",
+            ),
+            (
+                json!({"model": "regen-2k", "draft_video_url": "https://e.x/d.mp4"}),
+                "prompt",
+            ),
+            (
+                json!({"model": "regen-2k", "prompt": "p", "draft_video_url": "nope"}),
+                "draft_video_url",
+            ),
+        ] {
+            assert_eq!(n(b).unwrap_err().param.as_deref(), Some(param), "{param}");
+        }
     }
 
     #[test]

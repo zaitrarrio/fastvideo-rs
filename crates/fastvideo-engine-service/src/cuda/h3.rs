@@ -37,10 +37,25 @@ fn check_hd_memory(req: &H3Request) -> Result<(), ApiError> {
     }
     let gib = |b: u64| b as f64 / f64::from(1u32 << 30);
     let seconds = req.num_frames as f64 / fastvideo_models::h3::config::H3_FPS as f64;
+    // Regen-2K is the same above-trained-budget shape at the 1440 short
+    // edge; its refusal names the 2K tier, not 1080P.
+    let (gap, tier, advice) = if req.draft_video.is_some() {
+        (
+            fastvideo_protocol::GapId::H3Resolution2K,
+            "Regenerate-2K",
+            "This server cannot hold the 2K refine beside the loaded model",
+        )
+    } else {
+        (
+            fastvideo_protocol::GapId::H3Refine1080P,
+            "1080P",
+            "Use a shorter duration or 768P",
+        )
+    };
     Err(ApiError::unsupported_msg(
-        fastvideo_protocol::GapId::H3Refine1080P,
+        gap,
         format!(
-            "1080P at {}x{} for {seconds:.1} s needs about {:.1} GiB of GPU memory beside the loaded model; {:.1} GiB is free on this server. Use a shorter duration or 768P",
+            "{tier} at {}x{} for {seconds:.1} s needs about {:.1} GiB of GPU memory beside the loaded model; {:.1} GiB is free on this server. {advice}",
             req.width,
             req.height,
             gib(need),
@@ -152,7 +167,9 @@ impl H3Model {
             job.width as usize,
             job.num_frames as usize,
         );
-        let mut req = if hd_1080p {
+        let mut req = if job.task == Task::Regen {
+            H3Request::sized_regen(job.prompt.clone(), h, w, n, job.seed)
+        } else if hd_1080p {
             H3Request::sized_1080p(job.prompt.clone(), h, w, n, job.seed)
         } else {
             H3Request::sized(job.prompt.clone(), h, w, n, job.seed)
@@ -160,6 +177,23 @@ impl H3Model {
         .map_err(|e| ApiError::invalid(format!("h3: {e}")))?;
         // NVENC encodes the MP4 afterwards (design §0.1); the pipeline writes PNGs.
         req.mp4 = false;
+        if job.task == Task::Regen {
+            // The single video reference is the draft, not a Ref2VA
+            // reference: it conditions through `draft_video` only.
+            let draft = job
+                .references
+                .iter()
+                .find(|(kind, _)| *kind == MediaKind::Video)
+                .map(|(_, path)| path.clone())
+                .ok_or_else(|| {
+                    ApiError::invalid_param(
+                        "references",
+                        "regenerate-2k takes exactly one draft video",
+                    )
+                })?;
+            req.draft_video = Some(draft);
+            return Ok(req);
+        }
         for (anchor, path) in &job.keyframes {
             match anchor {
                 Anchor::First => req.first_image = Some(path.clone()),
@@ -225,6 +259,7 @@ impl H3Model {
             inference_s: Some(t.denoise_s),
             stage_durations: stages(&[
                 ("text", t.text_s),
+                ("draft", t.draft_s),
                 ("refine", t.refine_s),
                 ("denoise", t.denoise_s),
                 ("audio_decode", t.audio_decode_s),

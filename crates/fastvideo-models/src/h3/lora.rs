@@ -325,7 +325,10 @@ pub fn plan_from_keys(
         let mut matched = false;
         for (suffix, side) in LORA_SUFFIXES {
             if let Some(stem) = key.strip_suffix(suffix) {
-                let module = stem.strip_prefix("diffusion_model.").unwrap_or(stem);
+                let module = stem
+                    .strip_prefix("diffusion_model.")
+                    .or_else(|| stem.strip_prefix("transformer."))
+                    .unwrap_or(stem);
                 match side {
                     Side::A => a_keys.insert(module.to_string(), key.clone()),
                     Side::B => b_keys.insert(module.to_string(), key.clone()),
@@ -339,12 +342,18 @@ pub fn plan_from_keys(
         }
         if hybrid {
             if let Some(stem) = key.strip_suffix(".diff_b") {
-                let module = stem.strip_prefix("diffusion_model.").unwrap_or(stem);
+                let module = stem
+                    .strip_prefix("diffusion_model.")
+                    .or_else(|| stem.strip_prefix("transformer."))
+                    .unwrap_or(stem);
                 diffs.insert(format!("{module}.bias"), key.clone());
                 continue;
             }
             if let Some(stem) = key.strip_suffix(".diff") {
-                let module = stem.strip_prefix("diffusion_model.").unwrap_or(stem);
+                let module = stem
+                    .strip_prefix("diffusion_model.")
+                    .or_else(|| stem.strip_prefix("transformer."))
+                    .unwrap_or(stem);
                 diffs.insert(format!("{module}.weight"), key.clone());
                 continue;
             }
@@ -689,6 +698,43 @@ pub fn is_sol_h3_rtx_recipe(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regen_lora_keys_plan_to_312_base_modules() {
+        // The released file: `transformer.<module>.lora_{A,B}.weight`, rank
+        // 576 on 50 blocks + 2 token-refiner blocks, 6 linears each
+        // (safetensors header, Efficient-Large-Model/Open-H3-Regenerate-2K
+        // @ 50c09cf1). The `transformer.` prefix strips to base modules.
+        let mut keys = Vec::new();
+        for (stack, blocks) in [
+            ("transformer_blocks", 50),
+            ("token_refiner.refiner_blocks", 2),
+        ] {
+            for b in 0..blocks {
+                for m in [
+                    "attn.to_q",
+                    "attn.to_k",
+                    "attn.to_v",
+                    "attn.to_out.0",
+                    "ff.net.0.proj",
+                    "ff.net.2",
+                ] {
+                    keys.push(format!("transformer.{stack}.{b}.{m}.lora_A.weight"));
+                    keys.push(format!("transformer.{stack}.{b}.{m}.lora_B.weight"));
+                }
+            }
+        }
+        let meta = HashMap::from([("format".to_string(), "lora".to_string())]);
+        let plan = plan_from_keys(&keys, &meta, "regen").unwrap();
+        assert_eq!(plan.pairs.len(), super::super::regen::REGEN_LORA_MODULES);
+        assert!(plan
+            .pairs
+            .iter()
+            .all(|(m, _, _)| !m.starts_with("transformer.")));
+        assert!(plan.diffs.is_empty() && plan.replacements.is_empty());
+        // alpha == rank, strengths folded: the multiplier is the strength.
+        assert_eq!(lora_multiplier(plan.format, 576, 576, 1.0).unwrap(), 1.0);
+    }
 
     #[test]
     fn spark_is_a_sol_h3_recipe() {

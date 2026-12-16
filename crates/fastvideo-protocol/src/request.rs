@@ -149,6 +149,11 @@ pub enum Task {
     /// LTX retake: regenerate a time window of a source video
     /// (`GenerationRequest::edit`, [`EditOp::Retake`]), video, audio or both.
     Retake,
+    /// Open-H3-Regenerate-2K: regenerate a 768p draft video (exactly one
+    /// video reference, 121 or 124 frames at 24 fps) at a 1440-pixel short
+    /// edge, silent. The draft rides in `references` as the single video;
+    /// keyframes, other references and input audio are refused.
+    Regen,
     /// LTX edit endpoint. Unsupported today.
     V2V,
 }

@@ -658,7 +658,11 @@ fn every_cell_file_belongs_to_exactly_one_tier() {
 /// are not yet staged anywhere a tier could run it (the tier is added when
 /// they are, and the entry leaves this list then; a listed cell that is in
 /// a tier fails below).
-const PENDING_TIER: &[(&str, &str)] = &[];
+const PENDING_TIER: &[(&str, &str)] = &[(
+    "h3-regen-2k",
+    "branch-against-merge comparison: a tier runs it once a 768p draft is staged at \
+     {scratch}/h3-regen-draft.mp4 and the GPU run is done (docs/ports/regen2k-integration.md)",
+)];
 
 #[test]
 fn every_cell_file_belongs_to_a_tier() {

@@ -652,6 +652,12 @@ pub enum H3SigmaSource {
     /// `linspace(0.999, 0, pdd_steps + 1)` fine grid at
     /// [`H3PddContract::step_indices`] (see [`super::schedule::H3PddPlan`]).
     Pdd,
+    /// Explicit sigma points ([`H3InferenceContract::explicit_sigmas`]),
+    /// handed to the scheduler as-is: Open-H3-Regenerate-2K's released
+    /// three-step refine grid ([`super::regen::REGEN_SIGMAS_3`]). The audio
+    /// rows are clean conditioning (timestep 1, never stepped), not a
+    /// second ladder.
+    Explicit,
 }
 
 /// The PDD fields of a `fastvideo_inference.json` (FastH3 Omni:
@@ -715,6 +721,9 @@ pub struct H3InferenceContract {
     /// Dense attention without `to_gate_compress` / VSA (Preview Dense, Sol-H3 1-GPU).
     pub dense: bool,
     pub sigma_source: H3SigmaSource,
+    /// Sigma points for [`H3SigmaSource::Explicit`] (`forwards + 1` values,
+    /// strictly decreasing to 0); empty for every other source.
+    pub explicit_sigmas: Vec<f64>,
     /// The LongLive-Plug H3 few-step student's transition
     /// (`fresh_noise_scheduler_4step.py`): predict `x0 = x + sigma v`, then
     /// draw fresh noise for the next point, `x' = t' x0 + (1 - t') n`, video
@@ -748,6 +757,7 @@ impl H3InferenceContract {
             vsa_tile_size: 128,
             dense: false,
             sigma_source: H3SigmaSource::Pdd,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: Some(H3PddContract {
                 step_indices: (0..=32).step_by(4).collect(),
@@ -770,6 +780,7 @@ impl H3InferenceContract {
             vsa_tile_size: 64,
             dense: false,
             sigma_source: H3SigmaSource::Dmd,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -791,6 +802,7 @@ impl H3InferenceContract {
             vsa_tile_size: 64,
             dense: false,
             sigma_source: H3SigmaSource::Dmd,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -811,6 +823,7 @@ impl H3InferenceContract {
             vsa_tile_size: 64,
             dense: true,
             sigma_source: H3SigmaSource::Dmd,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -828,6 +841,7 @@ impl H3InferenceContract {
         Self {
             dmd_denoising_steps: Vec::new(),
             sigma_source: H3SigmaSource::Uniform,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -841,6 +855,7 @@ impl H3InferenceContract {
         Self {
             dmd_denoising_steps: Vec::new(),
             sigma_source: H3SigmaSource::Uniform,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -871,6 +886,7 @@ impl H3InferenceContract {
             vsa_tile_size: 64,
             dense: true,
             sigma_source: H3SigmaSource::Uniform,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -892,6 +908,7 @@ impl H3InferenceContract {
             vsa_tile_size: 64,
             dense: false,
             sigma_source: H3SigmaSource::Uniform,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -916,6 +933,7 @@ impl H3InferenceContract {
             vsa_tile_size: 64,
             dense: true,
             sigma_source: H3SigmaSource::Uniform,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -983,7 +1001,34 @@ impl H3InferenceContract {
             vsa_tile_size: 64,
             dense: true,
             sigma_source: H3SigmaSource::Dmd,
+            explicit_sigmas: Vec::new(),
             fresh_noise: true,
+            pdd: None,
+            vsa_ref_keep_rate: None,
+        }
+    }
+
+    /// Open-H3-Regenerate-2K (`h3-regen-2k`, [`super::regen`]): base
+    /// MiniMax-H3 plus the rank-576 LoRA as an unmerged branch and the Sharp
+    /// curve AdaLN branches, three Euler forwards on the released explicit
+    /// sigmas, guidance 1.0, dense attention (no VSA: the refiner was not
+    /// trained with it; the release's `standard_fwd` is dense BF16). The
+    /// shifts are inert — explicit sigmas are handed over as-is and the
+    /// audio rows are clean silent conditioning.
+    pub fn regen_2k() -> Self {
+        Self {
+            dmd_denoising_steps: Vec::new(),
+            num_inference_steps: super::regen::REGEN_SIGMAS_3.len(),
+            transformer_forwards: super::regen::REGEN_SIGMAS_3.len() - 1,
+            video_scheduler_shift: 12.0,
+            audio_scheduler_shift: 3.0,
+            guidance_scale: 1.0,
+            vsa_sparsity: 0.0,
+            vsa_tile_size: 64,
+            dense: true,
+            sigma_source: H3SigmaSource::Explicit,
+            explicit_sigmas: super::regen::REGEN_SIGMAS_3.to_vec(),
+            fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
         }
@@ -1008,6 +1053,7 @@ impl H3InferenceContract {
             vsa_tile_size: 64,
             dense: true,
             sigma_source: H3SigmaSource::Uniform,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -1057,10 +1103,11 @@ impl H3InferenceContract {
             n if super::pika::is_pika_recipe(n) => Ok(Self::pika_h3_flex()),
             n if is_omni_recipe(n) => Ok(Self::fasth3_omni()),
             "h3-plug-cfg" => Ok(Self::plug_h3_cfg()),
+            n if super::regen::is_regen_recipe(n) => Ok(Self::regen_2k()),
             "sol-h3" | "sol_h3" | "sol-h3-t2v" | "sol-h3-i2v" | "sol-h3-ref2va"
             | "sol_h3_ref2va" => Ok(Self::sol_h3()),
             other => Err(format!(
-                "unknown H3 recipe '{other}' (8step|trim-8step|trim-8step-nvfp4[-fp4attn]|v2-nvfp4|4step-vsa-nvfp4|4step-vsa|4step-dense|sol-h3|sol-h3-spark|sol-h3-rtx|base|base-<N>step|h3-plug-4step|h3-plug-cfg|larry-turbo[-<N>step]|lightx2v-turbo[-<N>step]|lightx2v-turbo-v0.1[-<N>step]|vdn-h3-<N>step|fasth3-omni-8step|pika-h3-flex|pika-h3-flex-ref2va)"
+                "unknown H3 recipe '{other}' (8step|trim-8step|trim-8step-nvfp4[-fp4attn]|v2-nvfp4|4step-vsa-nvfp4|4step-vsa|4step-dense|sol-h3|sol-h3-spark|sol-h3-rtx|base|base-<N>step|h3-plug-4step|h3-plug-cfg|h3-regen-2k|larry-turbo[-<N>step]|lightx2v-turbo[-<N>step]|lightx2v-turbo-v0.1[-<N>step]|vdn-h3-<N>step|fasth3-omni-8step|pika-h3-flex|pika-h3-flex-ref2va)"
             )),
         }
     }
@@ -1154,6 +1201,11 @@ pub const H3_SHORT_EDGE_1080P: usize = 1080;
 pub const H3_CANVAS_SHORT_1080P: usize = 1088;
 /// The 1080P tier's pixel budget: 1088 x 1920, 2.02x [`H3_MAX_PIXELS`].
 pub const H3_MAX_PIXELS_1080P: usize = 1088 * 1920;
+/// Open-H3-Regenerate-2K's output pixel budget: 2560 x 1440 (the 1440
+/// short edge at 16:9; [`super::regen::OUTPUT_MAX_PIXELS`]). Admitted for
+/// that recipe only ([`check_canvas_regen`]); every other H3 path keeps
+/// [`H3_MAX_PIXELS`] (or the 1080P tier's budget).
+pub const H3_MAX_PIXELS_REGEN_2K: usize = 2560 * 1440;
 /// The shortest clip [`H3Geometry`] admits: 4 s, which aligns to 107 frames.
 /// MiniMax's own H3 grid is "107-362 frames in steps of 17" (its `duration`
 /// is 4-15 s); 107 is `17 * 6 + 5`, 32 latents, one VAE decode chunk fewer
@@ -1326,6 +1378,28 @@ pub fn check_canvas_1080p(height: usize, width: usize) -> Result<(), String> {
     check_aspect(height, width)
 }
 
+/// [`check_canvas`] for Open-H3-Regenerate-2K's output canvas only: the
+/// same multiple-of-32 and aspect rules, up to [`H3_MAX_PIXELS_REGEN_2K`]
+/// (2560x1440 at 16:9, 1440x2560 at 9:16, 1440x1440 at 1:1). This admits
+/// the 1440-short-edge canvas for the regen recipe and nothing else; the
+/// pipeline additionally requires the canvas to be exactly the one the
+/// draft's aspect derives ([`super::regen::regen_canvases`]).
+pub fn check_canvas_regen(height: usize, width: usize) -> Result<(), String> {
+    let m = H3_CANVAS_MULTIPLE;
+    if height == 0 || width == 0 || !height.is_multiple_of(m) || !width.is_multiple_of(m) {
+        return Err(format!(
+            "h3 regen: height and width must be positive multiples of {m}, got {height}x{width}"
+        ));
+    }
+    if height * width > H3_MAX_PIXELS_REGEN_2K {
+        return Err(format!(
+            "h3 regen: canvas {height}x{width} is {} pixels, above the Regen-2K budget {H3_MAX_PIXELS_REGEN_2K} (1440x2560)",
+            height * width
+        ));
+    }
+    check_aspect(height, width)
+}
+
 /// The delivered size of a 1080P-tier generation canvas `(height, width)`:
 /// each side of [`H3_CANVAS_SHORT_1080P`] is centre-cropped to
 /// [`H3_SHORT_EDGE_1080P`] (1088x1920 -> 1080x1920, 1088x1088 -> 1080x1080,
@@ -1441,6 +1515,19 @@ impl H3Geometry {
         requested_frames: usize,
     ) -> Result<Self, String> {
         check_canvas_1080p(height, width)?;
+        Self::new(height, width, requested_frames)
+    }
+
+    /// [`Self::new`] validated by [`check_canvas_regen`]: Open-H3-
+    /// Regenerate-2K's 1440-short-edge output canvases (up to 2560 x 1440)
+    /// as well as the trained ones. For that recipe only; the frame count
+    /// is still the caller's to hold to the padded draft's 124.
+    pub fn checked_regen(
+        height: usize,
+        width: usize,
+        requested_frames: usize,
+    ) -> Result<Self, String> {
+        check_canvas_regen(height, width)?;
         Self::new(height, width, requested_frames)
     }
 
@@ -1566,6 +1653,30 @@ mod tests {
         assert_eq!(delivered_1080p(1920, 1088), (1920, 1080));
         assert_eq!(delivered_1080p(1088, 1088), (1080, 1080));
         assert_eq!(delivered_1080p(960, 2176), (960, 2176));
+    }
+
+    #[test]
+    fn regen_canvas_admits_only_the_2k_budget() {
+        // The released output canvases, which every other check refuses.
+        for (h, w) in [(1440, 2560), (2560, 1440), (1440, 1440), (960, 3840)] {
+            assert!(check_canvas_regen(h, w).is_ok(), "{h}x{w}");
+            assert!(
+                check_canvas(h, w).is_err(),
+                "{h}x{w} is above the trained cap"
+            );
+        }
+        let g = H3Geometry::checked_regen(1440, 2560, 124).unwrap();
+        assert_eq!(g.token_grid, (37, 45, 80));
+        assert_eq!(g.audio_latents, 207);
+        // Above the budget, off the multiple, or outside the aspect range.
+        assert!(check_canvas_regen(1440, 2592)
+            .unwrap_err()
+            .contains("Regen-2K budget"));
+        assert!(check_canvas_regen(1440, 2550)
+            .unwrap_err()
+            .contains("multiples"));
+        assert!(check_canvas_regen(512, 2560).is_err());
+        assert!(check_canvas_regen(0, 2560).is_err());
     }
 
     #[test]

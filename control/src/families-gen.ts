@@ -64,7 +64,8 @@ export const MANIFEST_FAMILIES: ManifestFamily[] = [
       "fasth3-4step-vsa-taeh3",
       "fasth3-omni-8step-taeh3",
       "pika-h3-flex",
-      "pika-h3-flex-ref2va"
+      "pika-h3-flex-ref2va",
+      "h3-regen-2k"
     ]
   },
   {
@@ -882,6 +883,37 @@ export const MANIFEST_VARIANTS: Record<string, ManifestVariant> = {
       ]
     }
   },
+  "h3-regen-2k": {
+    "family": "h3",
+    "tier": null,
+    "served_names": [
+      "regen-2k"
+    ],
+    "public_names": [
+      "MiniMax-H3-Regenerate-2K"
+    ],
+    "tasks": [
+      "regen"
+    ],
+    "resident_default": true,
+    "recipe_name": "h3-regen-2k",
+    "trees": [
+      "h3-base",
+      "open-h3-regenerate-2k"
+    ],
+    "weight_trees": [
+      "h3-base",
+      "open-h3-regenerate-2k"
+    ],
+    "main_tree": "h3-base",
+    "gpu": {
+      "min_vram_gib": 96,
+      "min_sm": 89,
+      "needs": [
+        "fp8"
+      ]
+    }
+  },
   "ltx25-distill-dense": {
     "family": "ltx2",
     "tier": "max",
@@ -1528,6 +1560,10 @@ export const MODEL_NAMES: Record<string, { variant: string; kind: "tier" | "id" 
     "variant": "h3-ref2v-turbo",
     "kind": "id"
   },
+  "h3-regen-2k": {
+    "variant": "h3-regen-2k",
+    "kind": "id"
+  },
   "h3-trim": {
     "variant": "fasth3-trim-8step",
     "kind": "served"
@@ -1631,6 +1667,10 @@ export const MODEL_NAMES: Record<string, { variant: string; kind: "tier" | "id" 
   "pika-h3-flex-ref2va": {
     "variant": "pika-h3-flex-ref2va",
     "kind": "id"
+  },
+  "regen-2k": {
+    "variant": "h3-regen-2k",
+    "kind": "served"
   },
   "sfwan21-1.3b": {
     "variant": "sfwan21-1.3b",
