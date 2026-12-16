@@ -178,12 +178,25 @@ fn launch(
     }
     let smem = g.filter_len() * 4;
     let wsm = i32::from(smem <= SMEM_LIMIT);
-    let cfg = cudarc::driver::LaunchConfig {
-        grid_dim: (
-            pixels.div_ceil(THREADS as usize) as u32,
-            g.n as u32,
-            g.b as u32,
+    // Pixels on grid.x, channels/batch on grid.y/z (geom already bounds
+    // those at 65535); validate pre-launch so any shape past a limit
+    // refuses naming the op/shape/grid instead of CUDA_ERROR_INVALID_VALUE.
+    let grid_dim = super::ops::checked_launch_grid(
+        if transposed {
+            "conv_transpose_direct_f32"
+        } else {
+            "conv_direct_f32"
+        },
+        &format!("out [{}, {}, {}, {}, {}]", g.b, g.n, g.o[0], g.o[1], g.o[2]),
+        (
+            super::ops::grid_tiles(pixels, THREADS as usize),
+            g.n as u64,
+            g.b as u64,
         ),
+    )
+    .map_err(DeviceError::Message)?;
+    let cfg = cudarc::driver::LaunchConfig {
+        grid_dim,
         block_dim: (THREADS, 1, 1),
         shared_mem_bytes: if wsm == 1 { smem as u32 } else { 0 },
     };
@@ -309,6 +322,12 @@ pub fn conv_patch_gemm(
     let (c, d, h, wd) = (i(g.c), i(g.d[0]), i(g.d[1]), i(g.d[2]));
     let (kd, kh, kw) = (i(g.k[0]), i(g.k[1]), i(g.k[2]));
     let (od, oh, ow) = (i(g.o[0]), i(g.o[1]), i(g.o[2]));
+    super::ops::checked_flat_launch(
+        "conv_space_to_depth_f32",
+        &format!("b={} kdim={kdim} pixels={pixels}", g.b),
+        total,
+    )
+    .map_err(DeviceError::Message)?;
     let total_i = total as i64;
     super::kernels::launch!(dev.stream, &dev.kernels.conv_space_to_depth_f32, super::kernels::cfg_n(total);
         x, &mut s2d, &total_i, &c, &d, &h, &wd, &kd, &kh, &kw, &od, &oh, &ow)?;

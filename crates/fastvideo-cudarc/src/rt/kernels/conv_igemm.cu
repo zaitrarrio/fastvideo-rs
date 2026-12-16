@@ -58,14 +58,17 @@ extern "C" __global__ void conv_nchw_to_nhwc_bf16(
 // [splits][n, s, c] f32 -> [n, c, s] f32: the transpose back, summing the
 // split-K planes (`plane` = n * s * c elements each) in z order, plus the
 // per-channel bias when `has_bias` (WO-3b-iv B1: the conv's bias folded into
-// the pass that writes the output anyway). Grid (ceil(c/32), ceil(s/32), n).
+// the pass that writes the output anyway). Grid (ceil(s/32), ceil(c/32), n):
+// spatial tiles on grid.x, matching conv_nchw_to_nhwc_bf16 — grid.y caps at
+// 65535 and a late VAE stage's spatial extent passes it (Kandinsky 6 chunk 2
+// out [1, 256, 8, 480, 864] needs 103680 spatial tiles).
 extern "C" __global__ void conv_nhwc_to_nchw_f32(
     const float* __restrict__ y, float* __restrict__ out, long c, long s, long splits, long plane,
     const float* __restrict__ bias, int has_bias
 ) {
     __shared__ float tile[32][33];
     const long b = blockIdx.z;
-    const long c0 = (long)blockIdx.x * 32, s0 = (long)blockIdx.y * 32;
+    const long s0 = (long)blockIdx.x * 32, c0 = (long)blockIdx.y * 32;
     const float* yb = y + b * s * c;
     for (int j = threadIdx.y; j < 32; j += 8) {
         long ss = s0 + j, cc = c0 + threadIdx.x;
