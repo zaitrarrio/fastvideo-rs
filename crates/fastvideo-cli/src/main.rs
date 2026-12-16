@@ -118,6 +118,11 @@ struct GenerateArgs {
     /// extension; needs MiniMax-H3 `transformer_ref/`.
     #[arg(long = "ref")]
     references: Vec<String>,
+    /// Open-H3-Regenerate-2K draft video (121 or 124 frames at 24 fps):
+    /// regenerate it at a 1440-pixel short edge, silent. Needs
+    /// `--h3-recipe h3-regen-2k`.
+    #[arg(long)]
+    draft_video: Option<String>,
     /// Control / reference frame for Fun Control / Lucy (PNG or JPEG).
     #[arg(long)]
     control: Option<String>,
@@ -170,7 +175,7 @@ struct GenerateArgs {
     /// `ltx25-distill-inplace` variant's engine knob).
     #[arg(long, default_value_t = false)]
     in_place: bool,
-    /// FastH3 / Sol-H3 recipe (`8step`, `4step-vsa`, `4step-dense`, `sol-h3`, `sol-h3-ref2va`, `sol-h3-spark`, `sol-h3-rtx`).
+    /// FastH3 / Sol-H3 recipe (`8step`, `4step-vsa`, `4step-dense`, `sol-h3`, `sol-h3-ref2va`, `sol-h3-spark`, `sol-h3-rtx`, `h3-regen-2k` with `--draft-video`).
     #[arg(long)]
     h3_recipe: Option<String>,
     /// Sol-H3 / FastH3 Preview (`4step-vsa`, `4step-dense`) LoRA adapter. Default: searched
@@ -231,6 +236,7 @@ struct GenerateToml {
     last_image: Option<String>,
     /// Ordered Ref2VA image paths.
     references: Option<Vec<String>>,
+    draft_video: Option<String>,
     control: Option<String>,
     output: Option<String>,
     prompt: Option<String>,
@@ -394,12 +400,20 @@ fn main() -> Result<()> {
                     guidance_2: guidance_2.filter(|_| !family.second_guidance_is_audio()),
                     audio_guidance: guidance_2.filter(|_| family.second_guidance_is_audio()),
                 },
-                conditioning: Request::conditioning_from_inputs(
-                    args.image.or(file.image).map(PathBuf::from),
-                    args.last_image.or(file.last_image).map(PathBuf::from),
-                    references,
-                    args.control.or(file.control).map(PathBuf::from),
-                ),
+                conditioning: {
+                    let mut c = Request::conditioning_from_inputs(
+                        args.image.or(file.image).map(PathBuf::from),
+                        args.last_image.or(file.last_image).map(PathBuf::from),
+                        references,
+                        args.control.or(file.control).map(PathBuf::from),
+                    );
+                    if let Some(draft) = args.draft_video.or(file.draft_video) {
+                        c.push(fastvideo_core::request::Conditioning::DraftVideo(
+                            PathBuf::from(draft),
+                        ));
+                    }
+                    c
+                },
             };
             // The flag wins; else the config file; else `cuda` for the
             // CUDA-only families and the build's default for Wan.

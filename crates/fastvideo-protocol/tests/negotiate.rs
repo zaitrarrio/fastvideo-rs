@@ -2097,3 +2097,95 @@ fn extend_adds_whole_latent_frames_and_keeps_the_rest_of_the_source() {
     .unwrap_err();
     assert!(e.message.contains("at most 60 s"), "{}", e.message);
 }
+
+// ---- Open-H3-Regenerate-2K ----------------------------------------------------------
+
+/// The served variant's caps (`families/h3.toml` h3-regen-2k): regen only,
+/// one draft video, 124 frames, the 1440-short-edge canvas budget, silent.
+fn regen_caps() -> ModelCaps {
+    let mut c = h3();
+    c.id = ModelId::new("h3-regen-2k");
+    c.served_names = vec!["regen-2k".into()];
+    c.tasks = [Task::Regen].into_iter().collect();
+    c.audio = None;
+    c.frames = FrameGrid::new(0, 124, 124, 124, 124);
+    c.canvas.max_area = 2560 * 1440;
+    c.canvas.short_edges = vec![1440];
+    c.refs = RefLimits {
+        images: 0,
+        videos: 1,
+        audio: 0,
+        total: 1,
+    };
+    c.stream = None;
+    c.recipe = Some("h3-regen-2k".into());
+    c
+}
+
+fn regen_req() -> GenerationRequest {
+    let mut r = t2v("regen-2k", "a fox in snow");
+    r.task = Task::Regen;
+    r.references = vec![Reference {
+        kind: MediaKind::Video,
+        media: url("https://example.test/draft.mp4"),
+    }];
+    r
+}
+
+#[test]
+fn regen_canvas_follows_the_draft_at_1440() {
+    let c = regen_caps();
+    // Landscape draft (stage_all stages 1280x720): 2560x1440, 124 frames.
+    let j = nego(&regen_req(), &c).unwrap();
+    assert_eq!(
+        (j.width, j.height, j.num_frames, j.fps),
+        (2560, 1440, 124, 24)
+    );
+    assert_eq!(j.task, Task::Regen);
+    assert_eq!(j.references.len(), 1);
+    // Portrait draft: 1440x2560.
+    let r = regen_req();
+    let mut st = stage_all(&r);
+    st.references[0].1 = staged("video/mp4", Some((768, 1344)), "draft.mp4");
+    let j = negotiate(&r, &c, &st).unwrap();
+    assert_eq!((j.width, j.height), (1440, 2560));
+    // An exact 2K canvas is admitted; past the budget is not.
+    let mut r = regen_req();
+    r.canvas = CanvasSpec::Exact {
+        width: 2560,
+        height: 1440,
+    };
+    assert_eq!(nego(&r, &c).unwrap().width, 2560);
+    r.canvas = CanvasSpec::Exact {
+        width: 2592,
+        height: 1440,
+    };
+    assert!(nego(&r, &c).is_err());
+    // The trained-cap H3 model refuses the task outright.
+    assert!(nego(&regen_req(), &h3()).is_err());
+}
+
+#[test]
+fn regen_shape_is_one_draft_video() {
+    let c = regen_caps();
+    // No draft, an image draft, and two drafts all refuse.
+    let mut r = regen_req();
+    r.references.clear();
+    assert!(nego(&r, &c).is_err());
+    let mut r = regen_req();
+    r.references[0].kind = MediaKind::Image;
+    assert!(nego(&r, &c).is_err());
+    let mut r = regen_req();
+    r.references.push(r.references[0].clone());
+    assert!(nego(&r, &c).is_err());
+    // Empty prompt refuses (the refine is prompt-conditioned).
+    let mut r = regen_req();
+    r.prompt = "  ".into();
+    assert!(nego(&r, &c).is_err());
+    // A 5 s draft is not a Ref2VA duration error: frame count is the
+    // pipeline's exact check.
+    let r = regen_req();
+    let mut st = stage_all(&r);
+    st.references[0].1.probe.duration_s = Some(121.0 / 24.0);
+    assert!(negotiate(&r, &c, &st).is_ok());
+}

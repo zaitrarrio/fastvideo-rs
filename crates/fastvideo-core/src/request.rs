@@ -79,6 +79,9 @@ pub enum Conditioning {
     Control(PathBuf),
     /// A driving audio track (LTX audio-to-video).
     Audio(PathBuf),
+    /// A draft video to regenerate at 2K (Open-H3-Regenerate-2K): the
+    /// single video reference of a `Task::Regen` request.
+    DraftVideo(PathBuf),
 }
 
 impl Conditioning {
@@ -89,6 +92,7 @@ impl Conditioning {
             Self::Refs(_) => "refs",
             Self::Control(_) => "control",
             Self::Audio(_) => "audio",
+            Self::DraftVideo(_) => "draft",
         }
     }
 }
@@ -196,6 +200,14 @@ impl Request {
         })
     }
 
+    /// The Regen-2K draft video.
+    pub fn draft_video(&self) -> Option<&Path> {
+        self.conditioning.iter().find_map(|c| match c {
+            Conditioning::DraftVideo(p) => Some(p.as_path()),
+            _ => None,
+        })
+    }
+
     /// The driving audio track.
     pub fn audio(&self) -> Option<&Path> {
         self.conditioning.iter().find_map(|c| match c {
@@ -225,7 +237,10 @@ impl Request {
         if has("image") && has("keyframes") {
             return Err(RequestError::Conflict("image", "keyframes"));
         }
-        let main: Vec<&'static str> = ["audio", "refs", "control"]
+        if has("draft") && framed {
+            return Err(RequestError::Conflict("draft", "image"));
+        }
+        let main: Vec<&'static str> = ["audio", "refs", "control", "draft"]
             .into_iter()
             .filter(|k| has(k))
             .collect();
@@ -239,6 +254,7 @@ impl Request {
             Some("audio") => Task::A2V,
             Some("refs") => Task::Ref2V,
             Some("control") => Task::V2V,
+            Some("draft") => Task::Regen,
             _ if has("keyframes") => Task::Keyframes,
             _ if has("image") => Task::I2V,
             _ => Task::T2V,
@@ -323,6 +339,12 @@ impl Request {
                         role: AudioRole::Drive,
                         max_s: None,
                     });
+                }
+                Conditioning::DraftVideo(p) => {
+                    req.references = vec![Reference {
+                        kind: MediaKind::Video,
+                        media: media(p),
+                    }];
                 }
             }
         }
@@ -430,6 +452,21 @@ mod tests {
             with(vec![Conditioning::Refs(vec!["r.png".into()])]).task(),
             Ok(Task::Ref2V)
         );
+        let draft = with(vec![Conditioning::DraftVideo("draft.mp4".into())]);
+        assert_eq!(draft.task(), Ok(Task::Regen));
+        assert_eq!(draft.draft_video(), Some(Path::new("draft.mp4")));
+        assert!(with(vec![
+            Conditioning::DraftVideo("draft.mp4".into()),
+            Conditioning::Image("a.png".into())
+        ])
+        .task()
+        .is_err());
+        assert!(with(vec![
+            Conditioning::DraftVideo("draft.mp4".into()),
+            Conditioning::Refs(vec!["r.png".into()])
+        ])
+        .task()
+        .is_err());
         assert_eq!(
             with(vec![
                 Conditioning::Audio("a.wav".into()),

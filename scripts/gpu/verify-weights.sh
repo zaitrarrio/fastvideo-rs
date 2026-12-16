@@ -301,6 +301,7 @@ variant_trees() {
     fasth3-omni-8step-taeh3) echo "auxiliary/tae/taeh3.safetensors fasth3-omni-8step-v1 h3-base" ;;
     pika-h3-flex) echo "h3-base pika-h3-flex/fl2va" ;;
     pika-h3-flex-ref2va) echo "h3-base h3-ref2va pika-h3-flex/ref2va" ;;
+    h3-regen-2k) echo "h3-base open-h3-regenerate-2k" ;;
     ltx25-distill-dense) echo "ltx25" ;;
     ltx25-distill-inplace) echo "ltx25" ;;
     ltx25-distill-sol) echo "ltx25" ;;
@@ -322,7 +323,7 @@ variant_trees() {
     *) return 1 ;;
   esac
 }
-FV_VARIANT_IDS="sol-h3 fasth3-4step-vsa fasth3-4step-vsa-480p-taeh3 fasth3-8step-dense fasth3-trim-8step fasth3-trim-nvfp4 fasth3-trim-nvfp4-fast fasth3-v2-nvfp4 fasth3-4step-vsa-nvfp4 h3-larry-turbo h3-lightx2v-turbo h3-lightx2v-turbo-v01 h3-plug-4step h3-plug-cfg vdn-h3 vdn-h3-8step h3-ref2v-max h3-ref2v-turbo fasth3-omni-8step fasth3-v2-nvfp4-taeh3 fasth3-4step-vsa-nvfp4-taeh3 fasth3-4step-vsa-taeh3 fasth3-omni-8step-taeh3 pika-h3-flex pika-h3-flex-ref2va ltx25-distill-dense ltx25-distill-inplace ltx25-distill-sol ltx25-distill-sol-nvfp4-taehv ltx25-ref2v ltx25-a2v-guided wan22-ti2v-5b fastwan22-ti2v-5b fastwan22-ti2v-5b-taehv wan14b-plug-4step fastwan21-1.3b fastwan21-1.3b-taehv fastwan-qad-1.3b fastwan-qad-1.3b-sa2 fastwan-qad-fp8-1.3b sfwan21-1.3b longlive-1.3b history-forcing-1.3b"
+FV_VARIANT_IDS="sol-h3 fasth3-4step-vsa fasth3-4step-vsa-480p-taeh3 fasth3-8step-dense fasth3-trim-8step fasth3-trim-nvfp4 fasth3-trim-nvfp4-fast fasth3-v2-nvfp4 fasth3-4step-vsa-nvfp4 h3-larry-turbo h3-lightx2v-turbo h3-lightx2v-turbo-v01 h3-plug-4step h3-plug-cfg vdn-h3 vdn-h3-8step h3-ref2v-max h3-ref2v-turbo fasth3-omni-8step fasth3-v2-nvfp4-taeh3 fasth3-4step-vsa-nvfp4-taeh3 fasth3-4step-vsa-taeh3 fasth3-omni-8step-taeh3 pika-h3-flex pika-h3-flex-ref2va h3-regen-2k ltx25-distill-dense ltx25-distill-inplace ltx25-distill-sol ltx25-distill-sol-nvfp4-taehv ltx25-ref2v ltx25-a2v-guided wan22-ti2v-5b fastwan22-ti2v-5b fastwan22-ti2v-5b-taehv wan14b-plug-4step fastwan21-1.3b fastwan21-1.3b-taehv fastwan-qad-1.3b fastwan-qad-1.3b-sa2 fastwan-qad-fp8-1.3b sfwan21-1.3b longlive-1.3b history-forcing-1.3b"
 # END GENERATED
 
 # The weights-sha256.tsv dests a composite cell also checks (sha:<dest>).

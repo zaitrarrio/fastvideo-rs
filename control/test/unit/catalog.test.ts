@@ -42,7 +42,7 @@ describe("catalog.json", () => {
     const fams = CATALOG.families.map((f) => f.id);
     for (const r of CATALOG.recipes) expect(fams).toContain(r.family);
     expect(CATALOG.recipes.find((r) => r.id === "wan5b-plug-4step")?.serve).toBe(false);
-    for (const p of ["ltx-pro", "ltx-draft", "ltx25-ref2v", "ltx25-a2v-guided", "h3-ref2v-turbo", "h3-larry-turbo", "h3-lightx2v-turbo", "sfwan21-1.3b", "wan14b-plug-4step", "wan14b-turbo", "h3-plug-4step", "h3-plug", "h3-plug-cfg", "pika-h3-flex", "pika-flex", "pika-h3-flex-ref2va", "pika-flex-ref2va"]) expect(CATALOG.recipes.find((r) => r.id === p)?.serve, p).toBe(true);
+    for (const p of ["ltx-pro", "ltx-draft", "ltx25-ref2v", "ltx25-a2v-guided", "h3-ref2v-turbo", "h3-larry-turbo", "h3-lightx2v-turbo", "sfwan21-1.3b", "wan14b-plug-4step", "wan14b-turbo", "h3-plug-4step", "h3-plug", "h3-plug-cfg", "pika-h3-flex", "pika-flex", "pika-h3-flex-ref2va", "pika-flex-ref2va", "h3-regen-2k", "regen-2k"]) expect(CATALOG.recipes.find((r) => r.id === p)?.serve, p).toBe(true);
     for (const m of CATALOG.models) expect(CATALOG.recipes.find((r) => r.id === m.recipe)?.serve, m.id).toBe(true);
   });
   it("env key suggestions: the engine's with what they do, plus the keys in use", () => {

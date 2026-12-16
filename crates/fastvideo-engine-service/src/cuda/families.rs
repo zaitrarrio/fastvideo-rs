@@ -375,7 +375,7 @@ mod tests {
     #[test]
     fn the_embedded_files_are_the_catalog() {
         let cat = catalog(&WeightLayout::default()).unwrap();
-        assert_eq!(cat.len(), 43);
+        assert_eq!(cat.len(), 44);
         let ids: Vec<&str> = cat.iter().map(|m| m.id.as_str()).collect();
         assert!(ids.contains(&"fasth3-4step-vsa"));
         assert!(ids.contains(&"longlive-1.3b"));

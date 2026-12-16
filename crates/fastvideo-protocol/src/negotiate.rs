@@ -378,7 +378,7 @@ pub fn negotiate_noted(
         &req.timing.length,
     )?;
     check_refs(req, caps)?;
-    check_ref_durations(caps, staged)?;
+    check_ref_durations(req.task, caps, staged)?;
     check_knobs(req, caps)?;
     let mut audio = plan_audio(req, caps)?;
     // Audio-to-video carries the driving audio itself (at its own rate; the
@@ -444,6 +444,9 @@ pub fn effective_canvas(req: &GenerationRequest, caps: &ModelCaps) -> CanvasSpec
         Task::Ref2V => {
             caps.family == Family::H3 && req.references.iter().any(|r| r.kind == MediaKind::Image)
         }
+        // Regen-2K: the output canvas follows the draft's aspect at the
+        // 1440 short edge (a portrait draft regenerates portrait).
+        Task::Regen => req.references.iter().any(|r| r.kind == MediaKind::Video),
         _ => false,
     };
     match caps.canvas.short_edges.first() {
@@ -602,6 +605,10 @@ fn check_task(req: &GenerationRequest, caps: &ModelCaps) -> Result<(), ApiError>
         // `image_uri`").
         Task::A2V => refs == 0 && first <= 1 && last <= 1 && (last == 0 || first == 1),
         Task::Extend | Task::Retake => refs == 0 && req.keyframes.is_empty(),
+        // Regen-2K: the draft is the single video reference.
+        Task::Regen => {
+            refs == 1 && req.references[0].kind == MediaKind::Video && req.keyframes.is_empty()
+        }
         Task::V2V => true,
     };
     if !shape_ok {
@@ -618,6 +625,9 @@ fn check_task(req: &GenerationRequest, caps: &ModelCaps) -> Result<(), ApiError>
                 "audio-to-video takes at most one first-frame image (a last frame only with it) and no references"
             }
             Task::Retake | Task::Extend => "retake and extend take a source video and no images or references",
+            Task::Regen => {
+                "regenerate-2k takes exactly one draft video and no first/last frames or other references"
+            }
             _ => "inputs do not match the task",
         };
         return Err(ApiError::invalid_param("task", msg));
@@ -628,7 +638,7 @@ fn check_task(req: &GenerationRequest, caps: &ModelCaps) -> Result<(), ApiError>
     {
         return Err(ApiError::unsupported(GapId::ProviderFiles));
     }
-    if req.prompt.trim().is_empty() && task == Task::T2V {
+    if req.prompt.trim().is_empty() && matches!(task, Task::T2V | Task::Regen) {
         return Err(ApiError::invalid_param(
             "prompt",
             "prompt must not be empty",
@@ -668,6 +678,7 @@ fn task_name(t: Task) -> &'static str {
         Task::A2V => "a2v",
         Task::Extend => "extend",
         Task::Retake => "retake",
+        Task::Regen => "regen",
         Task::V2V => "v2v",
     }
 }
@@ -911,6 +922,16 @@ fn follow_canvas(
     short_edge: u32,
     caps: &ModelCaps,
 ) -> Result<ResolvedCanvas, ApiError> {
+    // Regen-2K's canvas is the recipe's own: the draft aspect snapped to
+    // its standard family at the 1440 short edge (2560x1440, 1440x2560,
+    // 1440x1440), exactly what the pipeline's plan check admits — not the
+    // generic area-scaled canvas.
+    if h3_regen_caps(caps) {
+        let w = (ratio * 10_000.0).round().max(1.0) as usize;
+        let (_, out) = fastvideo_models::h3::regen::regen_canvases(w, 10_000)
+            .map_err(|e| ApiError::invalid_param("aspect_ratio", e))?;
+        return Ok((out.1 as u32, out.0 as u32, None));
+    }
     let c = &caps.canvas;
     if !c.pad_and_crop || caps.family == Family::H3 {
         // Snapping an aspect at the end of the range can land just outside
@@ -963,14 +984,26 @@ fn follow_canvas(
     })
 }
 
-/// H3 only: the canvas passes the check the engine makes (768x1344, or the
-/// 1080P tier's budget on a model that serves it).
+/// Whether `caps` declares the Regen-2K output budget (2560x1440) as its
+/// canvas budget: the one H3 model whose canvases run past both the
+/// trained cap and the 1080P tier, admitted for that recipe only.
+fn h3_regen_caps(caps: &ModelCaps) -> bool {
+    caps.family == Family::H3
+        && caps.canvas.max_area == h3::H3_MAX_PIXELS_REGEN_2K as u64
+        && caps.canvas.hd.is_none()
+}
+
+/// H3 only: the canvas passes the check the engine makes (768x1344, the
+/// 1080P tier's budget on a model that serves it, or the Regen-2K budget
+/// on the model that declares it).
 fn h3_canvas_ok(caps: &ModelCaps, w: u32, h: u32) -> bool {
     if caps.family != Family::H3 {
         return true;
     }
     let (h, w) = (h as usize, w as usize);
-    if caps.canvas.hd.is_some() {
+    if h3_regen_caps(caps) {
+        h3::check_canvas_regen(h, w).is_ok()
+    } else if caps.canvas.hd.is_some() {
         h3::check_canvas_1080p(h, w).is_ok()
     } else {
         h3::check_canvas(h, w).is_ok()
@@ -1025,6 +1058,13 @@ fn exact_canvas(w: u32, h: u32, caps: &ModelCaps) -> Result<ResolvedCanvas, ApiE
 /// the multiple, generated padded and centre-cropped back (1920x1080 is
 /// generated at 1920x1088).
 fn h3_exact_canvas(w: u32, h: u32, caps: &ModelCaps) -> Result<ResolvedCanvas, ApiError> {
+    // Regen-2K's declared budget: the 1440-short-edge canvas is exact
+    // (no pad-and-crop tier above it).
+    if h3_regen_caps(caps) {
+        return h3::check_canvas_regen(h as usize, w as usize)
+            .map(|()| (w, h, None))
+            .map_err(|e| ApiError::invalid_param("size", e));
+    }
     let exact = h3::check_canvas(h as usize, w as usize);
     if exact.is_ok() || caps.canvas.hd.is_none() {
         return exact
@@ -1735,7 +1775,16 @@ fn check_refs(req: &GenerationRequest, caps: &ModelCaps) -> Result<(), ApiError>
 /// H3 Ref2VA clip lengths (MiniMax README, fal `reference-to-video`): each
 /// reference video or audio clip 2 to 15 s, and each kind at most 15 s in
 /// total. A clip whose length the probe could not read is left to the engine.
-fn check_ref_durations(caps: &ModelCaps, staged: &StagedInputs) -> Result<(), ApiError> {
+/// Regen-2K's draft is not a reference clip: its exact frame count
+/// (121/124 at 24 fps) is the pipeline's check, not a duration range.
+fn check_ref_durations(
+    task: Task,
+    caps: &ModelCaps,
+    staged: &StagedInputs,
+) -> Result<(), ApiError> {
+    if task == Task::Regen {
+        return Ok(());
+    }
     use fastvideo_models::h3::reference::{
         REFERENCE_CLIP_MAX_S, REFERENCE_CLIP_MIN_S, REFERENCE_TOTAL_MAX_S,
     };

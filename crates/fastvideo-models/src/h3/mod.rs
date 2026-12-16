@@ -11,6 +11,7 @@ pub mod packing;
 pub mod pika;
 pub mod presentation;
 pub mod reference;
+pub mod regen;
 pub mod schedule;
 pub mod sol;
 pub mod spark;

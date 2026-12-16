@@ -875,14 +875,16 @@ impl CudaTensor {
         if non_one.windows(2).all(|w| w[0] < w[1]) {
             return Ok(self.with_shape(out_shape));
         }
+        // Any rank: the device paths plan the permute as rank-≤6 gathers
+        // (see `ops::permute_plan`); rank 7 patchify folds collapse to one.
         #[cfg(feature = "cuda")]
-        if rank <= 6 && self.device_bf16.is_some() {
+        if self.device_bf16.is_some() {
             if let Some(t) = super::act16::permute(self, dims, out_shape.clone())? {
                 return Ok(t);
             }
         }
         #[cfg(feature = "cuda")]
-        if rank <= 6 {
+        {
             if let Some(src) = self.dev()? {
                 let out = super::ops::gather_nd_device(&src, &self.shape, dims)?;
                 return self.keep_dtype(Self::from_dev_result(out, out_shape)?);
@@ -2758,6 +2760,28 @@ mod tests {
             }
             assert_eq!(v, x.data[src]);
         }
+    }
+
+    #[test]
+    fn permute_rank7_matrixgame3_patch_fold_matches_host() {
+        // Exact GKE failure shape/perm (MG3 patch embed, 704x1280): rank 7
+        // used to fall through to the host-fallback refusal on device. The
+        // device plan for it is asserted in `ops::permute_plan_tests`; here
+        // the tensor op itself is checked against the host reference.
+        let shape = [1, 48, 15, 22, 2, 40, 2];
+        let perm = [0, 2, 3, 5, 1, 4, 6];
+        let x = t(seq(shape.iter().product()), &shape);
+        let y = x.permute(&perm).unwrap();
+        assert_eq!(y.shape, vec![1, 15, 22, 40, 48, 2, 2]);
+        assert_eq!(y.data, host::permute(&x.data, &shape, &perm));
+        // And the rank-7 unpatchify inverse direction.
+        let z = y
+            .reshape(vec![1, 15, 22, 40, 48, 2, 2])
+            .unwrap()
+            .permute(&[0, 4, 1, 2, 5, 3, 6])
+            .unwrap();
+        assert_eq!(z.shape, vec![1, 48, 15, 22, 2, 40, 2]);
+        assert_eq!(z.data, x.data);
     }
 
     #[test]

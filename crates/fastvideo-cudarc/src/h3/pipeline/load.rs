@@ -79,6 +79,9 @@ pub enum H3AdapterPlan {
     Pika(PikaTrunk),
     /// A MiniMax-H3 Turbo LoRA folded into the bf16 weights.
     Turbo { turbo: TurboLora, forwards: usize },
+    /// Open-H3-Regenerate-2K: the rank-576 LoRA as an unmerged branch, the
+    /// Sharp curve branches in the AdaLN table (docs/ports/h3-regen-2k.md).
+    Regen2k,
     /// A caller's ComfyUI-layout LoRA file ([`H3PipelineOptions::lora`]),
     /// alpha = rank, at `adapter_strength` (default 1).
     ComfyLora(PathBuf),
@@ -102,6 +105,7 @@ impl H3AdapterPlan {
             Self::Turbo { turbo, forwards } => {
                 format!("turbo {} forwards={forwards}", turbo.stem())
             }
+            Self::Regen2k => "regen-2k rank-576 branch + sharp curve".into(),
             Self::ComfyLora(p) => format!("comfy lora {}", p.display()),
         }
     }
@@ -157,6 +161,8 @@ pub struct H3LoadPlan {
     /// The default request's plan peak with the DiT streamed.
     pub streamed_need: u64,
     pub adapter: H3AdapterPlan,
+    /// Open-H3-Regenerate-2K's resolved non-base files (`h3-regen-2k` only).
+    pub regen: Option<fastvideo_models::h3::regen::RegenWeights>,
     /// The AdaLN projections are not read (a valid cache file, no adapter).
     pub skip_adaln: bool,
     /// The step-output cache the fuse stage installs.
@@ -578,6 +584,17 @@ impl H3LoadPlan {
             H3AdapterPlan::SolH3 { spec, spark }
         } else if vdn_ckpt.is_some() {
             H3AdapterPlan::Vdn
+        } else if options
+            .recipe
+            .as_deref()
+            .is_some_and(fastvideo_models::h3::regen::is_regen_recipe)
+        {
+            if options.ref2va {
+                return Err(msg(
+                    "recipe h3-regen-2k: the refiner runs on the base transformer, not Ref2VA",
+                ));
+            }
+            H3AdapterPlan::Regen2k
         } else if let Some(plug) = options.recipe.as_deref().and_then(PlugRecipe::named) {
             if options.ref2va {
                 return Err(msg(format!(
@@ -625,6 +642,19 @@ impl H3LoadPlan {
                     a.describe()
                 )))
             }
+        };
+        let regen = match adapter {
+            H3AdapterPlan::Regen2k => {
+                let env = fastvideo_models::settings::env_var_os(
+                    fastvideo_models::h3::regen::REGEN_ROOT_ENV,
+                )
+                .map(std::path::PathBuf::from);
+                Some(
+                    fastvideo_models::h3::regen::RegenWeights::resolve(root, env.as_deref())
+                        .map_err(msg)?,
+                )
+            }
+            _ => None,
         };
         // The step-output seam: TeaCache over the recipe's forwards unless
         // the technique names its own count.
@@ -676,6 +706,7 @@ impl H3LoadPlan {
             resident_need,
             streamed_need,
             adapter,
+            regen,
             skip_adaln,
             teacache,
             kernel_fusions: crate::rt::fuse::BlockFusion::h3(settings),
@@ -1287,6 +1318,35 @@ impl H3LoadPlan {
                 ));
                 Some(fuse)
             }
+            H3AdapterPlan::Regen2k => {
+                let weights = self
+                    .regen
+                    .as_ref()
+                    .ok_or_else(|| msg("h3 regen: adapter plan without resolved weights"))?;
+                let spec = fastvideo_models::h3::regen::regen_lora_spec();
+                let fuse =
+                    crate::h3::lora::H3LoraFuse::open(&map, &weights.lora, spec.alpha, spec.scale)?;
+                if fuse.pairs_total != fastvideo_models::h3::regen::REGEN_LORA_MODULES
+                    || fuse.rank != fastvideo_models::h3::regen::REGEN_LORA_RANK
+                {
+                    return Err(msg(format!(
+                        "h3 regen: LoRA holds {} pairs at rank {}, expected {} at rank {}",
+                        fuse.pairs_total,
+                        fuse.rank,
+                        fastvideo_models::h3::regen::REGEN_LORA_MODULES,
+                        fastvideo_models::h3::regen::REGEN_LORA_RANK
+                    )));
+                }
+                crate::rt::log::info(format_args!(
+                    "h3 regen-2k: fuse {} pairs rank={} alpha={} scale={} ({}; licence: MiniMax H3 Community, territory excludes US/EU/UK/South Korea)",
+                    fuse.pairs_total,
+                    fuse.rank,
+                    fuse.alpha,
+                    fuse.effective_scale(),
+                    weights.lora.display()
+                ));
+                Some(fuse)
+            }
             H3AdapterPlan::ComfyLora(path) => {
                 let strength = options.adapter_strength.unwrap_or(1.0);
                 let fuse = crate::h3::lora::H3LoraFuse::open_turbo(
@@ -1314,7 +1374,10 @@ impl H3LoadPlan {
             // quantized) base.
             let plug = matches!(
                 self.adapter,
-                H3AdapterPlan::Plug(_) | H3AdapterPlan::Pika(_) | H3AdapterPlan::ComfyLora(_)
+                H3AdapterPlan::Plug(_)
+                    | H3AdapterPlan::Pika(_)
+                    | H3AdapterPlan::Regen2k
+                    | H3AdapterPlan::ComfyLora(_)
             );
             let mode =
                 crate::h3::lora::LoraMode::from_settings(&fastvideo_models::settings::Live, plug)?;
@@ -1409,16 +1472,27 @@ impl H3LoadPlan {
                 Some(tree) => {
                     H3Transformer::from_tree(cfg.clone(), tree, schedule, with_gate, residency)
                 }
-                None => H3Transformer::load_with_nvfp4(
-                    cfg.clone(),
-                    &map,
-                    schedule,
-                    with_gate,
-                    options.adaln_cache.as_deref(),
-                    &mut lora,
-                    residency,
-                    nvfp4_dit.as_ref(),
-                ),
+                None => {
+                    let sharp = match &self.regen {
+                        Some(weights) => Some(crate::h3::regen::load_sharp_curve(
+                            weights,
+                            cfg.num_layers,
+                            cfg.hidden_size,
+                        )?),
+                        None => None,
+                    };
+                    H3Transformer::load_with_sharp(
+                        cfg.clone(),
+                        &map,
+                        schedule,
+                        with_gate,
+                        options.adaln_cache.as_deref(),
+                        &mut lora,
+                        residency,
+                        nvfp4_dit.as_ref(),
+                        sharp.as_ref(),
+                    )
+                }
             },
             |_| None,
         )?;
@@ -1580,6 +1654,7 @@ impl H3LoadPlan {
             load_timings,
             booking: std::sync::Mutex::new(booking),
             vdn: self.vdn.map(|c| c.transform),
+            regen_weights: self.regen,
             vsa_fp4,
             #[cfg(feature = "cuda")]
             graphs: std::sync::Mutex::new(None),

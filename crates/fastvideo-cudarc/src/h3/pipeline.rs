@@ -124,6 +124,13 @@ pub struct H3Request {
     pub last_image: Option<std::path::PathBuf>,
     /// Ordered Ref2VA references (image / video / audio).
     pub references: Vec<H3ReferenceSpec>,
+    /// Open-H3-Regenerate-2K draft video (121 or 124 frames at 24 fps):
+    /// fitted to the 768-short-edge draft canvas, VAE-encoded, latent-
+    /// upscaled and mixed with noise as the refine forwards' starting
+    /// state. Only with the `h3-regen-2k` recipe, which requires it;
+    /// `height`/`width` are then the 1440-short-edge output canvas and
+    /// `num_frames` the padded 124 (121 delivered, silent).
+    pub draft_video: Option<std::path::PathBuf>,
 }
 
 impl H3Request {
@@ -144,6 +151,7 @@ impl H3Request {
             first_image: None,
             last_image: None,
             references: Vec::new(),
+            draft_video: None,
         })
     }
 
@@ -173,6 +181,24 @@ impl H3Request {
         seed: u64,
     ) -> std::result::Result<Self, String> {
         let g = H3Geometry::checked_1080p(height, width, num_frames)?;
+        let mut r = Self::seconds(prompt, 5, seed)?;
+        (r.height, r.width, r.num_frames) = (g.height, g.width, g.num_frames);
+        Ok(r)
+    }
+
+    /// [`Self::sized`] for Open-H3-Regenerate-2K: admits the
+    /// 1440-short-edge output canvas (up to 2560 x 1440,
+    /// [`H3Geometry::checked_regen`]) for that recipe only. The caller
+    /// sets [`Self::draft_video`]; the pipeline holds the canvas to the
+    /// one the draft's aspect derives and the frames to 124.
+    pub fn sized_regen(
+        prompt: impl Into<String>,
+        height: usize,
+        width: usize,
+        num_frames: usize,
+        seed: u64,
+    ) -> std::result::Result<Self, String> {
+        let g = H3Geometry::checked_regen(height, width, num_frames)?;
         let mut r = Self::seconds(prompt, 5, seed)?;
         (r.height, r.width, r.num_frames) = (g.height, g.width, g.num_frames);
         Ok(r)
@@ -546,6 +572,7 @@ fn contract_from_inference_json(path: &Path) -> Result<H3InferenceContract> {
             vsa_tile_size: 64,
             dense,
             sigma_source: H3SigmaSource::Dmd,
+            explicit_sigmas: Vec::new(),
             fresh_noise: false,
             pdd: None,
             vsa_ref_keep_rate: None,
@@ -691,6 +718,7 @@ fn pdd_contract_from_json(
         vsa_tile_size: tile,
         dense: vsa <= 0.0,
         sigma_source: H3SigmaSource::Pdd,
+        explicit_sigmas: Vec::new(),
         fresh_noise: false,
         pdd: Some(pdd),
         vsa_ref_keep_rate: f("vsa_ref_keep_rate"),
@@ -701,6 +729,9 @@ fn pdd_contract_from_json(
 pub struct H3Timings {
     pub text_s: f64,
     pub refine_s: f64,
+    /// Open-H3-Regenerate-2K only: draft decode + fit + VAE encode +
+    /// latent upscale + silent-audio encode + initial mix (zero otherwise).
+    pub draft_s: f64,
     pub denoise_s: f64,
     pub step_s: Vec<f64>,
     pub audio_decode_s: f64,
@@ -742,6 +773,29 @@ pub struct H3Output {
     pub dit_residency: &'static str,
     /// Block streaming over the denoise (streamed runs).
     pub offload: Option<OffloadStats>,
+}
+
+/// The Regen-2K recipe/draft pairing: `Ok(Some(path))` is a regen
+/// request, `Ok(None)` any other recipe without a draft, and the two
+/// mismatches refuse (a draft is regen conditioning; the regen recipe
+/// regenerates a draft, never noise alone).
+fn regen_draft_path<'a>(
+    recipe: Option<&str>,
+    draft_video: Option<&'a Path>,
+) -> Result<Option<&'a Path>> {
+    match (
+        recipe.is_some_and(fastvideo_models::h3::regen::is_regen_recipe),
+        draft_video,
+    ) {
+        (false, None) => Ok(None),
+        (false, Some(_)) => Err(msg(
+            "h3: a draft video is Open-H3-Regenerate-2K conditioning; it needs the h3-regen-2k recipe",
+        )),
+        (true, None) => Err(msg(
+            "h3 regen: recipe h3-regen-2k regenerates a draft; pass a draft video (121 or 124 frames at 24 fps)",
+        )),
+        (true, Some(path)) => Ok(Some(path)),
+    }
 }
 
 /// Oracle injection of one modality's starting rows (`FASTVIDEO_INJECT_DIR`).
@@ -928,7 +982,10 @@ pub fn denoise(
             audio = fresh_noise_step(&schedule.audio, step, &audio, &v_audio, rng.as_mut())?;
         } else {
             video = scheduler_step(&schedule.video, step, &video, &v_video)?;
-            audio = scheduler_step(&schedule.audio, step, &audio, &v_audio)?;
+            // Regen-2K: the silent audio is clean conditioning, never stepped.
+            if !schedule.audio_clean {
+                audio = scheduler_step(&schedule.audio, step, &audio, &v_audio)?;
+            }
         }
         if dumping {
             crate::rt::dump::tensor(&format!("video_vel_step{:02}", step + 1), &v_video)?;
@@ -982,6 +1039,13 @@ pub struct H3LoadTimings {
     pub dit_from_tree: bool,
     pub video_vae_s: f64,
     pub audio_vae_s: f64,
+}
+
+/// A Regen-2K draft after the host half: the plan and the fitted, padded
+/// RGB24 frames (`124 x draft_canvas`) the device half encodes.
+struct RegenDraftHost {
+    plan: fastvideo_models::h3::regen::RegenPlan,
+    frames_u8: Vec<u8>,
 }
 
 // One per model block, built once; boxing the large variant would only add an
@@ -1061,6 +1125,9 @@ fn dit_tree_identity(
         }
     } else if name.is_some_and(|r| PlugRecipe::named(r).is_some() || is_pika_recipe(r)) {
         // Branch adapters are not in a pre-quantized tree.
+        return Ok(None);
+    } else if name.is_some_and(fastvideo_models::h3::regen::is_regen_recipe) {
+        // The rank-576 branch + Sharp AdaLN deltas have no stored tree form.
         return Ok(None);
     } else if name.is_some_and(|r| parse_turbo_recipe(r).is_some()) {
         // Turbo LoRAs: merged at load, no pre-quantized tree (yet).
@@ -1207,6 +1274,10 @@ pub struct H3Pipeline {
     booking: std::sync::Mutex<crate::rt::ledger::Booking>,
     /// VDN-H3: the hybrid transform every block runs (branch attached).
     vdn: Option<fastvideo_models::h3::vdn::VdnTransform>,
+    /// Open-H3-Regenerate-2K's resolved non-base files (`h3-regen-2k`
+    /// only): the latent upscaler loads from here per request, beside the
+    /// LoRA branch and Sharp curve folded in at load.
+    regen_weights: Option<fastvideo_models::h3::regen::RegenWeights>,
     /// The VSA fine stage on sparse FP4 tensor cores (`FASTVIDEO_H3_VSA_FP4`,
     /// docs/ports/fasth3-sparse-fp4-attn.md): only for a ModelOpt NVFP4 DiT on
     /// sm_120 (the default there), decided at load.
@@ -1861,6 +1932,206 @@ impl H3Pipeline {
         }
     }
 
+    /// Open-H3-Regenerate-2K, host half: hold the recipe/draft pairing
+    /// and decode + fit + pad the draft. `None` for every other recipe
+    /// (which must not carry a draft); the regen recipe must carry one —
+    /// a noise-only 2K run is not this model. Runs before the text stage
+    /// so a bad draft fails before any device work.
+    fn prepare_regen_draft(&self, request: &H3Request) -> Result<Option<RegenDraftHost>> {
+        use fastvideo_models::h3::regen::{
+            check_draft_fps, pad_draft_frames, RegenDraft, DRAFT_PADDED_FRAMES,
+        };
+        let Some(draft_path) = regen_draft_path(
+            self.options.recipe.as_deref(),
+            request.draft_video.as_deref(),
+        )?
+        else {
+            return Ok(None);
+        };
+        if request.first_image.is_some()
+            || request.last_image.is_some()
+            || !request.references.is_empty()
+        {
+            return Err(msg(
+                "h3 regen: keyframes and references are not carried into the refine; the draft and the prompt are the conditioning",
+            ));
+        }
+        if self.options.ref2va {
+            return Err(msg(
+                "h3 regen: the refiner runs on the base transformer, not Ref2VA",
+            ));
+        }
+        if resolve_taeh3(self.options.taeh3.as_deref(), &Live).is_some() {
+            return Err(msg(
+                "h3 regen: the 2K decode is the base VAE; taeh3 is not the released decoder (the release's vae_fast is likewise not implemented)",
+            ));
+        }
+        if self.techniques.sol_policy != H3SolAttnPolicy::Off || self.vdn.is_some() {
+            return Err(msg(
+                "h3 regen: dense attention only (no Sol-Attn, no VDN, no VSA at 2K)",
+            ));
+        }
+        if self.model.sol_teacache_enabled() {
+            return Err(msg(
+                "h3 regen: TeaCache would skip refine forwards; the recipe is exactly 3",
+            ));
+        }
+        if self.schedule.num_steps() != 3 || !self.schedule.audio_clean {
+            return Err(msg(format!(
+                "h3 regen: the loaded schedule is {} forwards (audio_clean {}); the released recipe is 3 explicit-sigma forwards with clean silent audio",
+                self.schedule.num_steps(),
+                self.schedule.audio_clean
+            )));
+        }
+        if self.regen_weights.is_none() {
+            return Err(msg(
+                "h3 regen: the pipeline loaded without the Regen-2K weights tree",
+            ));
+        }
+        let (src_w, src_h, fps) = super::media::probe_video(draft_path)?;
+        check_draft_fps(fps).map_err(msg)?;
+        let plan = RegenDraft::new(&request.prompt, src_w, src_h, request.seed)
+            .plan()
+            .map_err(msg)?;
+        plan.check_request(request.height, request.width, request.num_frames)
+            .map_err(msg)?;
+        // One frame past the padded count, so an over-long draft is
+        // refused by count instead of silently truncated.
+        let (raw, dec_w, dec_h, _) =
+            super::media::decode_video_rgb(draft_path, DRAFT_PADDED_FRAMES + 1)?;
+        if (dec_w, dec_h) != (src_w, src_h) {
+            return Err(msg(format!(
+                "h3 regen: draft probed {src_w}x{src_h} but decoded {dec_w}x{dec_h}"
+            )));
+        }
+        let frames = raw.len() / (src_w * src_h * 3);
+        let fitted = super::media::resize_rgb_frames(
+            &raw,
+            frames,
+            src_h,
+            src_w,
+            plan.draft_canvas.0,
+            plan.draft_canvas.1,
+        )?;
+        let padded = pad_draft_frames(&fitted, frames, plan.draft_canvas.0, plan.draft_canvas.1)
+            .map_err(msg)?;
+        crate::rt::log::info(format_args!(
+            "h3 regen: draft {} ({src_w}x{src_h}, {frames} frames @ {fps:.3} fps) fitted to {}x{}, regenerating to {}x{} ({} frames delivered, silent; licence: MiniMax H3 Community, territory excludes US/EU/UK/South Korea)",
+            draft_path.display(),
+            plan.draft_canvas.1,
+            plan.draft_canvas.0,
+            plan.output_canvas.1,
+            plan.output_canvas.0,
+            fastvideo_models::h3::regen::OUTPUT_FRAMES,
+        ));
+        Ok(Some(RegenDraftHost {
+            plan,
+            frames_u8: padded,
+        }))
+    }
+
+    /// Open-H3-Regenerate-2K, device half: base-VAE encode the fitted
+    /// draft (posterior sampled at the fixed keyframe-encode seed,
+    /// normalised), latent-upscale it to the output grid, mix with the
+    /// seeded noise rows, and encode silence as the clean audio rows.
+    /// Returns `(video_rows, audio_rows)` in packed-row layout. The video
+    /// and audio encoders and the upscaler load for this only (the FL2VA /
+    /// Ref2VA precedent) and drop before the denoise.
+    fn regen_initial_rows(
+        &self,
+        draft: &RegenDraftHost,
+        geometry: &H3Geometry,
+        noise_rows: &[f32],
+    ) -> Result<(Vec<f32>, Vec<f32>)> {
+        use fastvideo_models::h3::regen::{
+            mix_initial_rows, silent_audio_samples, DRAFT_PADDED_FRAMES,
+        };
+        let plan = &draft.plan;
+        let weights = self
+            .regen_weights
+            .as_ref()
+            .ok_or_else(|| msg("h3 regen: no Regen-2K weights tree on this pipeline"))?;
+        let cfg = &self.cfg;
+        let encoder = H3VideoEncoder::load(
+            video_vae_config(&self.vae_source.dir)?,
+            &self.vae_source.open()?,
+        )?
+        .with_posterior_sample(super::vae_encoder::KEYFRAME_ENCODE_SEED);
+        let z = encoder.encode_rgb_frames(
+            &draft.frames_u8,
+            DRAFT_PADDED_FRAMES,
+            plan.draft_canvas.0,
+            plan.draft_canvas.1,
+            false,
+            plan.seed,
+        )?;
+        let want_z = vec![
+            1,
+            cfg.in_channels,
+            plan.latent_frames,
+            plan.draft_latent.0,
+            plan.draft_latent.1,
+        ];
+        if z.shape != want_z {
+            return Err(msg(format!(
+                "h3 regen: draft latent {:?}, plan wants {want_z:?}",
+                z.shape
+            )));
+        }
+        drop(encoder);
+        let upscaler = super::regen::RegenUpscaler::load(weights)?;
+        let up = upscaler.forward(&z, plan)?;
+        drop((upscaler, z));
+        let want_up = vec![
+            1,
+            cfg.in_channels,
+            plan.latent_frames,
+            plan.output_latent.0,
+            plan.output_latent.1,
+        ];
+        if up.shape != want_up {
+            return Err(msg(format!(
+                "h3 regen: upscaled latent {:?}, plan wants {want_up:?}",
+                up.shape
+            )));
+        }
+        let up_host = up.host_cow()?.into_owned();
+        drop(up);
+        let up_rows = patchify(
+            &up_host,
+            [
+                cfg.in_channels,
+                plan.latent_frames,
+                plan.output_latent.0,
+                plan.output_latent.1,
+            ],
+            cfg.patch_size,
+        )
+        .map_err(msg)?;
+        let video_rows = mix_initial_rows(plan, &up_rows, noise_rows).map_err(msg)?;
+
+        // Encoded silence: the same sample count the release encodes,
+        // normalised by the audio encoder, duplicated per channel.
+        let audio_cfg = H3AudioVaeConfig::fasth3_8step();
+        let audio_map = WeightMap::open(&audio_vae_dir(
+            &self.root,
+            self.options.text_root.as_deref(),
+        ))?;
+        let audio_encoder = super::audio_vae::H3AudioEncoder::load(audio_cfg.clone(), &audio_map)?;
+        let samples = silent_audio_samples(audio_cfg.sampling_rate);
+        let silent = vec![0.0f32; samples * H3_AUDIO_CHANNELS];
+        let audio_rows = audio_encoder.encode_stereo_planar(&silent)?;
+        drop((audio_encoder, audio_map));
+        let want_audio = vec![geometry.audio_rows(), cfg.audio_in_channels];
+        if audio_rows.shape != want_audio {
+            return Err(msg(format!(
+                "h3 regen: silent audio rows {:?}, geometry wants {want_audio:?}",
+                audio_rows.shape
+            )));
+        }
+        Ok((video_rows, audio_rows.host_cow()?.into_owned()))
+    }
+
     pub fn generate(&self, request: &H3Request, out_dir: &Path) -> Result<H3Output> {
         self.generate_with_hooks(request, out_dir, Hooks::NONE)
     }
@@ -1907,6 +2178,18 @@ impl H3Pipeline {
         }
         let mut timings = H3Timings::default();
         let mut memory = MemoryLog::start("h3");
+        // Open-H3-Regenerate-2K: validate the recipe/draft pairing and
+        // decode + fit + pad the draft on the host before any device work,
+        // so a bad draft fails before the text encode. The device half
+        // (VAE encode, upscale, mix, silent audio) runs after the text
+        // stage, once an `auto` resident encoder has had its release
+        // decision for this canvas.
+        let draft_timer = Instant::now();
+        let regen = self.prepare_regen_draft(request)?;
+        if regen.is_some() {
+            timings.draft_s = draft_timer.elapsed().as_secs_f64();
+            memory.mark("draft_decode")?;
+        }
 
         // --- text: cache, else resident, else ~50 GB streamed one layer at a time ---
         hooks.stage(Stage::Text, 0)?;
@@ -2214,6 +2497,20 @@ impl H3Pipeline {
         };
         let (mut video_noise, mut audio_noise) =
             seeded_noise(cfg, &geometry, request.seed).map_err(msg)?;
+        // Open-H3-Regenerate-2K: the starting video rows are the initial
+        // mix `(1 - sigma0) * upscaled draft + sigma0 * noise` and the
+        // audio rows are encoded silence (clean conditioning, never
+        // stepped; the schedule's `audio_clean`). The encoders and the
+        // upscaler load for this only and are dropped before the denoise.
+        if let Some(draft) = &regen {
+            let timer = Instant::now();
+            let (mixed, silent) = self.regen_initial_rows(draft, &geometry, &video_noise)?;
+            video_noise = mixed;
+            audio_noise = silent;
+            timings.draft_s += timer.elapsed().as_secs_f64();
+            crate::rt::device::trim_pool().map_err(|e| msg(e.to_string()))?;
+            memory.mark("draft")?;
+        }
         // FastH3 Omni (`scale_pdd_initial_noise`): the target rows start at
         // the first node's noise level, `float(node_sigmas[0]) * eps` (0.999),
         // as the PDD students were trained; condition rows are untouched.
@@ -2359,40 +2656,55 @@ impl H3Pipeline {
         hooks.stage(Stage::AudioDecode, 0)?;
         let timer = Instant::now();
         let mut transient_booking = crate::rt::ledger::Booking::default();
-        let transient_audio = match self.audio_vae {
-            Some(_) => None,
-            None => Some(transient_booking.track(
-                crate::rt::ledger::AUDIO_VAE,
-                || {
-                    load_audio_decoder(&audio_vae_dir(
-                        &self.root,
-                        self.options.text_root.as_deref(),
-                    ))
-                },
-                |_| None,
-            )?),
+        // Regen-2K delivers silent video: the audio rows were encoded
+        // silence conditioning and are never decoded or muxed. A silent
+        // WAV still lands beside the frames (the output shape every H3
+        // caller reads), at the audio VAE's rate.
+        let (wave, sample_rate) = if regen.is_some() {
+            let rate = H3AudioVaeConfig::fasth3_8step().sampling_rate;
+            (
+                vec![0.0f32; geometry.audio_samples() * H3_AUDIO_CHANNELS],
+                rate as u32,
+            )
+        } else {
+            let transient_audio = match self.audio_vae {
+                Some(_) => None,
+                None => Some(transient_booking.track(
+                    crate::rt::ledger::AUDIO_VAE,
+                    || {
+                        load_audio_decoder(&audio_vae_dir(
+                            &self.root,
+                            self.options.text_root.as_deref(),
+                        ))
+                    },
+                    |_| None,
+                )?),
+            };
+            let audio_vae = self
+                .audio_vae
+                .as_ref()
+                .or(transient_audio.as_ref())
+                .expect("audio decoder");
+            let sample_rate = audio_vae.config().sampling_rate as u32;
+            let wave = audio_vae
+                .decode_rows(&audio_rows, H3_AUDIO_CHANNELS)?
+                .host_cow()?
+                .into_owned();
+            drop(transient_audio);
+            transient_booking.release(crate::rt::ledger::AUDIO_VAE);
+            (wave, sample_rate)
         };
-        let audio_vae = self
-            .audio_vae
-            .as_ref()
-            .or(transient_audio.as_ref())
-            .expect("audio decoder");
-        let sample_rate = audio_vae.config().sampling_rate as u32;
-        let wave = audio_vae
-            .decode_rows(&audio_rows, H3_AUDIO_CHANNELS)?
-            .host_cow()?
-            .into_owned();
-        drop(transient_audio);
-        transient_booking.release(crate::rt::ledger::AUDIO_VAE);
         let wav = out_dir.join("audio.wav");
         let interleaved = interleave_audio(&wave, H3_AUDIO_CHANNELS)?;
         write_wav(&wav, &interleaved, H3_AUDIO_CHANNELS as u16, sample_rate)?;
         timings.audio_decode_s = timer.elapsed().as_secs_f64();
-        hooks.audio(&crate::sink::AudioPcm {
-            sample_rate,
-            channels: H3_AUDIO_CHANNELS,
-            samples: &interleaved,
-        })?;
+        if regen.is_none() {
+            hooks.audio(&crate::sink::AudioPcm {
+                sample_rate,
+                channels: H3_AUDIO_CHANNELS,
+                samples: &interleaved,
+            })?;
+        }
         drop(interleaved);
         crate::rt::device::trim_pool().map_err(|e| msg(e.to_string()))?;
         memory.mark("audio_decode")?;
@@ -2429,17 +2741,42 @@ impl H3Pipeline {
             .or(transient_video.as_ref())
             .expect("video decoder");
         // With a frame sink (serve E2) the same writer taps its frames to it
-        // and writes no PNGs.
-        let writer = hooks.open_writer(out_dir, H3_FPS as f64, request.mp4, Some(&wav))?;
+        // and writes no PNGs. Regen-2K muxes no audio track (silent).
+        let writer = hooks.open_writer(
+            out_dir,
+            H3_FPS as f64,
+            request.mp4,
+            regen.is_none().then_some(wav.as_path()),
+        )?;
+        // Frames delivered: the geometry's, except Regen-2K cuts the
+        // padded tail (124 decoded, 121 delivered).
+        let deliver = if regen.is_some() {
+            fastvideo_models::h3::regen::OUTPUT_FRAMES
+        } else {
+            geometry.num_frames
+        };
         // Chunks go to the writer through a drain thread, so the decode
         // never waits on a copy down or on PNG / mp4 encoding.
         let mut drain = FrameDrain::new(writer)?;
         // The sink speaks TensorError; carry the writer's own error out beside it.
         let mut writer_error: Option<PipelineError> = None;
+        let mut delivered = 0usize;
         let mut sink = |offset: usize, frames: &CudaTensor| {
+            if offset >= deliver {
+                return Ok(());
+            }
+            let keep = frames.shape[0].min(deliver - offset);
+            let chunk;
+            let frames = if keep < frames.shape[0] {
+                chunk = frames.narrow(0, 0, keep)?;
+                &chunk
+            } else {
+                frames
+            };
+            delivered = offset + keep;
             drain
                 .push(offset, frames)
-                .and_then(|()| hooks.frames(offset + frames.shape[0]))
+                .and_then(|()| hooks.frames(delivered))
                 .map_err(|e| {
                     let text = e.to_string();
                     writer_error = Some(e);
@@ -2465,6 +2802,11 @@ impl H3Pipeline {
                 geometry.num_frames
             )));
         }
+        if delivered != deliver {
+            return Err(msg(format!(
+                "h3 video decode delivered {delivered} frames, the request wants {deliver}"
+            )));
+        }
         let (mut writer, split) = drain.finish()?;
         if crate::rt::gpu_trace::decode_enabled() {
             crate::rt::device::synchronize().map_err(|e| msg(e.to_string()))?;
@@ -2473,8 +2815,10 @@ impl H3Pipeline {
         let tail = Instant::now();
         let mp4 = writer.finish_video()?;
         if let Some(sent) = hooks.finish_sink()? {
-            if sent != frames {
-                return Err(msg(format!("h3: frame sink got {sent} of {frames} frames")));
+            if sent != deliver {
+                return Err(msg(format!(
+                    "h3: frame sink got {sent} of {deliver} frames"
+                )));
             }
         }
         timings.video_encode_s = tail.elapsed().as_secs_f64();
@@ -2512,7 +2856,7 @@ impl H3Pipeline {
             text_cache: text.cache,
             text_encoder: text.encoder,
             sequence_length,
-            frames,
+            frames: deliver,
             frame_paths,
             mp4,
             wav,
@@ -3621,6 +3965,80 @@ mod tests {
         std::fs::create_dir_all(root.join(sub)).unwrap();
         std::fs::write(root.join(sub).join("config.json"), text).unwrap();
         root
+    }
+
+    #[test]
+    fn regen_recipe_and_draft_must_come_together() {
+        let draft = Path::new("draft.mp4");
+        assert_eq!(
+            regen_draft_path(Some("h3-regen-2k"), Some(draft)).unwrap(),
+            Some(draft)
+        );
+        assert_eq!(regen_draft_path(Some("8step"), None).unwrap(), None);
+        assert_eq!(regen_draft_path(None, None).unwrap(), None);
+        assert!(regen_draft_path(Some("h3-regen-2k"), None)
+            .unwrap_err()
+            .to_string()
+            .contains("pass a draft video"));
+        assert!(regen_draft_path(Some("h3-plug-4step"), Some(draft))
+            .unwrap_err()
+            .to_string()
+            .contains("needs the h3-regen-2k recipe"));
+        // The regen canvas is admitted by sized_regen and refused by sized.
+        let r = H3Request::sized_regen("a fox", 1440, 2560, 124, 7).unwrap();
+        assert_eq!((r.height, r.width, r.num_frames), (1440, 2560, 124));
+        assert!(r.draft_video.is_none());
+        assert!(H3Request::sized("a fox", 1440, 2560, 124, 7).is_err());
+        assert!(H3Request::sized_regen("a fox", 1440, 2592, 124, 7).is_err());
+    }
+
+    /// The host half on a stub draft: an ffmpeg-generated 121-frame clip
+    /// probes, decodes, fits to the 768-short-edge draft canvas and pads
+    /// to 124 by holding the last frame (the device half needs weights).
+    #[test]
+    fn stub_draft_decodes_fits_and_pads() {
+        use fastvideo_models::h3::regen::{check_draft_fps, pad_draft_frames, RegenDraft};
+        let dir = std::env::temp_dir().join(format!("h3-regen-draft-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let draft = dir.join("draft.mp4");
+        let made = std::process::Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=416x240:rate=24",
+                "-frames:v",
+                "121",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&draft)
+            .status();
+        if !matches!(made, Ok(s) if s.success()) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return; // no ffmpeg on this host; the GPU job image carries it
+        }
+        let (w, h, fps) = super::super::media::probe_video(&draft).unwrap();
+        assert_eq!((w, h), (416, 240));
+        check_draft_fps(fps).unwrap();
+        let plan = RegenDraft::new("a fox", w, h, 7).plan().unwrap();
+        assert_eq!(plan.draft_canvas, (768, 1344));
+        assert_eq!(plan.output_canvas, (1440, 2560));
+        let (raw, dec_w, dec_h, _) = super::super::media::decode_video_rgb(&draft, 125).unwrap();
+        assert_eq!((dec_w, dec_h), (416, 240));
+        let frames = raw.len() / (w * h * 3);
+        assert_eq!(frames, 121);
+        let fitted = super::super::media::resize_rgb_frames(&raw, frames, h, w, 768, 1344).unwrap();
+        let padded = pad_draft_frames(&fitted, frames, 768, 1344).unwrap();
+        assert_eq!(padded.len(), 124 * 768 * 1344 * 3);
+        assert_eq!(
+            &padded[121 * 768 * 1344 * 3..124 * 768 * 1344 * 3][..3],
+            &padded[120 * 768 * 1344 * 3..][..3]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// FastH3 Omni's Hub files (`FastVideo/FastVideo-FastH3-Omni-8-Step-V1`,
