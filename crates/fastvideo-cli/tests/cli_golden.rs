@@ -141,8 +141,8 @@ fn list_models_matches_golden() {
     let home = scratch("list-home");
     let r = run(&["list-models"], &home);
     assert_eq!(r.code, 0);
-    // The plan's count: 83 Hub ids (82 distinct; LongCat's id backs two presets).
-    assert_eq!(r.stdout.lines().count(), 83, "{}", r.stdout);
+    // The plan count: 84 Hub ids (83 distinct; LongCat id backs two presets, MuseTalk added 2026-12-13).
+    assert_eq!(r.stdout.lines().count(), 84, "{}", r.stdout);
     compare("list-models.txt", &r.stdout);
 }
 

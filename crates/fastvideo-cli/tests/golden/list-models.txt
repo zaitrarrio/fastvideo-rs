@@ -81,3 +81,4 @@ FastVideo/stable-audio-open-1.0-Diffusers	family=stable_audio	preset=stable_audi
 FastVideo/stable-audio-open-small-Diffusers	family=stable_audio	preset=stable_audio_open_small
 hkchengrex/MMAudio	family=mmaudio	preset=mmaudio_large_44k_v2
 FastVideo/MMAudio-large-44k-v2-Diffusers	family=mmaudio	preset=mmaudio_large_44k_v2
+TMElyralab/MuseTalk	family=musetalk	preset=musetalk_v15

@@ -475,3 +475,10 @@ exit=1
 Error: --tiny is Wan-only; LTX/H3 need real weights (family=mmaudio)
 --- frames 0
 
+### musetalk_v15 (TMElyralab/MuseTalk)
+exit=1
+--- stdout
+--- stderr (last line)
+Error: --tiny is Wan-only; LTX/H3 need real weights (family=musetalk)
+--- frames 0
+
