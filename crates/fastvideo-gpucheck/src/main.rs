@@ -48,6 +48,7 @@ mod metrics;
 mod mmaudio_stage;
 mod mode;
 mod model;
+mod musetalk_stage;
 #[cfg(feature = "cuda")]
 mod nvfp4_bench;
 #[cfg(feature = "cuda")]
@@ -396,6 +397,11 @@ enum Cmd {
         #[command(subcommand)]
         stage: mmaudio_stage::Stage,
     },
+    /// MuseTalk stages (see `musetalk_stage.rs`).
+    Musetalk {
+        #[command(subcommand)]
+        stage: musetalk_stage::Stage,
+    },
     /// Wan 2.1 / FastWan stages (see `wan_stage.rs`).
     Wan {
         #[command(subcommand)]
@@ -726,6 +732,7 @@ fn stage_name(cmd: &Cmd) -> &'static str {
         Cmd::Sol { .. } => "sol",
         Cmd::Wan { .. } => "wan",
         Cmd::Mmaudio { .. } => "mmaudio",
+        Cmd::Musetalk { .. } => "musetalk",
         Cmd::Llm { .. } => "llm",
         Cmd::Compare { .. } => "compare",
         Cmd::CompareClips { .. } => "compare-clips",
@@ -907,6 +914,7 @@ fn run(cli: &Cli, report: &mut Report) -> StageResult<()> {
         Cmd::Sol { stage } => sol_stage::run(report, stage),
         Cmd::Wan { stage } => wan_stage::run(report, stage),
         Cmd::Mmaudio { stage } => mmaudio_stage::run(report, stage),
+        Cmd::Musetalk { stage } => musetalk_stage::run(report, stage),
         Cmd::Llm {
             weights,
             family,

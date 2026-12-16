@@ -86,6 +86,7 @@ pub enum Family {
     Flux2,
     SanaVideo,
     MmAudio,
+    MuseTalk,
 }
 
 impl Family {
@@ -106,6 +107,7 @@ impl Family {
             Family::Flux2 => "FLUX.2",
             Family::SanaVideo => "SANA-Video",
             Family::MmAudio => "MMAudio",
+            Family::MuseTalk => "MuseTalk",
         }
     }
 }
@@ -455,6 +457,10 @@ mod rows {
             "MMAudio stages whose reference tensors are injected."),
         row("FASTVIDEO_MMAUDIO_WEIGHTS", Env, Text, "a directory", Computed("`MMAUDIO_MODEL_PATH`, else under `FV_WEIGHTS`"), MmAudio, "weights", Load,
             "MMAudio weights root."),
+        row("FASTVIDEO_MUSETALK_BBOX", Env, Text, "x1,y1,x2,y2 or a per-frame box file", Unset, MuseTalk, "face", Request,
+            "MuseTalk final face crop box(es), extra_margin included; required in v1 (no detector)."),
+        row("FASTVIDEO_MUSETALK_WEIGHTS", Env, Text, "a directory", Computed("`MUSETALK_MODEL_PATH`, else under `FV_WEIGHTS`"), MuseTalk, "weights", Load,
+            "MuseTalk weights root."),
         row("FASTVIDEO_NVFP4", Layered, Text, "`0` / `off` / `false` / `none` / `no`, `1` / `static_6` / `te` / ..., `static_4`, `mse` / `4o6` (any case); unknown = off", Value("0"), Runtime, "ffn_precision", Load,
             "W4A4 dequant (`1` → `static_6`; `mse` for FourOverSix). LTX-2: the video FFN on NVFP4 tensor cores (`static_6` / `static_4`)."),
         row("FASTVIDEO_NVFP4_COSMOS_STEPS", Reserved, Text, "`1` / `true` / `on` / `yes` (trimmed, any case)", Value("0"), Cosmos, "ffn_precision", Load,
@@ -621,6 +627,8 @@ mod rows {
             "CUDA-graph capture of the Wan step."),
         row("FASTVIDEO_WAN_GRAPH_CUBLAS_WS_MIB", Layered, Usize, "", Value("32"), Wan, "memory", Call,
             "cuBLAS workspace for graph-captured GEMMs."),
+        row("FASTVIDEO_WAN_LIPSYNC", Env, Text, "a speech wav path", Unset, MuseTalk, "lipsync", Request,
+            "MuseTalk lip-sync dub for Wan clips (the speech wav)."),
         row("FASTVIDEO_WAN_MOE", Env, Text, "`auto` / empty, `both` / `resident`, `swap` / `parked` (trimmed, any case); anything else is an error", Value("auto"), Wan, "residency", Load,
             "Wan 2.2 A14B experts: `auto` (both resident when the free memory after UMT5 covers two bf16 experts plus `FASTVIDEO_WAN_MOE_HEADROOM_GIB`, else `swap`), `both`, or `swap` (both parked in pinned host memory, swapped at the 0.875 boundary). See [ports/sol-wan-ltx23.md](ports/sol-wan-ltx23.md)."),
         row("FASTVIDEO_WAN_MOE_HEADROOM_GIB", Env, Text, "GiB as a finite `f64` ≥ 0 (trimmed)", Value("36"), Wan, "residency", Load,

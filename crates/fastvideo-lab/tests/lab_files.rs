@@ -115,7 +115,10 @@ fn the_trees_tiers_lack_on_the_eu_volume_are_fastwan22_and_the_older_ltx2s() {
     // both runners record as skipped there: fastwan22-ti2v-5b (det-short's
     // wan group, ADR-0019 §15), and ltx23 and ltx2 (the ltx tier's LTX-2.3
     // and LTX-2.0 arms, D1f §17, gated in the script from then until its
-    // branch went, §17.6). h3-8step (rtx6000, the D1b families, the oracle's
+    // branch went, §17.6), and the musetalk tier's fastwan21-1.3b (R2-only
+    // since 2026-10-13) and musetalk-v15 (not on a volume or in R2 yet,
+    // owner approval pending 2026-12-13; docs/ports/musetalk.md), so that
+    // tier cannot run until its tree lands. h3-8step (rtx6000, the D1b families, the oracle's
     // fasth3-8step cells, fuse's 8-step arms) left this set on 2026-11-24
     // (docs/ops/runpod-volumes.md §0b).
     let lab = Lab::load(&repo_root()).expect("lab/ parses");
@@ -131,7 +134,13 @@ fn the_trees_tiers_lack_on_the_eu_volume_are_fastwan22_and_the_older_ltx2s() {
         .collect();
     assert_eq!(
         lacking,
-        BTreeSet::from(["fastwan22-ti2v-5b", "ltx23", "ltx2"])
+        BTreeSet::from([
+            "fastwan21-1.3b",
+            "fastwan22-ti2v-5b",
+            "ltx23",
+            "ltx2",
+            "musetalk-v15"
+        ])
     );
     let older_ltx: Vec<&str> = script_cells(&lab)
         .into_iter()
@@ -402,7 +411,8 @@ fn every_tae_file_is_one_fetch_tae_sh_fetches() {
         assert!(t.tae, "tier {} has TAE arms: tae = true", t.name);
     }
     // Addition 16 (ADR-0019 §22.4): the arms that read `{tae}` without a
-    // `tae` file are sfstream's two and mmaudio's two Wan arms (§22, S5)
+    // `tae` file are sfstream's two, mmaudio's two Wan arms (§22, S5) and
+    // musetalk's Wan arm (docs/ports/musetalk.md)
     // (`FASTVIDEO_TAE_DIR={tae}`), plus the variants tier's six History Forcing arms, in a `tae = true` tier (`Lab::load`
     // refuses any other), and the file they need, taew2_1, is one
     // fetch-tae.sh fetches.
@@ -434,6 +444,7 @@ fn every_tae_file_is_one_fetch_tae_sh_fetches() {
             ("sfstream", "sfstream-10min"),
             ("mmaudio", "wan13-audio"),
             ("mmaudio", "sfwan13-audio"),
+            ("musetalk", "wan13-lipsync"),
             // The wan-oracle-r2 tier (ADR-0019 §24): the wan tier's three
             // oracle arms that read {tae}/taew2_2.safetensors, on a pod with
             // no volume (fetch-tae.sh writes it to the container disk).

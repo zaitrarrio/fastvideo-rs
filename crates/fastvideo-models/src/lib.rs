@@ -24,6 +24,7 @@ pub mod longcat;
 pub mod ltx2;
 pub mod matrixgame;
 pub mod mmaudio;
+pub mod musetalk;
 pub mod ncii;
 pub mod nvfp4;
 pub mod pisa_attn;

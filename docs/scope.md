@@ -229,6 +229,7 @@ against Hub weights is still gated on those weights. See
 | `stable_audio_open_1_0` | t2a | `FastVideo/stable-audio-open-1.0-Diffusers` | T5 / CLIP |
 | `stable_audio_open_small` | t2a | `FastVideo/stable-audio-open-small-Diffusers` | T5 / CLIP |
 | `mmaudio_large_44k_v2` | v2a, t2a | `hkchengrex/MMAudio` (tree from `scripts/gpu/fetch-mmaudio.sh`) | CLIP DFN5B text; CLIP + Synchformer visual. Also the opt-in Wan soundtrack stage (`--audio mmaudio`). See [ports/mmaudio.md](ports/mmaudio.md) |
+| `musetalk_v15` | control | `TMElyralab/MuseTalk` (tree from `scripts/gpu/fetch-musetalk.sh`) | Whisper-tiny audio; caller-supplied final face crop boxes, extra_margin included (no detector in v1). Also the opt-in Wan lip-sync stage (`--lipsync <wav>`). See [ports/musetalk.md](ports/musetalk.md) |
 
 The Apple Silicon scaffold `fastvideo-mlx` (host stubs, `mlx-rs` behind a
 feature, no generate path) was retired in plan B6
@@ -443,6 +444,8 @@ process: the first read is cached).
 | `FASTVIDEO_LTX_VAE_FAST` | env, then profile | flag | `1` | once per process | LTX-2 | `video_decoder` | LTX conv VAE tiled decode on the channels-last bf16 decoder (default on); `0` restores the f32 streaming decoder. |
 | `FASTVIDEO_MMAUDIO_INJECT` | env | text: comma-separated stage names | unset | per call | MMAudio | `debug` | MMAudio stages whose reference tensors are injected. |
 | `FASTVIDEO_MMAUDIO_WEIGHTS` | env | text: a directory | `MMAUDIO_MODEL_PATH`, else under `FV_WEIGHTS` | per load | MMAudio | `weights` | MMAudio weights root. |
+| `FASTVIDEO_MUSETALK_BBOX` | env | text: x1,y1,x2,y2 or a per-frame box file | unset | per generate | MuseTalk | `face` | MuseTalk final face crop box(es), extra_margin included; required in v1 (no detector). |
+| `FASTVIDEO_MUSETALK_WEIGHTS` | env | text: a directory | `MUSETALK_MODEL_PATH`, else under `FV_WEIGHTS` | per load | MuseTalk | `weights` | MuseTalk weights root. |
 | `FASTVIDEO_NVFP4` | env, then profile | text: `0` / `off` / `false` / `none` / `no`, `1` / `static_6` / `te` / ..., `static_4`, `mse` / `4o6` (any case); unknown = off | `0` | per load | runtime | `ffn_precision` | W4A4 dequant (`1` → `static_6`; `mse` for FourOverSix). LTX-2: the video FFN on NVFP4 tensor cores (`static_6` / `static_4`). |
 | `FASTVIDEO_NVFP4_COSMOS_STEPS` | reserved (not read) | text: `1` / `true` / `on` / `yes` (trimmed, any case) | `0` | per load | Cosmos | `ffn_precision` | Reserved: restrict NVFP4 to the middle Cosmos steps (the parser exists, no reader yet). |
 | `FASTVIDEO_NVFP4_LTX_VIDEO_FFN` | reserved (not read) | text: `1` / `true` / `on` / `yes` (trimmed, any case) | `0` | per load | LTX-2 | `ffn_precision` | Reserved: restrict NVFP4 to the LTX video FFN (the parser exists, no reader yet). |
@@ -526,6 +529,7 @@ process: the first read is cached).
 | `FASTVIDEO_WAN_FUSE` | env, then profile | flag | `1` | once per process | Wan | `kernel_fusion` | Wan block residual + LayerNorm (+ AdaLN) as one kernel under bf16 activations (default on); `0` runs the byte-identical two-kernel form. |
 | `FASTVIDEO_WAN_GRAPH` | env, then profile | flag | `1` | once per process | Wan | `cuda_graphs` | CUDA-graph capture of the Wan step. |
 | `FASTVIDEO_WAN_GRAPH_CUBLAS_WS_MIB` | env, then profile | usize | `32` | per call | Wan | `memory` | cuBLAS workspace for graph-captured GEMMs. |
+| `FASTVIDEO_WAN_LIPSYNC` | env | text: a speech wav path | unset | per generate | MuseTalk | `lipsync` | MuseTalk lip-sync dub for Wan clips (the speech wav). |
 | `FASTVIDEO_WAN_MOE` | env | text: `auto` / empty, `both` / `resident`, `swap` / `parked` (trimmed, any case); anything else is an error | `auto` | per load | Wan | `residency` | Wan 2.2 A14B experts: `auto` (both resident when the free memory after UMT5 covers two bf16 experts plus `FASTVIDEO_WAN_MOE_HEADROOM_GIB`, else `swap`), `both`, or `swap` (both parked in pinned host memory, swapped at the 0.875 boundary). See [ports/sol-wan-ltx23.md](ports/sol-wan-ltx23.md). |
 | `FASTVIDEO_WAN_MOE_HEADROOM_GIB` | env | text: GiB as a finite `f64` ≥ 0 (trimmed) | `36` | per load | Wan | `residency` | Headroom `FASTVIDEO_WAN_MOE=auto` keeps beside two experts. |
 | `FASTVIDEO_WAN_PISA` | env | text: `1`, `pisa`, `true` or `on` (trimmed), else `WAN22_PISA` | `0` | per load | Wan | `attention_backend` | Wan PISA sparse attention. |

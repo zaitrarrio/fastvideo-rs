@@ -804,6 +804,36 @@ preflight = ["fasth3-8step", "fasth3-4step-vsa", "fasth3-4step-dense", "sol-h3",
 tae = true
 cells = ["mmaudio-sidecar"]
 
+# MuseTalk v1.5 lip-sync sidecar (docs/ports/musetalk.md): the dub on
+# FastWan 1.3B DMD, then our port alone on a fixture clip, timed; no
+# upstream parity arm (musetalk_oracle.py is a by-hand tool). The
+# musetalk-v15 tree (~4.0 GB upstream + ~1.9 GB converted, MIT with the
+# HDTF caveat) is NOT on a volume or in R2 yet — owner approval
+# pending 2026-12-13, fetch-musetalk.sh is pod-local until then — so
+# this tier cannot run yet and stays weights = "volume" (switch to
+# "volume+r2" only after the R2 publish + weights-r2.tsv row).
+# fastwan21-1.3b is R2-only since 2026-10-13; a volume tier reads it
+# from the volume, so the first real run also needs that tree present
+# or the tier reworked. tae = true: the Wan arm reads {tae} without a
+# tae file, as mmaudio's arms do. fv-lab's own tier (FV_LAB_OWN).
+[[tier]]
+name = "musetalk"
+description = "The MuseTalk v1.5 lip-sync sidecar (wan gen --lipsync) on FastWan 1.3B DMD at 480x832x81, then our MuseTalk port alone on a fixture clip, timed; no upstream parity"
+provider = "runpod-pod"
+gpu = "NVIDIA RTX PRO 6000 Blackwell Server Edition"
+gpu_count = 1
+cloud = "SECURE"
+region = "eu"
+image = "runtime"
+max_usd_per_hr = 2.5
+wall_cap_s = 14400
+cell_timeout_s = 3600
+container_disk_gb = 180
+weights = "volume"
+preflight = ["fasth3-8step", "fasth3-4step-vsa", "fasth3-4step-dense", "sol-h3", "sol-h3-spark", "ltx25-two-stage"]
+tae = true
+cells = ["musetalk-sidecar"]
+
 # ---- D1, slice S6 (docs/adr/0019-fv-lab.md §22, S6): the `wan` family as a
 # tier. In lockstep, the script's `export FASTVIDEO_TAE_DIR="$TAE"` became each
 # gated arm's env entry (Addition 16, §22.4: its arms read `{tae}` without a

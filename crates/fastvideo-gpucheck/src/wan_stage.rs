@@ -95,6 +95,14 @@ pub enum Stage {
         /// from FASTVIDEO_MMAUDIO_WEIGHTS or $FV_WEIGHTS/mmaudio-44k-v2).
         #[arg(long, default_value = "none")]
         audio: String,
+        /// Lip-sync sidecar after the video: a speech wav path
+        /// (MuseTalk v1.5 dub on the finished mp4, speech muxed as
+        /// AAC; weights from FASTVIDEO_MUSETALK_WEIGHTS or
+        /// $FV_WEIGHTS/musetalk-v15; final crop boxes, extra_margin
+        /// included, from FASTVIDEO_MUSETALK_BBOX). Mutually
+        /// exclusive with `--audio mmaudio`.
+        #[arg(long)]
+        lipsync: Option<PathBuf>,
         /// A LongLive-Plug recipe (`wan5b-plug-4step`, `wan14b-plug-4step`;
         /// fastvideo_models::plug): its adapters merged into `--weights`'s
         /// transformer at load, and its sampler (steps, shift, guidance 1.0)
@@ -226,6 +234,7 @@ pub fn run(report: &mut Report, stage: &Stage) -> StageResult<()> {
             image,
             device,
             audio,
+            lipsync,
             plug,
             plug_root,
             upscale,
@@ -255,6 +264,16 @@ pub fn run(report: &mut Report, stage: &Stage) -> StageResult<()> {
                 other => {
                     return Err(anyhow::anyhow!("--audio {other}: want none or mmaudio").into())
                 }
+            }
+            if let Some(wav) = &lipsync {
+                if audio.as_str() == "mmaudio" {
+                    return Err(anyhow::anyhow!(
+                        "--lipsync and --audio mmaudio are mutually exclusive in v1: \
+                         both fight over the audio track (docs/ports/musetalk.md)"
+                    )
+                    .into());
+                }
+                std::env::set_var("FASTVIDEO_WAN_LIPSYNC", wav);
             }
             if *full_vae {
                 std::env::set_var("FASTVIDEO_WAN_VAE", "full");
@@ -488,6 +507,8 @@ fn timings_json(out: &WanOutput, total: f64) -> serde_json::Value {
         "decoder": out.decoder,
         "audio_s": t.audio_s,
         "audio_generate_s": t.audio_generate_s,
+        "lipsync_s": t.lipsync_s,
+        "lipsync_generate_s": t.lipsync_generate_s,
     })
 }
 
@@ -512,6 +533,32 @@ fn audio_json(out: &WanOutput, total: f64, frames: usize, fps: u32) -> serde_jso
         "audio_stage_s": t.audio_s,
         "video_rtf": video_s / clip_s,
         "audio_rtf": t.audio_generate_s / clip_s,
+        "e2e_s": total,
+        "e2e_rtf": total / clip_s,
+    })
+}
+
+/// The dub sidecar's split: `video_s` is everything but the lipsync
+/// stage, `lipsync_rtf` MuseTalk's dub time over the clip length.
+/// `audio_json` is untouched; the two never run together in v1.
+fn lipsync_json(out: &WanOutput, total: f64, frames: usize, fps: u32) -> serde_json::Value {
+    let t = &out.timings;
+    if t.lipsync_s == 0.0 {
+        return json!({"lipsync": false});
+    }
+    let clip_s = frames as f64 / f64::from(fps.max(1));
+    let video_s = total - t.lipsync_s;
+    json!({
+        "lipsync": true,
+        "lipsync_path": "sidecar",
+        "variant": "v1.5",
+        "clip_s": clip_s,
+        "lipsync_clip_s": t.lipsync_clip_s,
+        "video_s": video_s,
+        "lipsync_s": t.lipsync_generate_s,
+        "lipsync_stage_s": t.lipsync_s,
+        "video_rtf": video_s / clip_s,
+        "lipsync_rtf": t.lipsync_generate_s / clip_s,
         "e2e_s": total,
         "e2e_rtf": total / clip_s,
     })
@@ -580,6 +627,14 @@ fn gen(report: &mut Report, a: &GenArgs<'_>) -> StageResult<()> {
             .map_err(|e| anyhow::anyhow!("load MMAudio: {e}"))?;
         let s = t.elapsed().as_secs_f64();
         report.note("load_mmaudio", json!({"seconds": s}));
+        load_s += s;
+    }
+    if fastvideo_cudarc::musetalk::sidecar::requested() {
+        let t = std::time::Instant::now();
+        fastvideo_cudarc::musetalk::sidecar::shared()
+            .map_err(|e| anyhow::anyhow!("load MuseTalk: {e}"))?;
+        let s = t.elapsed().as_secs_f64();
+        report.note("load_musetalk", json!({"seconds": s}));
         load_s += s;
     }
     report.note(
@@ -705,6 +760,7 @@ fn gen(report: &mut Report, a: &GenArgs<'_>) -> StageResult<()> {
             "max_device_memory_used_mib": peak_mib,
             "frames_sha256": digest,
             "audio": audio_json(&out, total, a.base.num_frames, a.base.fps),
+            "lipsync": lipsync_json(&out, total, a.base.num_frames, a.base.fps),
             "upscale": upscaled.clone().unwrap_or(json!(false)),
             "upscale_s": upscaled.as_ref().map(|u| u["upscale_s"].clone()).unwrap_or(json!(null)),
         });

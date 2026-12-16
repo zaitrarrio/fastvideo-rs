@@ -13,6 +13,9 @@
 #   ltx25-ic-lora-ingredients  docs/ports/ltx-ref2v.md (Hub LFS oid; both volumes)
 #   mmaudio-44k-v2     the md5s scripts/gpu/fetch-mmaudio.py pins (MMAudio download_utils.py); the
 #                      converted safetensors/ files have no recorded hash
+#   musetalk-v15       the sha256s scripts/gpu/fetch-musetalk.py pins (Hub LFS /
+#                      oracle-verified); converted safetensors/ hashes are
+#                      recorded in the tree MANIFEST.json at fetch time
 #   longlive-1.3b, longlive2-5b*, longlive-plug/*  artifacts/runpod/fetch-<dest with / as ->-fv-weights-*/sha256.txt
 #                      (fetch-hub-tree.py: every file = Hub LFS SHA-256 / git blob at the pinned revision; US = EU,
 #                      the US copy checked against the EU list). Bytes from the Hub listing.
@@ -97,6 +100,15 @@ ltx25-ic-lora-ingredients	ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors	130878
 mmaudio-44k-v2	weights/mmaudio_large_44k_v2.pth	-	md5:01ad4464f049b2d7efdaa4c1a59b8dfe
 mmaudio-44k-v2	ext_weights/v1-44.pth	-	md5:fab020275fa44c6589820ce025191600
 mmaudio-44k-v2	ext_weights/synchformer_state_dict.pth	-	md5:5b2f5594b0730f70e41e549b7c94390c
+musetalk-v15	upstream/musetalkV15/unet.pth	3400074924	sha256:7ebf6c98c181e20838e4c0054e96e944ac60d5d692cc01db42839fe11b787007
+musetalk-v15	upstream/musetalkV15/musetalk.json	748	sha256:5b6923aee04d71692e0e9846c471e0a4ea07a4f686d39545e472bd4ba17e1b47
+musetalk-v15	upstream/sd-vae/diffusion_pytorch_model.bin	334707217	sha256:1b4889b6b1d4ce7ae320a02dedaeff1780ad77d415ea0d744b476155c6377ddc
+musetalk-v15	upstream/sd-vae/config.json	547	sha256:92d3dfb746fca211a2c9e019e285f8597412211728dce3c5bcf4eda0f2d62e7e
+musetalk-v15	upstream/whisper/pytorch_model.bin	151095027	sha256:9607f98a2b22d9e229ae43c52ecea79dcede9e0c5cfae67e8da6eda86d8aac1d
+musetalk-v15	upstream/whisper/config.json	1983	sha256:ffdccec4f3211f4c63310f2b7098f309fe70f3952cedc5e4d11e43f5b2379b98
+musetalk-v15	upstream/whisper/preprocessor_config.json	184990	sha256:9b5cd03a36fbb8a627c64d98a5b5b126ead95a77720723944487311f0110b666
+musetalk-v15	upstream/face-parse-bisent/79999_iter.pth	53289463	sha256:468e13ca13a9b43cc0881a9f99083a430e9c0a38abd935431d1c28ee94b26567
+musetalk-v15	upstream/face-parse-bisent/resnet18-5c106cde.pth	46827520	sha256:5c106cde386e87d4033832f2996f5493238eda96ccf559d1d62760c4de0613f8
 longlive-1.3b	README.md	7971	sha256:d635a09de9955a77a98858c2e4290da8de898871044a7b381f0edd3458270cc7
 longlive-1.3b	models/longlive_base.pt	5676334208	sha256:10a2aa8fcf89c77d9033f4c117405412a690e289625766619d293f0c5a208ee7
 longlive-1.3b	models/lora.pt	2800056690	sha256:c4e43b87d62d4b0614b496773639f1ab170a7ee486dc23407901e9d3a5ebc07a

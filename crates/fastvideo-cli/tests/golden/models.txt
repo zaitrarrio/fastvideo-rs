@@ -2659,3 +2659,42 @@ exit=1
 --- stderr (last line)
 Error: schedule is Wan-only for now (got family=mmaudio preset=mmaudio_large_44k_v2)
 
+### generate --model TMElyralab/MuseTalk
+exit=2
+--- stdout
+family=musetalk preset=musetalk_v15 device=cuda
+--- stderr (last line)
+rebuild with --features cuda-cudarc to generate LTX/H3
+
+### schedule --model TMElyralab/MuseTalk
+exit=1
+--- stdout
+--- stderr (last line)
+Error: schedule is Wan-only for now (got family=musetalk preset=musetalk_v15)
+
+### generate --model musetalk_v15
+exit=2
+--- stdout
+family=musetalk preset=musetalk_v15 device=cuda
+--- stderr (last line)
+rebuild with --features cuda-cudarc to generate LTX/H3
+
+### schedule --model musetalk_v15
+exit=1
+--- stdout
+--- stderr (last line)
+Error: schedule is Wan-only for now (got family=musetalk preset=musetalk_v15)
+
+### generate --model musetalk-v15
+exit=2
+--- stdout
+family=musetalk preset=musetalk_v15 device=cuda
+--- stderr (last line)
+rebuild with --features cuda-cudarc to generate LTX/H3
+
+### schedule --model musetalk-v15
+exit=1
+--- stdout
+--- stderr (last line)
+Error: schedule is Wan-only for now (got family=musetalk preset=musetalk_v15)
+

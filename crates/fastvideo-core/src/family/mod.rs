@@ -37,6 +37,7 @@ pub mod longcat;
 pub mod ltx2;
 pub mod matrixgame;
 pub mod mmaudio;
+pub mod musetalk;
 pub mod sd35;
 pub mod stable_audio;
 pub mod wan;
@@ -67,6 +68,7 @@ pub static FAMILIES: &[&dyn VideoFamily] = &[
     &glm_image::GlmImage,
     &stable_audio::StableAudio,
     &mmaudio::MmAudio,
+    &musetalk::MuseTalk,
 ];
 
 /// One variant of a family: a preset and the Hub ids that select it.
@@ -475,10 +477,10 @@ mod tests {
     #[test]
     fn family_names_are_unique_and_tables_are_not_empty() {
         let mut names: Vec<&str> = FAMILIES.iter().map(|f| f.name()).collect();
-        assert_eq!(names.len(), 21);
+        assert_eq!(names.len(), 22);
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 21, "duplicate family name");
+        assert_eq!(names.len(), 22, "duplicate family name");
         for f in FAMILIES {
             assert!(!f.variants().is_empty(), "{} has no variant", f.name());
             for v in f.variants() {
@@ -488,7 +490,7 @@ mod tests {
     }
 
     #[test]
-    fn eighty_three_hub_ids_resolve_to_their_family() {
+    fn eighty_four_hub_ids_resolve_to_their_family() {
         let mut n = 0;
         for (f, v) in registered() {
             for id in v.hub_ids {
@@ -497,7 +499,7 @@ mod tests {
                 assert_eq!(r.family.name(), f.name(), "{id}");
             }
         }
-        assert_eq!(n, 83);
+        assert_eq!(n, 84);
     }
 
     #[test]
