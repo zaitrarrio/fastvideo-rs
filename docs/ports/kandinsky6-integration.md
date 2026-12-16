@@ -37,6 +37,11 @@ Port spec: [kandinsky6.md](kandinsky6.md).
   `lab/cells/oracle-kandinsky6-lite-distill.toml` — honest pending
   gaps, no measured numbers.
 - `scripts/gpu/kandinsky6-verify.sh` — GKE job script (below).
+- `scripts/gpu/kandinsky6-oracle.py` + `docs/ports/kandinsky6-oracle.md`
+  — Diffusers oracle (injected identical latents/tail; first-step
+  velocity + final latent + decoded frame/audio metrics, decode-
+  isolation arms) and the softness/I2VA audit. Pipeline dump/inject
+  hooks ride `FASTVIDEO_DUMP_DIR` / `FASTVIDEO_INJECT_DIR`.
 
 ## Minimal additive registry touches already made (compile-required)
 
@@ -208,10 +213,10 @@ of weights + configs/tokenizers + `assets/i2va_input.jpg`) to
 2. T2VA + I2VA real-weight generation at 480x864x121, 10 steps,
    guidance 1.0; ffprobe (121 frames, 24 fps, 44.1 kHz audio),
    viewed frames, audio-sync (stream duration delta ≤ 1 frame).
-3. Oracle parity vs Diffusers (same prompt/seed; note RNG differs —
-   inject latents for bit-level comparison), pi-Flow step parity,
-   and the norm-eps / padding-trim / audio-weight-normalization
-   check items named in docs/ports/kandinsky6.md.
+3. Oracle parity vs Diffusers per docs/ports/kandinsky6-oracle.md
+   (injected latents/tail, gated velocity/final-latent/frame
+   metrics; the verify image has no torch, so the oracle job
+   installs its Python stack in-job).
 4. Gold measurements: load/denoise/decode timings, peak VRAM,
    p50 latency on RTX PRO 6000; fill gold gaps from those runs only.
 5. Audio VAE provenance tensor comparison (above) + license decision

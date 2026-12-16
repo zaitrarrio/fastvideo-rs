@@ -14,6 +14,16 @@
 //! License: the audio VAE/vocoder weights' provenance is unresolved
 //! and treated as CC BY-NC 4.0 — no commercial-serving claim
 //! (docs/ports/kandinsky6-integration.md).
+//!
+//! Oracle parity (`docs/ports/kandinsky6-oracle.md`): with
+//! `FASTVIDEO_DUMP_DIR` set, the text conditioning, reference tail,
+//! initial latents, first-step velocities and final latents are dumped
+//! as `k6_*` raw-f32 tensors; with `FASTVIDEO_INJECT_DIR` set, the
+//! initial latents / reference tail (and, unless
+//! `FASTVIDEO_INJECT_TEXT=0`, the text conditioning) are read back from
+//! a reference run's dumps instead of the RNG / VAE encode, so the
+//! Diffusers oracle and this pipeline denoise from identical inputs
+//! (torch's Philox draws are not reproduced).
 
 use std::path::{Path, PathBuf};
 
@@ -148,8 +158,28 @@ impl Kandinsky6Pipeline {
         let mut rng = rand::rngs::StdRng::seed_from_u64(request.seed);
 
         // 1. Text conditioning (Qwen streamed layer-by-layer, then dropped).
-        let cond =
+        let mut cond =
             text::encode_prompt(&self.root, &request.prompt).map_err(|e| msg(e.to_string()))?;
+        // Oracle: dump ours before any injection (text-encoder parity),
+        // then optionally take the reference's conditioning. The padding
+        // mask stays ours: same prompt + tokenizer, so it is identical.
+        crate::rt::dump::tensor("k6_text_hidden", &cond.qwen).map_err(|e| msg(e.to_string()))?;
+        crate::rt::dump::tensor("k6_pooled", &cond.clip_pooled).map_err(|e| msg(e.to_string()))?;
+        if crate::rt::inject::text_enabled() {
+            if let Some(v) =
+                crate::rt::inject::load_numel("k6_text_hidden", cond.qwen.shape.iter().product())
+                    .map_err(|e| msg(e.to_string()))?
+            {
+                cond.qwen = CudaTensor::from_vec(v, cond.qwen.shape.clone())?.to_device()?;
+            }
+            if let Some(v) =
+                crate::rt::inject::load_numel("k6_pooled", cond.clip_pooled.shape.iter().product())
+                    .map_err(|e| msg(e.to_string()))?
+            {
+                cond.clip_pooled =
+                    CudaTensor::from_vec(v, cond.clip_pooled.shape.clone())?.to_device()?;
+            }
+        }
         crate::rt::log::info(format_args!(
             "kandinsky6: text conditioning done (qwen {:?}, clip {:?}); \
              latents {lf}x{lh}x{lw}x{channels}, audio {}x{}",
@@ -159,8 +189,17 @@ impl Kandinsky6Pipeline {
         // 2. I2VA reference frame: VAE-encode (posterior sample, drawn
         //    before the latent noise as upstream's generator order),
         //    scaled by the VAE scaling factor, channel-last tail.
-        let reference_tail: Option<Vec<f32>> = match &request.image_path {
-            Some(path) => {
+        // Oracle: an injected reference tail replaces the VAE encode
+        // (and its posterior-sample RNG draw) wholesale.
+        let injected_tail = if request.image_path.is_some() {
+            crate::rt::inject::load_numel("k6_reference_tail", lh * lw * channels)
+                .map_err(|e| msg(e.to_string()))?
+        } else {
+            None
+        };
+        let reference_tail: Option<Vec<f32>> = match (&request.image_path, injected_tail) {
+            (_, Some(tail)) => Some(tail),
+            (Some(path), None) => {
                 let pixels = load_reference_image(path, request.height, request.width)?;
                 let vae_map =
                     WeightMap::open(&self.root.join("vae")).map_err(|e| msg(e.to_string()))?;
@@ -186,23 +225,55 @@ impl Kandinsky6Pipeline {
                 }
                 Some(tail)
             }
-            None => None,
+            (None, None) => None,
         };
+        if let Some(tail) = &reference_tail {
+            crate::rt::dump::host("k6_reference_tail", &[lh, lw, channels], tail)
+                .map_err(|e| msg(e.to_string()))?;
+        }
 
         // 3. Initial latents (unit normal; pi-Flow sigma_0 = 1). The
         //    tail frame is part of the stepped sample upstream and is
         //    reset to the clean reference before every DiT call.
         let dit_frames = geometry.dit_latent_frames;
-        let mut video_latents: Vec<f32> = (0..dit_frames * lh * lw * channels)
-            .map(|_| StandardNormal.sample(&mut rng))
-            .collect();
+        let mut video_latents: Vec<f32> = match crate::rt::inject::load_numel(
+            "k6_video_step00_in",
+            dit_frames * lh * lw * channels,
+        )
+        .map_err(|e| msg(e.to_string()))?
+        {
+            Some(v) => v,
+            None => (0..dit_frames * lh * lw * channels)
+                .map(|_| StandardNormal.sample(&mut rng))
+                .collect(),
+        };
         if let Some(tail) = &reference_tail {
             let frame = lh * lw * channels;
             video_latents[lf * frame..].copy_from_slice(tail);
         }
-        let mut audio_latents: Vec<f32> = (0..geometry.audio_length * cfg.in_audio_dim)
-            .map(|_| StandardNormal.sample(&mut rng))
-            .collect();
+        let mut audio_latents: Vec<f32> = match crate::rt::inject::load_numel(
+            "k6_audio_step00_in",
+            geometry.audio_length * cfg.in_audio_dim,
+        )
+        .map_err(|e| msg(e.to_string()))?
+        {
+            Some(v) => v,
+            None => (0..geometry.audio_length * cfg.in_audio_dim)
+                .map(|_| StandardNormal.sample(&mut rng))
+                .collect(),
+        };
+        crate::rt::dump::host(
+            "k6_video_step00_in",
+            &[dit_frames, lh, lw, channels],
+            &video_latents,
+        )
+        .map_err(|e| msg(e.to_string()))?;
+        crate::rt::dump::host(
+            "k6_audio_step00_in",
+            &[geometry.audio_length, cfg.in_audio_dim],
+            &audio_latents,
+        )
+        .map_err(|e| msg(e.to_string()))?;
 
         // 4. Denoise.
         let dit_map =
@@ -257,6 +328,12 @@ impl Kandinsky6Pipeline {
                     visual_token_type_ids: Some(&token_type_ids),
                 })
                 .map_err(|e| msg(e.to_string()))?;
+            if step == 0 {
+                crate::rt::dump::tensor("k6_video_step00_velocity", &video_pred)
+                    .map_err(|e| msg(e.to_string()))?;
+                crate::rt::dump::tensor("k6_audio_step00_velocity", &audio_pred)
+                    .map_err(|e| msg(e.to_string()))?;
+            }
             let (next_video, next_audio) = piflow_step_pair(
                 &mut video_sched,
                 &mut audio_sched,
@@ -271,6 +348,18 @@ impl Kandinsky6Pipeline {
             audio_latents = next_audio;
         }
         drop(dit);
+        crate::rt::dump::host(
+            "k6_video_final",
+            &[lf, lh, lw, channels],
+            &video_latents[..lf * lh * lw * channels],
+        )
+        .map_err(|e| msg(e.to_string()))?;
+        crate::rt::dump::host(
+            "k6_audio_final",
+            &[geometry.audio_length, cfg.in_audio_dim],
+            &audio_latents,
+        )
+        .map_err(|e| msg(e.to_string()))?;
         crate::rt::log::info(format_args!("kandinsky6: denoise done; VAE decode"));
 
         // 5. Decode video (drop the tail frame first).
@@ -356,22 +445,34 @@ fn pixels_by_frame(pixels: &CudaTensor, tf: usize, hf: usize, wf: usize) -> Resu
         .permute(&[1, 0, 2, 3])?)
 }
 
+/// Diffusers `ImageProcessor._resize_and_crop` geometry: resize so the
+/// image covers `width x height` (the short side lands exactly on the
+/// canvas, the long side is integer-floored), then center-crop.
+/// Returns `(resized_w, resized_h, crop_x, crop_y)`.
+fn resize_crop_geometry(iw: u32, ih: u32, width: u32, height: u32) -> (u32, u32, u32, u32) {
+    // ratio = width/height vs src_ratio = iw/ih, compared exactly.
+    let (rw, rh) = if u64::from(width) * u64::from(ih) > u64::from(iw) * u64::from(height) {
+        (width, ih * width / iw)
+    } else {
+        (iw * height / ih, height)
+    };
+    let (rw, rh) = (rw.max(width), rh.max(height));
+    (rw, rh, (rw - width) / 2, (rh - height) / 2)
+}
+
 /// Load a reference image, resize-to-cover + center-crop to
 /// `height x width` (Diffusers `VideoProcessor.preprocess` with
-/// `resize_mode="crop"`), normalize to [-1, 1], as `[1,3,1,H,W]`.
+/// `resize_mode="crop"`: PIL Lanczos resampling, the processor's
+/// default `resample="lanczos"`), normalize to [-1, 1], as
+/// `[1,3,1,H,W]`. Triangle/bilinear here softened the conditioning
+/// frame relative to upstream — an I2VA quality deviation.
 fn load_reference_image(path: &Path, height: usize, width: usize) -> Result<CudaTensor> {
     let img = image::open(path)
         .map_err(|e| msg(format!("k6 i2va: {}: {e}", path.display())))?
         .to_rgb8();
-    let (iw, ih) = (img.width() as f64, img.height() as f64);
-    let scale = (width as f64 / iw).max(height as f64 / ih);
-    let (rw, rh) = (
-        (iw * scale).round().max(width as f64) as u32,
-        (ih * scale).round().max(height as f64) as u32,
-    );
-    let resized = image::imageops::resize(&img, rw, rh, image::imageops::FilterType::Triangle);
-    let x0 = (rw - width as u32) / 2;
-    let y0 = (rh - height as u32) / 2;
+    let (rw, rh, x0, y0) =
+        resize_crop_geometry(img.width(), img.height(), width as u32, height as u32);
+    let resized = image::imageops::resize(&img, rw, rh, image::imageops::FilterType::Lanczos3);
     let cropped =
         image::imageops::crop_imm(&resized, x0, y0, width as u32, height as u32).to_image();
     let mut data = vec![0f32; 3 * height * width];
@@ -453,6 +554,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn resize_crop_geometry_matches_upstream() {
+        // Canvas 864x480 (ratio 1.8). Square source: height lands on
+        // canvas, width = 1024*480/1024 = 480 < 864, so the other
+        // branch: width on canvas, height = 1024*864/1024 = 864.
+        assert_eq!(
+            resize_crop_geometry(1024, 1024, 864, 480),
+            (864, 864, 0, 192)
+        );
+        // Wide source 1920x800 (ratio 2.4 > 1.8): height on canvas,
+        // width floored 1920*480/800 = 1152, crop x = 144.
+        assert_eq!(
+            resize_crop_geometry(1920, 800, 864, 480),
+            (1152, 480, 144, 0)
+        );
+        // Exact canvas aspect: identity.
+        assert_eq!(resize_crop_geometry(1728, 960, 864, 480), (864, 480, 0, 0));
+        // Floor, not round: 1000x333 -> height branch? 864*333=287712
+        // vs 1000*480=480000, so width = 1000*480/333 = 1441 (floor).
+        assert_eq!(
+            resize_crop_geometry(1000, 333, 864, 480),
+            (1441, 480, 288, 0)
+        );
     }
 
     #[test]
