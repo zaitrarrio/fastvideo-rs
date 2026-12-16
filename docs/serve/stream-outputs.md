@@ -164,9 +164,20 @@ Configuration (`[outputs.cloudflare]`, environment wins):
 
 Per stream: `POST /accounts/{id}/stream/live_inputs` `{"meta": {"name":
 "fv-<stream id>"}, "recording": {"mode": …}}` before the 201 (a refusal is a
-500 that names the missing permission, and the engine session is released);
+500, and the engine session is released);
 publish to the input's WebRTC, RTMPS (`url` + `streamKey`) or SRT (`url`,
 `streamId`, `passphrase`) ingest; on stop, release it per `on_stop`.
+
+A refused token (401 / 403 / `10000 Authentication error`, which the
+Stream API answers for every cause) is checked with Cloudflare's
+`GET /user/tokens/verify`, then `/accounts/{id}/tokens/verify` for an
+account-owned token, and the 500 says which cause it is: the token is
+`expired` / `disabled`; it is refused from this host's address (Client IP
+Address Filtering: every new pod has another address, so the token works
+on one pod and fails after a restart); it is refused outright (deleted or
+rolled); or it is `active`, so it lacks **Account > Stream > Edit** or
+Stream is not enabled. With no verify answer the message names all of
+them. Codes and messages only, never the token.
 
 Cost (Cloudflare pricing page, 2026-10): ingest and encoding are free;
 delivery is $1 per 1,000 minutes viewed (WebRTC delivery billed from

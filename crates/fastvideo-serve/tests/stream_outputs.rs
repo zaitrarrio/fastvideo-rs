@@ -16,7 +16,7 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use fastvideo_serve::config::{Config, JobBackend};
 use fastvideo_serve::{App, Overrides};
@@ -44,6 +44,11 @@ struct CfSeen {
     disables: Vec<(String, Value)>,
     /// Answer every create with this status and Cloudflare error.
     fail: Option<(u16, u32, String)>,
+    /// `tokens/verify` (user and account): this status and body; `None`
+    /// is a bare 404, as before the verify routes existed.
+    verify: Option<(u16, Value)>,
+    /// Paths `tokens/verify` was called on, with the bearer each carried.
+    verifies: Vec<(String, Option<String>)>,
 }
 
 #[derive(Clone)]
@@ -110,6 +115,16 @@ async fn cf_delete(
         .deletes
         .push((uid, hdr(&h, "authorization")));
     Json(json!({"success": true, "errors": [], "messages": [], "result": null}))
+}
+
+async fn cf_verify(State(cf): State<Cf>, uri: axum::http::Uri, h: HeaderMap) -> Response {
+    let mut seen = cf.seen.lock().unwrap();
+    seen.verifies
+        .push((uri.path().to_owned(), hdr(&h, "authorization")));
+    match seen.verify.clone() {
+        Some((status, body)) => (StatusCode::from_u16(status).unwrap(), Json(body)).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 // ---- WHIP endpoint (the "Cloudflare WebRTC ingest") -----------------------------
@@ -217,6 +232,8 @@ async fn fake_cloudflare() -> (String, Arc<Mutex<CfSeen>>, Arc<Mutex<Rx>>) {
             "/client/v4/accounts/{acct}/stream/live_inputs/{uid}",
             delete(cf_delete).put(cf_put),
         )
+        .route("/client/v4/user/tokens/verify", get(cf_verify))
+        .route("/client/v4/accounts/{acct}/tokens/verify", get(cf_verify))
         .with_state(Cf {
             seen: seen.clone(),
             whip_base: format!("{base}/ingest"),
@@ -550,6 +567,66 @@ async fn refusals_and_cloudflare_errors() {
         "{text}"
     );
     assert_clean(&text);
+
+    // The refusal is explained by Cloudflare's tokens/verify: an expired
+    // token, one filtered to other client IPs, an active one (so the
+    // permission), each named; the token never in the answer.
+    let refused = |code: u32, msg: &str| json!({"success": false, "errors": [{"code": code, "message": msg}], "messages": [], "result": null});
+    let cases = [
+        (
+            (200, json!({"success": true, "errors": [], "messages": [], "result": {"id": "t1", "status": "expired"}})),
+            "the token is expired",
+        ),
+        (
+            (403, refused(9109, "Cannot use the access token from location: 203.0.113.7")),
+            "Client IP Address Filtering",
+        ),
+        (
+            (200, json!({"success": true, "errors": [], "messages": [], "result": {"id": "t1", "status": "active"}})),
+            "the token is active, so it lacks the Account > Stream > Edit permission on account acct123",
+        ),
+        (
+            (401, refused(1000, "Invalid API Token")),
+            "refuses the token itself (tokens/verify: 1000 Invalid API Token)",
+        ),
+    ];
+    for (verify, want) in cases {
+        seen.lock().unwrap().verify = Some(verify);
+        let (s, text) = call(
+            &a.router,
+            "POST",
+            "/fv/v1/streams",
+            Some(json!({"model": "fake-sfwan", "prompt": "p"})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{text}");
+        assert!(
+            text.contains("10000 Authentication error") && text.contains(want),
+            "{want}: {text}"
+        );
+        assert_clean(&text);
+    }
+    {
+        let seen = seen.lock().unwrap();
+        assert!(
+            seen.verifies
+                .iter()
+                .any(|(p, _)| p == "/client/v4/user/tokens/verify"),
+            "{:?}",
+            seen.verifies
+        );
+        // A user token that verifies stops there; a refused one is tried
+        // as an account-owned token too.
+        assert!(seen
+            .verifies
+            .iter()
+            .any(|(p, _)| p == "/client/v4/accounts/acct123/tokens/verify"));
+        assert!(seen
+            .verifies
+            .iter()
+            .all(|(_, auth)| auth.as_deref() == Some(&format!("Bearer {CF_TOKEN}")[..])));
+    }
+    seen.lock().unwrap().verify = None;
     seen.lock().unwrap().fail = None;
     // The executor is free again: the next stream starts.
     let (s, text) = call(
