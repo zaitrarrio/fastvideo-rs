@@ -128,21 +128,21 @@ pub fn diffusers_keys(k: &str) -> Vec<(String, Part)> {
 
 /// Rows of `bytes` (`rows` of them) for `part`.
 fn part_bytes(bytes: &[u8], rows: usize, part: Part) -> Result<Vec<u8>> {
-    if rows == 0 || bytes.len() % rows != 0 {
+    if rows == 0 || !bytes.len().is_multiple_of(rows) {
         return Err(msg(format!("{} bytes over {rows} rows", bytes.len())));
     }
     let per = bytes.len() / rows;
     Ok(match part {
         Part::Whole => bytes.to_vec(),
         Part::Third(i) => {
-            if rows % 3 != 0 {
+            if !rows.is_multiple_of(3) {
                 return Err(msg(format!("{rows} rows are not three parts")));
             }
             let n = rows / 3;
             bytes[i * n * per..(i + 1) * n * per].to_vec()
         }
         Part::SwapHalves => {
-            if rows % 2 != 0 {
+            if !rows.is_multiple_of(2) {
                 return Err(msg(format!("{rows} rows are not two halves")));
             }
             let h = rows / 2;

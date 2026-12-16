@@ -86,8 +86,8 @@ fn head_matches_the_reference() {
     let n = t * 4 * h * w;
     let s = cfg.globals();
     let mut tok = 0;
-    for (b, pair) in bounds.chunks_exact(2).enumerate() {
-        let (r0, r1) = (pair[0] as usize, pair[1] as usize);
+    for (b, &[r0, r1]) in bounds.as_chunks::<2>().0.iter().enumerate() {
+        let (r0, r1) = (r0 as usize, r1 as usize);
         let nt = r1 - r0 - s;
         let e = max_abs(&x[tok * d..(tok + nt) * d], &exp[r0 * d..(r0 + nt) * d]);
         assert!(e < 1e-5, "block {b} tokens {e}");

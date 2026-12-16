@@ -16,7 +16,7 @@ const H4: [[f32; 4]; 4] = [
 
 /// Whether `n` is a power of 4 of at least 4 (a ConvRot group).
 pub fn is_group(n: usize) -> bool {
-    n >= 4 && n.is_power_of_two() && n.trailing_zeros() % 2 == 0
+    n >= 4 && n.is_power_of_two() && n.trailing_zeros().is_multiple_of(2)
 }
 
 /// The dense `[n, n]` Hadamard (tests).
@@ -49,7 +49,7 @@ pub fn rotate_row(row: &mut [f32], group: usize) {
         let mut stride = 1;
         while stride < group {
             for base in 0..group {
-                if (base / stride) % 4 != 0 {
+                if !(base / stride).is_multiple_of(4) {
                     continue;
                 }
                 let x = [
@@ -89,7 +89,7 @@ pub fn dequantize(
         )));
     }
     if let Some(g) = rotation {
-        if !is_group(g) || cols % g != 0 {
+        if !is_group(g) || !cols.is_multiple_of(g) {
             return Err(msg(format!(
                 "ConvRot group {g} must be a power of 4 dividing {cols} columns"
             )));

@@ -261,7 +261,7 @@ impl DwdHead {
         let shape = map
             .shape("dwd_norm_out.linear.weight")
             .ok_or_else(|| msg("adapter has no dwd_norm_out.linear.weight"))?;
-        if shape.len() != 2 || shape[0] % 2 != 0 {
+        if shape.len() != 2 || !shape[0].is_multiple_of(2) {
             return Err(msg(format!(
                 "dwd_norm_out.linear.weight is {shape:?}, expected [2·hidden, t_dim]"
             )));
