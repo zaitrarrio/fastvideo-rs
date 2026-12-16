@@ -1799,7 +1799,7 @@ async fn openai_sweep(s: &Sweep) {
         };
         let (t2v, plain): (&str, Vec<(&str, Value)>) = if caps.supports(Task::T2V) {
             ("t2v", vec![])
-        } else if h3 {
+        } else if h3 && caps.supports(Task::Ref2V) {
             (
                 "ref2v",
                 vec![
@@ -1808,7 +1808,9 @@ async fn openai_sweep(s: &Sweep) {
                 ],
             )
         } else {
-            continue; // LTX reference-to-video is not on this API (`task` is H3-only)
+            // LTX reference-to-video is not on this API (`task` is H3-only),
+            // nor is H3 regeneration (a draft video; native API only).
+            continue;
         };
         let base = json!({"model": name, "prompt": "a fox runs", "seconds": "5"});
         for &se in &caps.canvas.short_edges {
