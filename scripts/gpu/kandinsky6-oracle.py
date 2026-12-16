@@ -16,7 +16,7 @@ docs/ports/kandinsky6-oracle.md. Two subcommands:
             final latents; decodes frames + audio; and, when
             --ours-dir is given, also decodes OURS' final latents
             with the upstream VAE/audio stack (isolates decode:
-            chunked GroupNorm, audio gain) into
+            VAE decode context, audio gain) into
             frames-upstream-decode/ + audio-upstream-decode.wav.
 
   compare   Tensor + frame + audio metrics between an ours dump dir
@@ -314,13 +314,17 @@ def frame_metrics(ours, upstream):
     mse = ((ours - upstream) ** 2).reshape(n, -1).mean(axis=1)
     psnr = 10 * np.log10(255.0**2 / np.maximum(mse, 1e-12))
     sharp_o, sharp_u = sharpness(ours), sharpness(upstream)
-    # Temporal seam check: per-frame mean luma steps at chunk
-    # boundaries (ours chunk=2 latent frames = 8 pixel frames, first
-    # chunk 1 latent = frame 0 alone: boundaries at 1, 9, 17, ...).
+    # Temporal seam checks: per-frame mean luma steps at decode
+    # boundaries. Streaming chunk=2 arm: 8 pixel frames per chunk,
+    # first chunk frame 0 alone, boundaries at 1, 9, 17, .... Tiled
+    # default (and upstream): appends of 13 then 12, boundaries at
+    # 13, 25, 37, ... with blend_t over the 4 frames after each.
     luma = ours.mean(axis=(1, 2, 3))
     steps = np.abs(np.diff(luma))
     boundary = [i for i in range(1, n) if (i - 1) % 8 == 0]
     interior = [i for i in range(1, n) if (i - 1) % 8 != 0]
+    tile_boundary = [i for i in range(13, n) if (i - 13) % 12 == 0]
+    tile_interior = [i for i in range(1, n) if i not in tile_boundary]
     return {
         "frames": n,
         "psnr_db_mean": float(psnr.mean()), "psnr_db_min": float(psnr.min()),
@@ -332,6 +336,8 @@ def frame_metrics(ours, upstream):
         "sharpness_ratio": float(sharp_o.mean() / sharp_u.mean()) if sharp_u.mean() else float("nan"),
         "luma_step_boundary_mean": float(steps[[i - 1 for i in boundary]].mean()) if boundary else None,
         "luma_step_interior_mean": float(steps[[i - 1 for i in interior]].mean()) if interior else None,
+        "luma_step_tile_boundary_mean": float(steps[[i - 1 for i in tile_boundary]].mean()) if tile_boundary else None,
+        "luma_step_tile_interior_mean": float(steps[[i - 1 for i in tile_interior]].mean()) if tile_interior else None,
     }
 
 
@@ -355,7 +361,7 @@ def audio_metrics(ours_path, upstream_path):
 
 # Gates: bf16 upstream vs f32 ours. Velocity is the tightest (one
 # forward); pi-Flow integration amplifies, so final latent is looser;
-# frames add VAE decode (chunked GN) on top.
+# frames add VAE decode (tile-matched context) on top.
 GATES = {
     "k6_text_hidden": {"rel_l2": 0.05, "cos": 0.995},
     "k6_pooled": {"rel_l2": 0.02, "cos": 0.999},

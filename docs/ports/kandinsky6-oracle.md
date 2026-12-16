@@ -67,7 +67,7 @@ exits nonzero on a gated failure.
 | `k6_audio_step00_velocity` | rel L2 ≤ 0.03, cos ≥ 0.998 | audio stream + cross-modal |
 | `k6_video_final` / `k6_audio_final` | rel L2 ≤ 0.10, cos ≥ 0.99 | pi-Flow integration over 10 steps |
 | decoded frames | PSNR ≥ 20 dB mean; sharpness ratio reported | VAE decode on top of latent drift |
-| frames vs upstream-decode-of-ours | reported (PSNR, sharpness, luma-step at chunk boundaries) | chunked-decode GroupNorm seams |
+| frames vs upstream-decode-of-ours | reported (PSNR, sharpness, luma-step at tile boundaries) | VAE decode context (now tile-matched; residual is dtype/weights) |
 | audio wav | reported (RMS dB, peak, corr, RMS ratio) | audio gain |
 | audio vs upstream-decode-of-ours | reported | audio VAE/vocoder gain alone |
 | reference tail vs upstream posterior mean/std | reported | encode-sample noise in I2VA conditioning |
@@ -75,12 +75,16 @@ exits nonzero on a gated failure.
 Decision tree: text fails → conditioning; text ok + step-0 velocity
 fails → DiT forward; velocity ok + final fails → pi-Flow step;
 final ok + frames fail but decode-isolation clean → latent drift is
-the softness; decode-isolation dirty → VAE chunking; audio latent
+the softness; decode-isolation dirty → VAE decode (weights/dtype,
+context now tile-matched); audio latent
 ok + wav quiet but decode-isolation loud → our audio decode gain.
 
-Extra arm in the job: ours T2VA again with `FASTVIDEO_VAE_CHUNK=8`
-(same seed) — frame metrics vs chunk=2 and vs upstream decode
-price the chunked-GroupNorm deviation directly.
+Extra arms in the job: ours T2VA again with `FASTVIDEO_VAE_CHUNK=2`
+(reproduces the phase-6 streaming decode) and `FASTVIDEO_VAE_CHUNK=8`
+(same seed) — frame metrics vs the tiled default and vs upstream
+decode price the streaming-chunk deviation directly. The default
+(no env var) is now the upstream temporal-tile decode, so the
+chunk=2 arm is what isolates the phase-6 suspect.
 
 ## Softness / I2VA-degrade audit (host, vs Diffusers 0.43.0)
 
@@ -97,22 +101,44 @@ real deviation, oracle arm decides; **CLEAR** = matches upstream.
    `crates/fastvideo-cudarc/src/kandinsky6/pipeline.rs:452`
    `resize_crop_geometry`, host-tested).
 
-2. **VAE decode chunk seams / GroupNorm — OPEN, prime softness
-   suspect.** Decode is temporally chunked at
-   `FASTVIDEO_VAE_CHUNK` default 2 latent frames
-   (`crates/fastvideo-cudarc/src/kandinsky5/vae.rs:799-800`):
-   causal convs and mid-attention are exact across chunks, but
-   GroupNorm statistics are per chunk
-   (`kandinsky5/vae.rs:14`), while upstream decodes the full clip
-   in one pass (tiling off by default,
-   autoencoder_kl_hunyuan_video.py `use_tiling=False`). Per-chunk
-   GN re-normalizes contrast every 8 pixel frames (first chunk:
-   frame 0 alone) — washed/grainy frames and boundary luma steps
-   are the expected signature. Not blindly "fixed" by raising the
-   default: chunk 8 quadruples late-stage tensor memory (128ch x
-   32f x 480x864 f32 ≈ 6.8 GB per tensor) and other lanes share
-   this VAE. The oracle's decode-isolation + chunk=8 arm measures
-   it; then set the default from evidence.
+2. **VAE decode context — FIXED (audit premise corrected).** The
+   phase-6 decode streamed latent chunks of 2 (frame 0 alone):
+   causal convs and mid-attention exact across chunks, GroupNorm
+   statistics per chunk. The earlier audit called this the prime
+   softness suspect on the premise that upstream decodes the full
+   clip in one pass (`use_tiling=False`). That premise is wrong:
+   `AutoencoderKLHunyuanVideo` hardcodes
+   `use_framewise_decoding = True` (autoencoder_kl_hunyuan_video.py,
+   Diffusers 0.43.0), so `_decode` routes any clip over
+   16/4 = 4 latent frames to `_temporal_tiled_decode` regardless of
+   spatial tiling, and the Kandinsky 6 pipeline never disables it.
+   Upstream default decode is therefore overlapping tiles of
+   5 latent frames at stride 3, each tile fresh — per-tile
+   GroupNorm, replicate causal-conv padding reset, mid-attention
+   confined to the tile, first-frame upsample treatment per tile —
+   with the first pixel frame of later tiles dropped, 4-frame
+   `blend_t`, appends of 13 then 12, trimmed to 121. Ours differed
+   in every one of those contexts (GN every 8 pixel frames vs
+   17-frame tiles, attention over the full history vs 5 latent
+   frames, exact conv history vs replicate reset, no blend), so
+   decode-isolation could never have come back clean and the
+   deviation from the validated upstream output was real, whatever
+   its share of the grain/softness. Decode now reproduces the
+   upstream tile layout by default (`kandinsky5/vae.rs`
+   `decode_tiled`/`tile_plan`/`blend_t`, host-tested against the
+   manual composition and against both streaming and full-clip
+   contexts on patterned weights). `FASTVIDEO_VAE_CHUNK=<n>` keeps
+   the streaming path as the lower-memory A/B arm (chunk 2 peak
+   late-stage tensor 256ch x 8f x 480x864 f32 = 3.4 GB vs tile
+   256 x 17 = 7.2 GB; tiles also recompute the overlap, ~1.6x
+   decode passes), and streaming remains the fallback when a tile's
+   peak stage exceeds 2^31 elements. Whether tile-matching fixes
+   the viewed grain/softness is the oracle's call: decode-isolation
+   should now differ only by dtype (bf16 vs f32) and weights, and
+   the chunk=2 arm prices the phase-6 context directly. Note the
+   shared-VAE blast radius: Kandinsky 5 decode takes the same
+   default (its upstream is the same Diffusers class), with the
+   same env escape hatch.
 
 3. **VAE decode scale — CLEAR.** Ours divides by
    `scaling_factor` 0.476986 before decode
@@ -185,14 +211,19 @@ Cookbook scratch `job-kandinsky6-oracle.yaml` (verify-job pattern:
 weights sync GCS FUSE → local emptyDir, serial 1x PRO 6000,
 artifacts to `runs/kandinsky6/oracle/`):
 
-1. Ours T2VA + I2VA with `FASTVIDEO_DUMP_DIR` (seed 1024).
-2. Ours T2VA chunk arm `FASTVIDEO_VAE_CHUNK=8`.
+1. Ours T2VA + I2VA with `FASTVIDEO_DUMP_DIR` (seed 1024), default
+   tiled VAE decode (no `FASTVIDEO_VAE_CHUNK` in the environment).
+2. Ours T2VA streaming arms `FASTVIDEO_VAE_CHUNK=2` (phase-6
+   context) and `FASTVIDEO_VAE_CHUNK=8`.
 3. In-job Python stack: torch (cu128) + diffusers==0.43.0 +
    transformers + accelerate (the lane image has none).
 4. Upstream T2VA + I2VA injected from ours' dumps, with
    decode-isolation arms.
 5. `compare` both; metrics + frames + wavs to artifacts.
 
-Needs an image rebuilt at the tip carrying the dump/inject hooks
-and the Lanczos fix; the YAML image tag is a placeholder for the
-coordinator's build-lane step. No pushes/PRs/spend from this lane.
+Needs an image rebuilt at the tip carrying the dump/inject hooks,
+the Lanczos fix and the tiled-decode default; the YAML image tag is
+a placeholder for the coordinator's build-lane step. Watch peak
+VRAM on the tiled default (7.2 GB peak stage tensor vs 3.4 GB
+streaming chunk 2, plus overlap recompute in decode time). No
+pushes/PRs/spend from this lane.

@@ -3,18 +3,34 @@
 //! Diffusers `AutoencoderKLHunyuanVideo`: GroupNorm ResNets, nearest causal
 //! upsample, mid-block causal attention. Spec: docs/ports/kandinsky5.md.
 //!
-//! Decode is temporally chunked when the full clip's late-stage tensors
-//! would be huge (Kandinsky 6 at 121 frames 480x864: the 256-ch upsample
-//! output alone is `[256, 121, 480, 864]` f32 = 51 GB, and the mid-block
-//! attention sequence is 31*60*108 = 200,880, so a materialized causal
-//! mask / score matrix is 200,880^2 f32 = 161 GB — the GKE OOM this
-//! chunking fixes). Chunking is exact for the causal convs (each keeps
-//! its last `pad_t` input frames, Wan-VAE feat-cache style) and for the
-//! mid-block attention (queries attend the cached K/V history plus their
-//! own frame prefix, never a `[S, S]` mask); only GroupNorm statistics
-//! are per chunk, as in Wan's chunked decode and Diffusers tiling.
-//! Latent frame 0 is its own pass so the temporal upsamplers skip
-//! doubling it (4n+1 output frames, not 4n).
+//! Decode follows Diffusers' default semantics, which are NOT a
+//! full-clip pass: `AutoencoderKLHunyuanVideo` hardcodes
+//! `use_framewise_decoding = True`, so any clip longer than
+//! `tile_sample_min_num_frames / temporal_compression` (16/4 = 4 latent
+//! frames) goes through `_temporal_tiled_decode` — overlapping tiles of
+//! 5 latent frames at stride 3, each tile decoded fresh (GroupNorm
+//! statistics, causal-conv replicate padding, mid-block attention and
+//! the first-frame upsample treatment are all per tile), the first
+//! pixel frame of later tiles dropped, 4-frame `blend_t` overlap, then
+//! trim to 4n+1. The Kandinsky 6 pipeline does not disable this, so
+//! matching it is what makes the oracle decode-isolation arm a
+//! like-for-like comparison. (An earlier audit claimed upstream decodes
+//! the full clip in one pass; that was wrong — spatial tiling is
+//! opt-in, temporal framewise decoding is not.)
+//!
+//! Setting `FASTVIDEO_VAE_CHUNK` selects the streaming alternative
+//! instead: latent frame 0 alone, then that many frames per pass, exact
+//! for the causal convs (each keeps its last `pad_t` input frames,
+//! Wan-VAE feat-cache style) and for the mid-block attention (queries
+//! attend the cached K/V history plus their own frame prefix, never a
+//! `[S, S]` mask), with GroupNorm statistics per chunk. That is the
+//! lower-memory path (Kandinsky 6 chunk 2 peaks at a 256-ch x 8-frame
+//! late-stage tensor, 3.4 GB f32, vs 7.2 GB for a 17-frame tile) and
+//! the A/B arm against the tiled default; it is also the fallback when
+//! a tile's peak stage would exceed the memory cap below. Either way
+//! the full clip is never materialized (256-ch x 121 frames at 480x864
+//! is 51 GB f32, and a materialized causal attention mask at sequence
+//! 31*60*108 = 200,880 would be 161 GB — the original GKE OOM).
 
 use crate::rt::nn;
 use crate::rt::ops::PadMode;
@@ -104,6 +120,89 @@ pub fn latent_frames(pixel_frames: usize, temporal_compression: usize) -> usize 
 
 pub fn latent_hw(pixel: usize, spatial_compression: usize) -> usize {
     pixel.div_ceil(spatial_compression)
+}
+
+/// Diffusers `AutoencoderKLHunyuanVideo` temporal-tile defaults, in
+/// pixel frames: tiles span `tile_sample_min_num_frames` (16) at stride
+/// `tile_sample_stride_num_frames` (12), so at temporal compression 4 a
+/// tile is 16/4 + 1 = 5 latent frames, stride 3, blend 4 pixel frames.
+const TILE_SAMPLE_MIN_FRAMES: usize = 16;
+const TILE_SAMPLE_STRIDE_FRAMES: usize = 12;
+/// Cap on a tile's peak-stage element count (2^31 f32 = 8 GiB for one
+/// tensor). Kandinsky 6 (256 ch x 17 f x 480x864 = 1.80e9) and
+/// Kandinsky 5 (256 x 17 x 640x640 = 1.78e9) fit; larger frames fall
+/// back to streaming chunks rather than risking the OOM tiling avoids.
+const TILE_PEAK_ELEMS_CAP: usize = 1 << 31;
+
+/// One temporal tile: latent `start..start + len`, contributing the
+/// first `append` pixel frames of its (blended) decode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TileSpan {
+    start: usize,
+    len: usize,
+    append: usize,
+}
+
+/// The `_temporal_tiled_decode` tile layout for `t` latent frames.
+/// Later tiles lose their first decoded pixel frame upstream
+/// (`decoded[:, :, 1:]`), so a trailing 1-frame tile contributes
+/// nothing and is omitted; appends are stride+1 for the first tile,
+/// stride after, and the caller trims the concatenation to 4n+1.
+fn tile_plan(t: usize, temporal_compression: usize) -> Option<Vec<TileSpan>> {
+    if temporal_compression == 0
+        || !TILE_SAMPLE_MIN_FRAMES.is_multiple_of(temporal_compression)
+        || !TILE_SAMPLE_STRIDE_FRAMES.is_multiple_of(temporal_compression)
+    {
+        return None;
+    }
+    let tile_latent = TILE_SAMPLE_MIN_FRAMES / temporal_compression + 1;
+    let stride_latent = TILE_SAMPLE_STRIDE_FRAMES / temporal_compression;
+    if stride_latent == 0 || t <= TILE_SAMPLE_MIN_FRAMES / temporal_compression {
+        return None;
+    }
+    let mut spans = Vec::new();
+    let mut start = 0;
+    while start < t {
+        let len = tile_latent.min(t - start);
+        if start == 0 || len > 1 {
+            spans.push(TileSpan {
+                start,
+                len,
+                append: if start == 0 {
+                    TILE_SAMPLE_STRIDE_FRAMES + 1
+                } else {
+                    TILE_SAMPLE_STRIDE_FRAMES
+                },
+            });
+        }
+        start += stride_latent;
+    }
+    Some(spans)
+}
+
+/// Diffusers `blend_t`: linearly blend the first `blend_extent` frames
+/// of `b` with the last `blend_extent` frames of `a`, frame `i` taking
+/// `a * (1 - i/extent) + b * (i/extent)`. Tensors are `[B, C, T, H, W]`.
+fn blend_t(a: &CudaTensor, b: &CudaTensor, blend_extent: usize) -> Result<CudaTensor> {
+    let extent = blend_extent.min(a.dim(2)?).min(b.dim(2)?);
+    if extent == 0 {
+        return Ok(b.clone());
+    }
+    let a_tail = a.narrow(2, a.dim(2)? - extent, extent)?;
+    let mut pieces = Vec::with_capacity(extent + 1);
+    for i in 0..extent {
+        let w_b = i as f32 / extent as f32;
+        let blended = a_tail
+            .narrow(2, i, 1)?
+            .mul_scalar(1.0 - w_b)
+            .add(&b.narrow(2, i, 1)?.mul_scalar(w_b))?;
+        pieces.push(blended);
+    }
+    if b.dim(2)? > extent {
+        pieces.push(b.narrow(2, extent, b.dim(2)? - extent)?);
+    }
+    let refs: Vec<&CudaTensor> = pieces.iter().collect();
+    CudaTensor::cat(&refs, 2)
 }
 
 #[derive(Debug, Clone)]
@@ -765,12 +864,113 @@ impl HunyuanVideo16Vae {
 
     /// `latents` `[B, C, T, H, W]` → RGB `[B, 3, Tf, Hf, Wf]`.
     ///
-    /// Temporally chunked (latent frame 0 alone, then
-    /// `FASTVIDEO_VAE_CHUNK`, default 2, frames per pass) when the
-    /// unchunked late-stage tensors would exceed ~256 MiB f32 each;
-    /// small decodes keep the single-pass path bit for bit.
+    /// Default is Diffusers' framewise temporal tiling (see the module
+    /// doc) for clips over 4 latent frames whose tile peak stage fits
+    /// [`TILE_PEAK_ELEMS_CAP`]. Setting `FASTVIDEO_VAE_CHUNK` in the
+    /// environment selects streaming chunks of that many latent frames
+    /// instead (lower memory, exact conv/attention history, per-chunk
+    /// GroupNorm); clips of at most 4 latent frames decode in one
+    /// pass, as upstream.
     pub fn decode(&self, latents: &CudaTensor) -> Result<CudaTensor> {
+        let env_chunk_set = std::env::var_os("FASTVIDEO_VAE_CHUNK").is_some();
+        if !env_chunk_set {
+            if let [b, _c, t, h, w] = latents.shape[..] {
+                if self.tile_fits(b, t, h, w) {
+                    return self.decode_tiled(latents);
+                }
+            }
+        }
         self.decode_with(latents, None)
+    }
+
+    /// Whether the upstream temporal-tile layout applies to this clip
+    /// and its peak stage (the widest full-resolution up-block output,
+    /// `block_out_channels[1]` at 17 pixel frames per tile) fits the
+    /// memory cap.
+    fn tile_fits(&self, b: usize, t: usize, h: usize, w: usize) -> bool {
+        if tile_plan(t, self.cfg.temporal_compression_ratio).is_none() {
+            return false;
+        }
+        let peak_c = self
+            .cfg
+            .block_out_channels
+            .get(1)
+            .copied()
+            .unwrap_or_else(|| *self.cfg.block_out_channels.first().unwrap_or(&0));
+        let tile_pixel_frames = pixel_frames(
+            TILE_SAMPLE_MIN_FRAMES / self.cfg.temporal_compression_ratio + 1,
+            self.cfg.temporal_compression_ratio,
+        );
+        let peak_elems = (b * peak_c)
+            .saturating_mul(tile_pixel_frames)
+            .saturating_mul(h * self.cfg.spatial_compression_ratio)
+            .saturating_mul(w * self.cfg.spatial_compression_ratio);
+        peak_elems <= TILE_PEAK_ELEMS_CAP
+    }
+
+    /// Diffusers `_temporal_tiled_decode`: overlapping 5-latent-frame
+    /// tiles at stride 3, each decoded with fresh state (per-tile
+    /// GroupNorm, replicate causal padding, attention and first-frame
+    /// upsample), later tiles' first pixel frame dropped, 4-frame
+    /// `blend_t` against the previous tile, appends concatenated and
+    /// trimmed to the 4n+1 output count. Spatial tiling
+    /// (`enable_tiling`) is not reproduced; upstream leaves it off by
+    /// default and the Kandinsky 6 pipeline never enables it.
+    fn decode_tiled(&self, latents: &CudaTensor) -> Result<CudaTensor> {
+        if !self.ready || self.up_blocks.is_empty() {
+            return Err(msg(
+                "HunyuanVideo-16 VAE: call load() or zeros_tiny() before decode",
+            ));
+        }
+        let [_b, c, t, _h, _w] = match latents.shape[..] {
+            [b, c, t, h, w] => [b, c, t, h, w],
+            _ => {
+                return Err(msg(format!(
+                    "hunyuan16 vae: latents {:?} want [B,C,T,H,W]",
+                    latents.shape
+                )))
+            }
+        };
+        if c != self.cfg.latent_channels {
+            return Err(msg(format!(
+                "hunyuan16 vae: channels {c} vs {}",
+                self.cfg.latent_channels
+            )));
+        }
+        let spans = tile_plan(t, self.cfg.temporal_compression_ratio)
+            .ok_or_else(|| msg(format!("hunyuan16 vae: no tile plan for {t} latent frames")))?;
+        crate::rt::log::info(format_args!(
+            "hunyuan16 vae decode: latents {:?} temporal tiles={} \
+             (Diffusers framewise default)",
+            latents.shape,
+            spans.len()
+        ));
+        let mut row = Vec::with_capacity(spans.len());
+        for span in &spans {
+            let mut state = DecodeState::default();
+            state.begin_pass(true);
+            let decoded =
+                self.decode_pass(&latents.narrow(2, span.start, span.len)?, &mut state)?;
+            let decoded = if span.start > 0 {
+                decoded.narrow(2, 1, decoded.dim(2)? - 1)?
+            } else {
+                decoded
+            };
+            row.push(decoded);
+        }
+        let blend = TILE_SAMPLE_MIN_FRAMES - TILE_SAMPLE_STRIDE_FRAMES;
+        let mut pieces = Vec::with_capacity(spans.len());
+        for (i, (span, tile)) in spans.iter().zip(row.iter()).enumerate() {
+            let tile = if i > 0 {
+                blend_t(&row[i - 1], tile, blend)?
+            } else {
+                tile.clone()
+            };
+            pieces.push(tile.narrow(2, 0, span.append.min(tile.dim(2)?))?);
+        }
+        let refs: Vec<&CudaTensor> = pieces.iter().collect();
+        let out = CudaTensor::cat(&refs, 2)?;
+        out.narrow(2, 0, pixel_frames(t, self.cfg.temporal_compression_ratio))
     }
 
     /// [`Self::decode`] with the chunk size forced (`Some(n)` always
@@ -1054,6 +1254,312 @@ mod tests {
                 vec![1, 3, pixel_frames(5, 4), 16, 24],
                 "chunk {chunk}"
             );
+        }
+    }
+
+    /// Diffusers `_temporal_tiled_decode` layout: 5-latent-frame tiles
+    /// at stride 3 once the clip exceeds 4 latent frames, appends
+    /// 13 then 12, trailing 1-frame tile dropped, trim to 4n+1.
+    #[test]
+    fn tile_plan_matches_diffusers_framewise_decode() {
+        assert_eq!(tile_plan(4, 4), None, "4 latent frames: single pass");
+        let spans = tile_plan(31, 4).unwrap();
+        let starts: Vec<usize> = spans.iter().map(|s| s.start).collect();
+        assert_eq!(starts, vec![0, 3, 6, 9, 12, 15, 18, 21, 24, 27]);
+        assert!(spans[..9].iter().all(|s| s.len == 5));
+        assert_eq!(spans[9].len, 4, "last kept tile is latent 27..31");
+        let appends: Vec<usize> = spans.iter().map(|s| s.append).collect();
+        assert_eq!(appends, vec![13, 12, 12, 12, 12, 12, 12, 12, 12, 12]);
+        assert_eq!(appends.iter().sum::<usize>(), pixel_frames(31, 4));
+        // Boundary lengths: appends always cover the trimmed output.
+        for t in 5..=40usize {
+            let spans = tile_plan(t, 4).unwrap();
+            let covered: usize = spans.iter().map(|s| s.append).sum();
+            assert!(covered >= pixel_frames(t, 4), "t={t}");
+            assert_eq!(spans[0].start, 0);
+            assert!(spans.iter().all(|s| s.start + s.len <= t), "t={t}");
+        }
+    }
+
+    /// `blend_t` weights: frame i of b's head takes a's tail frame at
+    /// (1 - i/extent), b at i/extent; the rest of b is untouched.
+    #[test]
+    fn blend_t_weights_match_diffusers() {
+        let a = CudaTensor::from_vec(vec![10.0, 20.0, 30.0, 40.0], vec![1, 1, 4, 1, 1]).unwrap();
+        let b =
+            CudaTensor::from_vec(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], vec![1, 1, 6, 1, 1]).unwrap();
+        let out = blend_t(&a, &b, 4).unwrap();
+        // i=0: 10*1+1*0; i=1: 20*.75+2*.25; i=2: 30*.5+3*.5;
+        // i=3: 40*.25+4*.75; tail verbatim.
+        assert_eq!(
+            out.host_cow().unwrap().as_ref(),
+            [10.0, 15.5, 16.5, 13.0, 5.0, 6.0].as_slice()
+        );
+    }
+
+    /// GroupNorm statistics are over the whole pass tensor: the same
+    /// frame normalized inside a 2-frame chunk vs alone gets different
+    /// mean/var (the streaming-chunk deviation), and both match the
+    /// hand-computed biased-variance formula with eps=1e-6.
+    #[test]
+    fn group_norm_stats_are_per_pass() {
+        let gn = GroupNormAffine::zeros(2, 1).unwrap();
+        // [1, 2, 2, 1, 1]: channel-major values.
+        let x = CudaTensor::from_vec(vec![1.0, 3.0, 10.0, 14.0], vec![1, 2, 2, 1, 1]).unwrap();
+        let whole = gn.forward(&x, false).unwrap();
+        let mean = 7.0f64;
+        let var = ((1.0 - mean).powi(2)
+            + (3.0 - mean).powi(2)
+            + (10.0 - mean).powi(2)
+            + (14.0 - mean).powi(2))
+            / 4.0;
+        let inv = 1.0 / (var + 1e-6).sqrt();
+        for (g, v) in whole
+            .host_cow()
+            .unwrap()
+            .iter()
+            .zip([1.0f64, 3.0, 10.0, 14.0])
+        {
+            assert!((f64::from(*g) - (v - mean) * inv).abs() < 1e-6);
+        }
+        // First latent frame alone: values [1, 10], mean 5.5.
+        let first = gn.forward(&x.narrow(2, 0, 1).unwrap(), false).unwrap();
+        let var1 = ((1.0 - 5.5f64).powi(2) + (10.0 - 5.5f64).powi(2)) / 2.0;
+        let inv1 = 1.0 / (var1 + 1e-6).sqrt();
+        assert!((f64::from(first.host_cow().unwrap()[0]) - (1.0 - 5.5) * inv1).abs() < 1e-6);
+        assert_ne!(
+            first.host_cow().unwrap()[0],
+            whole.host_cow().unwrap()[0],
+            "per-chunk stats must actually move the value"
+        );
+    }
+
+    /// Tiny VAE with patterned (nonzero) weights, for decode-context
+    /// comparisons the zero-weight fixture cannot distinguish.
+    fn patterned_tiny() -> HunyuanVideo16Vae {
+        let cfg = HunyuanVideo16VaeConfig {
+            out_channels: 3,
+            latent_channels: 4,
+            block_out_channels: [8, 8, 8, 8],
+            layers_per_block: 1,
+            norm_num_groups: 4,
+            spatial_compression_ratio: 8,
+            temporal_compression_ratio: 4,
+            scaling_factor: 1.0,
+            mid_block_add_attention: true,
+        };
+        let mut entries: Vec<(String, Vec<usize>, Vec<f32>)> = Vec::new();
+        let mut seed = 0.13f32;
+        let mut push = |entries: &mut Vec<(String, Vec<usize>, Vec<f32>)>,
+                        key: String,
+                        shape: Vec<usize>,
+                        scale: f32,
+                        base: f32| {
+            seed += 0.071;
+            let n: usize = shape.iter().product();
+            let vals = (0..n)
+                .map(|i| base + ((i as f32 * seed).sin()) * scale)
+                .collect();
+            entries.push((key, shape, vals));
+        };
+        let conv = |entries: &mut Vec<(String, Vec<usize>, Vec<f32>)>,
+                    push: &mut dyn FnMut(
+            &mut Vec<(String, Vec<usize>, Vec<f32>)>,
+            String,
+            Vec<usize>,
+            f32,
+            f32,
+        ),
+                    prefix: &str,
+                    in_c: usize,
+                    out_c: usize,
+                    k: usize| {
+            push(
+                entries,
+                format!("{prefix}.conv.weight"),
+                vec![out_c, in_c, k, k, k],
+                0.03,
+                0.0,
+            );
+            push(
+                entries,
+                format!("{prefix}.conv.bias"),
+                vec![out_c],
+                0.05,
+                0.0,
+            );
+        };
+        let norm = |entries: &mut Vec<(String, Vec<usize>, Vec<f32>)>,
+                    push: &mut dyn FnMut(
+            &mut Vec<(String, Vec<usize>, Vec<f32>)>,
+            String,
+            Vec<usize>,
+            f32,
+            f32,
+        ),
+                    prefix: &str,
+                    c: usize| {
+            push(entries, format!("{prefix}.weight"), vec![c], 0.1, 1.0);
+            push(entries, format!("{prefix}.bias"), vec![c], 0.05, 0.0);
+        };
+        let resnet = |entries: &mut Vec<(String, Vec<usize>, Vec<f32>)>,
+                      push: &mut dyn FnMut(
+            &mut Vec<(String, Vec<usize>, Vec<f32>)>,
+            String,
+            Vec<usize>,
+            f32,
+            f32,
+        ),
+                      prefix: &str| {
+            norm(entries, push, &format!("{prefix}.norm1"), 8);
+            conv(entries, push, &format!("{prefix}.conv1"), 8, 8, 3);
+            norm(entries, push, &format!("{prefix}.norm2"), 8);
+            conv(entries, push, &format!("{prefix}.conv2"), 8, 8, 3);
+        };
+        push(
+            &mut entries,
+            "post_quant_conv.weight".into(),
+            vec![4, 4, 1, 1, 1],
+            0.2,
+            0.0,
+        );
+        push(
+            &mut entries,
+            "post_quant_conv.bias".into(),
+            vec![4],
+            0.05,
+            0.0,
+        );
+        conv(&mut entries, &mut push, "decoder.conv_in", 4, 8, 3);
+        resnet(&mut entries, &mut push, "decoder.mid_block.resnets.0");
+        norm(
+            &mut entries,
+            &mut push,
+            "decoder.mid_block.attentions.0.group_norm",
+            8,
+        );
+        for name in ["to_q", "to_k", "to_v", "to_out.0"] {
+            push(
+                &mut entries,
+                format!("decoder.mid_block.attentions.0.{name}.weight"),
+                vec![8, 8],
+                0.1,
+                0.0,
+            );
+            push(
+                &mut entries,
+                format!("decoder.mid_block.attentions.0.{name}.bias"),
+                vec![8],
+                0.05,
+                0.0,
+            );
+        }
+        resnet(&mut entries, &mut push, "decoder.mid_block.resnets.1");
+        for block in 0..4 {
+            for layer in 0..2 {
+                resnet(
+                    &mut entries,
+                    &mut push,
+                    &format!("decoder.up_blocks.{block}.resnets.{layer}"),
+                );
+            }
+            if block < 3 {
+                conv(
+                    &mut entries,
+                    &mut push,
+                    &format!("decoder.up_blocks.{block}.upsamplers.0.conv"),
+                    8,
+                    8,
+                    3,
+                );
+            }
+        }
+        norm(&mut entries, &mut push, "decoder.conv_norm_out", 8);
+        conv(&mut entries, &mut push, "decoder.conv_out", 8, 3, 3);
+        let map = WeightMap::from_f32_tensors(entries);
+        HunyuanVideo16Vae::load(&map, cfg).unwrap()
+    }
+
+    fn max_diff(a: &CudaTensor, b: &CudaTensor) -> f32 {
+        assert_eq!(a.shape, b.shape);
+        a.host_cow()
+            .unwrap()
+            .iter()
+            .zip(b.host_cow().unwrap().iter())
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0f32, f32::max)
+    }
+
+    /// Tiled decode is exactly the upstream composition (fresh tile
+    /// passes, drop, blend, append, trim) and is a genuinely different
+    /// decode context from both streaming chunk 2 (the phase-6 path)
+    /// and a single full-clip pass: GroupNorm/attention/conv context
+    /// all differ, so the three must not coincide on patterned weights.
+    #[test]
+    fn tiled_decode_matches_upstream_composition_and_differs_from_chunked() {
+        let vae = patterned_tiny();
+        let t = 9usize;
+        let lat = CudaTensor::from_vec(pattern(4 * t * 2 * 2, 0.41), vec![1, 4, t, 2, 2]).unwrap();
+        let tiled = vae.decode_tiled(&lat).unwrap();
+        assert_eq!(tiled.shape, vec![1, 3, pixel_frames(t, 4), 16, 16]);
+
+        // Manual upstream composition.
+        let spans = tile_plan(t, 4).unwrap();
+        let mut row = Vec::new();
+        for span in &spans {
+            let mut state = DecodeState::default();
+            state.begin_pass(true);
+            let decoded = vae
+                .decode_pass(&lat.narrow(2, span.start, span.len).unwrap(), &mut state)
+                .unwrap();
+            row.push(if span.start > 0 {
+                decoded.narrow(2, 1, decoded.dim(2).unwrap() - 1).unwrap()
+            } else {
+                decoded
+            });
+        }
+        let mut pieces = Vec::new();
+        for (i, (span, tile)) in spans.iter().zip(row.iter()).enumerate() {
+            let tile = if i > 0 {
+                blend_t(&row[i - 1], tile, 4).unwrap()
+            } else {
+                tile.clone()
+            };
+            pieces.push(
+                tile.narrow(2, 0, span.append.min(tile.dim(2).unwrap()))
+                    .unwrap(),
+            );
+        }
+        let refs: Vec<&CudaTensor> = pieces.iter().collect();
+        let manual = CudaTensor::cat(&refs, 2)
+            .unwrap()
+            .narrow(2, 0, pixel_frames(t, 4))
+            .unwrap();
+        assert_eq!(max_diff(&tiled, &manual), 0.0);
+
+        let chunked = vae.decode_with(&lat, Some(2)).unwrap();
+        assert!(
+            max_diff(&tiled, &chunked) > 1e-4,
+            "tile vs streaming chunk-2 contexts must differ"
+        );
+        let mut state = DecodeState::default();
+        state.begin_pass(true);
+        let single = vae.decode_pass(&lat, &mut state).unwrap();
+        assert!(
+            max_diff(&tiled, &single) > 1e-4,
+            "tile vs full-clip contexts must differ"
+        );
+    }
+
+    /// Tiled decode keeps the 4n+1 count across the tile boundary
+    /// lengths, including the trailing-1-frame-tile case (t=7, 31).
+    #[test]
+    fn tiled_decode_keeps_frame_count() {
+        let vae = HunyuanVideo16Vae::zeros_tiny().unwrap();
+        for t in [5usize, 6, 7, 9, 31] {
+            let lat = CudaTensor::zeros(&[1, 4, t, 1, 1]);
+            let out = vae.decode_tiled(&lat).unwrap();
+            assert_eq!(out.shape, vec![1, 3, pixel_frames(t, 4), 8, 8], "t={t}");
         }
     }
 }
