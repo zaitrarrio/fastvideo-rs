@@ -67,6 +67,7 @@ use fastvideo_models::h3::lora::{
     FastH3PreviewVariant, SolH3AdapterSpec, FASTH3_LORA_STRENGTH_ENV,
 };
 use fastvideo_models::h3::packing::{patchify, H3PackedLayout, KeyframeAnchor};
+use fastvideo_models::h3::pika::{is_pika_recipe, trunk_for_recipe, PikaTrunk};
 use fastvideo_models::h3::reference::{
     plan_reference_video_canvas, resample_reference_frames, resolve_reference_image_size_with,
     trim_reference_num_frames, validate_references, H3ReferenceSpec, PreparedImageRef,
@@ -78,7 +79,6 @@ use fastvideo_models::h3::techniques::{H3Attention, H3Techniques};
 use fastvideo_models::h3::turbo_lora::{
     parse_turbo_recipe, turbo_strength, TURBO_LORA_STRENGTH_ENV,
 };
-use fastvideo_models::h3::pika::{is_pika_recipe, trunk_for_recipe, PikaTrunk};
 use fastvideo_models::plug::PlugRecipe;
 use fastvideo_models::settings::{Live, Snapshot, Source};
 use rand::{Rng, SeedableRng};

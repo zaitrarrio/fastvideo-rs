@@ -371,7 +371,7 @@ process: the first read is cached).
 | `FASTVIDEO_H3_FUSE` | env, then profile | flag | `1` | once per process | H3 | `kernel_fusion` | H3 fused MXFP8 activation and residual-plus-norm kernels (bit-identical); `0` runs the separate ops. |
 | `FASTVIDEO_H3_GLUE` | env, then profile | flag | `1` | once per process | H3 | `kernel_fusion` | H3 glue kernels between the fused ops (bit-identical); `0` runs the separate ops. |
 | `FASTVIDEO_H3_GRAPHS` | env, then profile | flag | `0` | per call | H3 | `cuda_graphs` | CUDA-graph capture of the H3 denoise step. |
-| `FASTVIDEO_H3_LORA_BRANCH` | env, then profile | text: `1` / `on` / `true` / `branch`, or `0` / `off` / `false` / `merge` (trimmed; empty is unset); anything else is an error | `1` for the LongLive-Plug recipes (`h3-plug-4step`, `h3-plug-cfg`), `0` for every other adapter | per load | H3 | `lora` | Run an H3 adapter's low-rank pairs as an unmerged branch (`y = W x + B (A x)`, the base quantized alone) instead of merging them into the weights. |
+| `FASTVIDEO_H3_LORA_BRANCH` | env, then profile | text: `1` / `on` / `true` / `branch`, or `0` / `off` / `false` / `merge` (trimmed; empty is unset); anything else is an error | `1` for the LongLive-Plug (`h3-plug-4step`, `h3-plug-cfg`) and Pika H3 Flex (`pika-h3-flex`, `pika-h3-flex-ref2va`) recipes, `0` for every other adapter | per load | H3 | `lora` | Run an H3 adapter's low-rank pairs as an unmerged branch (`y = W x + B (A x)`, the base quantized alone) instead of merging them into the weights. |
 | `FASTVIDEO_H3_LORA_DEVICE` | env, then profile | flag | `1` | once per process | H3 | `lora` | Fuse H3 LoRAs on the device. |
 | `FASTVIDEO_H3_LORA_VERIFY` | env, then profile | flag | `0` | once per process | H3 | `debug` | Check the device LoRA fusion against the host. |
 | `FASTVIDEO_H3_LTX_ADAPTER` | env | text: a path | found beside the H3 weights | per load | H3 | `weights` | Spark bridge LTX adapter checkpoint. |
@@ -448,6 +448,7 @@ process: the first read is cached).
 | `FASTVIDEO_NVFP4_LTX_VIDEO_FFN` | reserved (not read) | text: `1` / `true` / `on` / `yes` (trimmed, any case) | `0` | per load | LTX-2 | `ffn_precision` | Reserved: restrict NVFP4 to the LTX video FFN (the parser exists, no reader yet). |
 | `FASTVIDEO_NVFP4_OXIDE_GEMM` | env, then profile | text: `1` / `true` / `on` / `yes` (trimmed, any case) | `0` | per call | runtime | `kernel_choice` | Tile-IR W4A4 GEMM (profile `[kernels] nvfp4_gemm`); off until it beats cuBLAS bf16. |
 | `FASTVIDEO_NVRTC_PTX` | env, then profile | flag | `0` | per load | runtime | `kernel_choice` | Have NVRTC emit PTX instead of SASS. |
+| `FASTVIDEO_PIKA_ROOT` | env | text: a directory | `<base_root>/../pika-h3-flex` | per load | H3 | `lora` | Where the Pika H3 Flex task adapters live (`fl2va/`, `ref2va/`). |
 | `FASTVIDEO_PISA_FIRST_ORDER` | env, then profile | keyword | `1` | per call | runtime | `attention` | `0` drops PISA's first-order term. |
 | `FASTVIDEO_PISA_KERNEL` | env, then profile | keyword | `fused` | per call | runtime | `kernel_choice` | `legacy` runs the unfused PISA kernel. |
 | `FASTVIDEO_PJRT_PLUGIN` | env | text: a file path (empty = unset) | `TPU_LIBRARY_PATH`, else the Python `libtpu` package's `libtpu.so` | once per process | runtime | `tpu` | PJRT plugin `fastvideo tpu` loads (`--plugin` wins; ADR-0025). |
