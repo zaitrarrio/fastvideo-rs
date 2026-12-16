@@ -303,7 +303,7 @@ impl Kandinsky6Pipeline {
                 )))
             }
         };
-        let by_frame = pixels.reshape(vec![tf, 3, hf, wf])?;
+        let by_frame = pixels_by_frame(&pixels, tf, hf, wf)?;
         let rgb = frames_to_rgb8(&by_frame)?;
         std::fs::create_dir_all(out_dir).map_err(|e| msg(e.to_string()))?;
         for i in 0..tf {
@@ -343,6 +343,17 @@ impl Kandinsky6Pipeline {
         )?;
         Ok(())
     }
+}
+
+/// VAE decode output `[1, 3, T, H, W]` → `[T, 3, H, W]` for
+/// `frames_to_rgb8`. Decode storage is channel-major (all frames of
+/// R, then G, then B), so a bare reshape to `[T, 3, H, W]` — which is
+/// metadata-only — would scramble frames into channels; the permute
+/// does the real transpose.
+fn pixels_by_frame(pixels: &CudaTensor, tf: usize, hf: usize, wf: usize) -> Result<CudaTensor> {
+    Ok(pixels
+        .reshape(vec![3, tf, hf, wf])?
+        .permute(&[1, 0, 2, 3])?)
 }
 
 /// Load a reference image, resize-to-cover + center-crop to
@@ -408,6 +419,40 @@ mod tests {
         let mut bad = req.clone();
         bad.guidance_scale = 5.0;
         assert!(bad.validate().is_err());
+    }
+
+    /// Decode output is channel-major `[1,3,T,H,W]`; each output
+    /// frame must hold that frame's R, G, B planes. Values encode
+    /// (channel, frame, pixel) as c*100 + t*10 + p, so a bare
+    /// metadata-only reshape to [T,3,H,W] (which would read frame 0
+    /// as R0,R1,G0) fails this test.
+    #[test]
+    fn pixels_by_frame_unscrambles_channel_major_decode() {
+        let (tf, hf, wf) = (3usize, 2usize, 2usize);
+        let plane = hf * wf;
+        let mut data = vec![0f32; 3 * tf * plane];
+        for c in 0..3 {
+            for t in 0..tf {
+                for p in 0..plane {
+                    data[(c * tf + t) * plane + p] = (c * 100 + t * 10 + p) as f32;
+                }
+            }
+        }
+        let pixels = CudaTensor::from_vec(data, vec![1, 3, tf, hf, wf]).unwrap();
+        let by_frame = pixels_by_frame(&pixels, tf, hf, wf).unwrap();
+        assert_eq!(by_frame.shape, vec![tf, 3, hf, wf]);
+        let host = by_frame.host_cow().unwrap();
+        for t in 0..tf {
+            for c in 0..3 {
+                for p in 0..plane {
+                    assert_eq!(
+                        host[(t * 3 + c) * plane + p],
+                        (c * 100 + t * 10 + p) as f32,
+                        "frame {t} channel {c} pixel {p}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
