@@ -79,6 +79,9 @@ pub enum H3AdapterPlan {
     Pika(PikaTrunk),
     /// A MiniMax-H3 Turbo LoRA folded into the bf16 weights.
     Turbo { turbo: TurboLora, forwards: usize },
+    /// A caller's ComfyUI-layout LoRA file ([`H3PipelineOptions::lora`]),
+    /// alpha = rank, at `adapter_strength` (default 1).
+    ComfyLora(PathBuf),
 }
 
 impl H3AdapterPlan {
@@ -99,6 +102,7 @@ impl H3AdapterPlan {
             Self::Turbo { turbo, forwards } => {
                 format!("turbo {} forwards={forwards}", turbo.stem())
             }
+            Self::ComfyLora(p) => format!("comfy lora {}", p.display()),
         }
     }
 }
@@ -282,7 +286,10 @@ impl H3LoadPlan {
             crate::h3::vae::nvfp4_setting_from(settings)?,
             facts.live_sm_major(),
         )?;
-        let schedule = H3JointSchedule::from_contract(&contract).map_err(msg)?;
+        let schedule = match options.schedule.clone() {
+            Some(s) => s,
+            None => H3JointSchedule::from_contract(&contract).map_err(msg)?,
+        };
         if contract.dense {
             options.dense = true;
         }
@@ -607,6 +614,17 @@ impl H3LoadPlan {
             H3AdapterPlan::Turbo { turbo, forwards }
         } else {
             H3AdapterPlan::None
+        };
+        let adapter = match (&options.lora, adapter) {
+            (None, a) => a,
+            (Some(p), H3AdapterPlan::None) => H3AdapterPlan::ComfyLora(p.clone()),
+            (Some(p), a) => {
+                return Err(msg(format!(
+                    "h3: a LoRA file ({}) beside the recipe's adapter ({})",
+                    p.display(),
+                    a.describe()
+                )))
+            }
         };
         // The step-output seam: TeaCache over the recipe's forwards unless
         // the technique names its own count.
@@ -1269,15 +1287,34 @@ impl H3LoadPlan {
                 ));
                 Some(fuse)
             }
+            H3AdapterPlan::ComfyLora(path) => {
+                let strength = options.adapter_strength.unwrap_or(1.0);
+                let fuse = crate::h3::lora::H3LoraFuse::open_turbo(
+                    &map,
+                    path,
+                    TurboLora::Larry,
+                    strength,
+                )?;
+                crate::rt::log::info(format_args!(
+                    "h3 lora {}: {} pairs rank={} strength={strength}",
+                    path.display(),
+                    fuse.pairs_total,
+                    fuse.rank,
+                ));
+                Some(fuse)
+            }
         };
         // How the pairs reach the linears: an unmerged branch for the Plug
         // recipes (a merge keeps only what survives the device weight's
         // rounding; docs/techniques.md "LongLive-Plug recipes"), the merge
         // for everything else; `FASTVIDEO_H3_LORA_BRANCH` overrides.
         if let Some(fuse) = lora.as_mut() {
+            // Plug / Pika adapters and a caller's LoRA file default to the
+            // branch: their deltas are not rounded away by a bf16 (or
+            // quantized) base.
             let plug = matches!(
                 self.adapter,
-                H3AdapterPlan::Plug(_) | H3AdapterPlan::Pika(_)
+                H3AdapterPlan::Plug(_) | H3AdapterPlan::Pika(_) | H3AdapterPlan::ComfyLora(_)
             );
             let mode =
                 crate::h3::lora::LoraMode::from_settings(&fastvideo_models::settings::Live, plug)?;

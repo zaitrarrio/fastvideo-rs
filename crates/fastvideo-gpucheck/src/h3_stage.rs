@@ -502,6 +502,8 @@ pub fn run(report: &mut Report, stage: &Stage) -> StageResult<()> {
                 vdn_shared: None,
                 // The process's profile (--techniques).
                 profile: None,
+                schedule: None,
+                lora: None,
             };
             let canvas = GenCanvas {
                 seconds: *seconds,

@@ -210,7 +210,11 @@ impl Block {
     }
 }
 
-struct Upscaler {
+/// MiniMax-H3's latent upscaler (`LatentResizer3D`, ComfyUI's
+/// `MiniMaxH3LatentUpscaler`): conv blocks at the input size, a trilinear
+/// resize, blocks at the output size. Its input and output are the latent
+/// normalized a second time with the VAE's statistics (the caller's).
+pub struct Upscaler {
     conv_in: Conv3d,
     embed_in: Linear,
     embed_up: Linear,
@@ -222,7 +226,9 @@ struct Upscaler {
 }
 
 impl Upscaler {
-    fn load(path: &Path) -> Result<Self> {
+    /// Load `LatentResizer3D` from one safetensors file (an `upscaler.`
+    /// prefix is accepted).
+    pub fn load(path: &Path) -> Result<Self> {
         let map = WeightMap::open_files(&[path.to_path_buf()])?;
         let root = if map.has_tensor("conv_in.weight") {
             ""
@@ -330,7 +336,30 @@ impl Upscaler {
         })
     }
 
-    fn forward(&self, x: &CudaTensor, scale: f32, target: [usize; 3]) -> Result<CudaTensor> {
+    /// The whole clip in one pass (ComfyUI's `MiniMaxH3LatentUpscaler.forward`,
+    /// whose slabs are exact): `x [1, C, T, H, W]` to `[1, C, T', H', W']`
+    /// conditioned on `scale`.
+    pub fn forward_whole(
+        &self,
+        x: &CudaTensor,
+        scale: f32,
+        target: [usize; 3],
+    ) -> Result<CudaTensor> {
+        if x.rank() != 5 {
+            return Err(msg(format!(
+                "h3 upscaler: expected NCDHW, got {:?}",
+                x.shape
+            )));
+        }
+        if [x.shape[2], x.shape[3], x.shape[4]] == target {
+            return Ok(x.clone());
+        }
+        self.forward_seg(x, scale, target)
+    }
+
+    /// The author's Spark node: 32-frame segments with a blended temporal
+    /// overlap (`forward_whole` for one pass).
+    pub fn forward(&self, x: &CudaTensor, scale: f32, target: [usize; 3]) -> Result<CudaTensor> {
         if x.rank() != 5 {
             return Err(msg(format!(
                 "h3 upscaler: expected NCDHW, got {:?}",

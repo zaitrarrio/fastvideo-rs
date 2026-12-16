@@ -98,6 +98,11 @@ sana-video-2b-480p	Efficient-Large-Model/SANA-Video_2B_480p_diffusers	model_inde
 # apple/DFN5B-CLIP-ViT-H-14-384) plus converted safetensors: fetch it with scripts/gpu/fetch-mmaudio.sh.
 # The row below is the MMAudio part for hf-fm fetchers.
 mmaudio-44k-v2	hkchengrex/MMAudio	weights/mmaudio_large_44k_v2.pth ext_weights/v1-44.pth ext_weights/synchformer_state_dict.pth
+# DWD UltraFrame (fastvideo-dwd, AGPL; 2026-12-15, owner-approved): R2 only (fv-weights/weights/<dest>/<rev>/, sha256.txt),
+# not on the EU volume. The adapter (8 F16 Sol layers), the LMS x2 latent upscaler, ComfyUI's pruned Ref2VA base.
+dwd-ultraframe	Relic-Studios/DWD-UltraFrame	DWD_Ultraframe.safetensors
+h3-latent-upscaler	Alissonerdx/Minimax-H3-ComfyUI	latent_upscaler/h3_upscaler_lms_v0.1.safetensors
+minimax-h3-comfy	Comfy-Org/MiniMax-H3	diffusion_models/minimax_h3_ref2va_pruned_bf16.safetensors
 # auxiliary/: small pinned non-Hub weights (TAE decoders, LPIPS, the Real-ESRGAN upscaler). dest<TAB>url:<pinned url><TAB>sha256:<hex> size:<bytes>.
 # Same files and hashes as fetch-tae.sh / fetch_taehv.sh / fetch-lpips.sh; runpod.sh's Hub fetch skips auxiliary/ rows,
 # verify-weights.sh aux checks each file's size and SHA-256.
