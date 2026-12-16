@@ -36,7 +36,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # fastvideo-nvfp4 (FastH3 NVFP4, docs/ports/fasth3-nvfp4.md) is built on dispatch only.
+        # fastvideo-nvfp4 (FastH3 NVFP4, docs/ports/fasth3-nvfp4.md) and fastvideo-qad (FastWan-QAD) are built on
+        # dispatch only.
         target: ${{ fromJSON(inputs.targets || '["fastvideo", "sol-h3", "sol-h3-4step", "sol-ltx25"]') }}
     steps:
       - name: Free disk (hosted runners ship ~14 GB free)
@@ -87,7 +88,10 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=registry,ref=${{ steps.meta.outputs.image }}:buildcache
+          # fastvideo-qad starts from the fastvideo stage: that image's cache too.
+          cache-from: |
+            type=registry,ref=${{ steps.meta.outputs.image }}:buildcache
+            type=registry,ref=ghcr.io/${{ github.repository_owner }}/fastvideo-rs-upstream-fastvideo:buildcache
           cache-to: type=registry,ref=${{ steps.meta.outputs.image }}:buildcache,mode=max
 
       - name: Report size

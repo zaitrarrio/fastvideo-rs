@@ -39,6 +39,10 @@ FV_REV="${FV_REV:-e90be598e56138af5c82590f0d72f6fa2dfce400}"            # FastVi
 # Modal driver (scripts/benchmarks/minimax_h3_pro6000/app.py) builds fastvideo-kernel against.
 FV_NVFP4_REV="${FV_NVFP4_REV:-d5253fd71055927f12aa6c4aa679b93a00238851}"   # FastVideo main, 2026-10-09
 CUTLASS_REV="${CUTLASS_REV:-e67e63c331d6e4b729047c95cf6b92c8454cba89}"
+# FastWan-QAD (FastVideo/FastWan-QAD-1.3B: NVFP4 linears through FlashInfer + ATTN_QAT_INFER, the SageAttention3
+# FP4 attention) as its model card runs it: FastVideo main with the same fastvideo-kernel build (attn_qat_infer,
+# sm_120a) and examples/inference/optimizations/qad_fp4_ab.py. Its kernel submodule is the same CUTLASS_REV.
+FV_QAD_REV="${FV_QAD_REV:-4c41c999980f4597d768342d5be3dd7dcd5d25b9}"         # FastVideo main, 2026-12-08
 
 export UV_PYTHON_INSTALL_DIR="$UP/python"   # interpreters on the volume: venvs survive the pod
 export UV_CACHE_DIR="${UV_CACHE_DIR:-/root/.cache/uv}"   # container disk: keep small-file churn off the shared volume
@@ -125,30 +129,33 @@ install_fastvideo() {
 # (attn_qat_infer: dense and block-sparse FP4 attention) and without the Hopper TK kernels, against CUTLASS_REV.
 # The build needs nvcc (CUDA 12.8+) but no GPU: the arch is explicit. FlashInfer (mm_fp4, nvfp4_quantize) JITs
 # its kernels on first use, which also needs nvcc at run time.
-install_fastvideo_nvfp4() {
-  local v="$UP/fastvideo-nvfp4" stamp="fastvideo-nvfp4:$FV_NVFP4_REV:cutlass:$CUTLASS_REV:v1"
-  local src="$SRC/FastVideo-nvfp4"
-  stamp_ok "$v" "$stamp" && { slog "fastvideo-nvfp4 venv ok"; return 0; }
-  checkout "$FV_REPO" "$FV_NVFP4_REV" "$src" || return 1
+_install_fastvideo_fp4() {
+  local name="$1" rev="$2" src="$3"
+  local v="$UP/$name" stamp="$name:$rev:cutlass:$CUTLASS_REV:v1" wheels="$UP/wheels/$name"
+  stamp_ok "$v" "$stamp" && { slog "$name venv ok"; return 0; }
+  checkout "$FV_REPO" "$rev" "$src" || return 1
   venv_new "$v" 3.12 || return 1
-  slog "installing FastVideo @ $FV_NVFP4_REV (torch cu130, --no-sources)"
+  slog "installing FastVideo @ $rev into $name (torch cu130, --no-sources)"
   (cd "$src" && uv pip install -q --python "$v/bin/python" --torch-backend cu130 --prerelease allow --no-sources -e .) || return 1
   uv pip install -q --python "$v/bin/python" 'cmake==3.31.6' ninja 'scikit-build-core>=0.10' pybind11 || return 1
   if [[ ! -d "$SRC/cutlass/.git" ]] || [[ "$(git -C "$SRC/cutlass" rev-parse HEAD 2>/dev/null)" != "$CUTLASS_REV" ]]; then
     checkout https://github.com/NVIDIA/cutlass.git "$CUTLASS_REV" "$SRC/cutlass" || return 1
   fi
   rm -rf "$src/fastvideo-kernel/include/cutlass" && ln -s "$SRC/cutlass" "$src/fastvideo-kernel/include/cutlass"
-  mkdir -p "$UP/wheels"
-  rm -f "$UP"/wheels/fastvideo_kernel-*.whl
+  mkdir -p "$wheels"
+  rm -f "$wheels"/fastvideo_kernel-*.whl
   slog "building fastvideo-kernel (attn_qat_infer, sm_120a)"
   (cd "$src/fastvideo-kernel" && env PATH="$v/bin:$PATH" TORCH_CUDA_ARCH_LIST=12.0a MAX_JOBS="${MAX_JOBS:-$(nproc)}" \
       CC=gcc CXX=g++ CUDAHOSTCXX=g++ \
       CMAKE_ARGS="-DFASTVIDEO_KERNEL_BUILD_ATTN_QAT_INFER=ON -DFASTVIDEO_KERNEL_BUILD_TK=OFF -DGPU_BACKEND=CUDA -DCMAKE_CUDA_ARCHITECTURES=120a" \
-      "$v/bin/python" -m pip wheel . --no-build-isolation --no-deps -w "$UP/wheels") || return 1
-  uv pip install -q --python "$v/bin/python" --no-deps --reinstall "$UP"/wheels/fastvideo_kernel-*.whl || return 1
+      "$v/bin/python" -m pip wheel . --no-build-isolation --no-deps -w "$wheels") || return 1
+  uv pip install -q --python "$v/bin/python" --no-deps --reinstall "$wheels"/fastvideo_kernel-*.whl || return 1
   smoke "$v/bin/python" fastvideo, fastvideo_kernel, flashinfer || return 1
   echo "$stamp" >"$v/.stamp"
 }
+
+install_fastvideo_nvfp4() { _install_fastvideo_fp4 fastvideo-nvfp4 "$FV_NVFP4_REV" "$SRC/FastVideo-nvfp4"; }
+install_fastvideo_qad() { _install_fastvideo_fp4 fastvideo-qad "$FV_QAD_REV" "$SRC/FastVideo-qad"; }
 
 install_sol_h3_rtx5090() {
   local v="$UP/sol-h3-rtx5090" stamp="sglang:$SGLANG_REV:sol:$SOL_REV:v1"

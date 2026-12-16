@@ -2,6 +2,7 @@
 # Upstream (Python) reference stacks for the RTX PRO 6000 comparison runs, one
 # image per stack so the pods install nothing at boot:
 #
+#   fastvideo-qad  fastvideo + FastVideo @ FV_QAD_REV with sm_120a FP4 attention (FastWan-QAD; dispatch only)
 #   fastvideo      hao-ai-lab/FastVideo @ FV_REV (torch 2.12 cu130, PyPI fastvideo-kernel:
 #                  Triton VSA on sm_120; the sm_100a extension is datacenter-Blackwell only)
 #   sol-h3         sol-engine MiniMax-H3 RTX5090 profile: pinned SGLang checkout
@@ -63,6 +64,14 @@ FROM base AS fastvideo
 RUN . /opt/upstream-setup/setup.sh && install_fastvideo && rm -rf /tmp/uv-cache
 COPY scripts/gpu/upstream /opt/fvrs/scripts/gpu/upstream
 LABEL org.opencontainers.image.description="FastVideo upstream reference stack (fastvideo-rs benchmarks)"
+
+# FastWan-QAD on sm_120 (FastVideo/FastWan-QAD-1.3B's model card): the fastvideo stack above (H3 base and Ref2VA
+# cells) plus FastVideo @ FV_QAD_REV in /opt/upstream/fastvideo-qad with fastvideo-kernel built for sm_120a
+# (ATTN_QAT_INFER), so one pod runs the H3 base references and the QAD frame sweep (qad_fp4_ab.py). Dispatch only.
+FROM fastvideo AS fastvideo-qad
+RUN . /opt/upstream-setup/setup.sh && install_fastvideo_qad && rm -rf /tmp/uv-cache /root/.cache
+COPY scripts/gpu/upstream /opt/fvrs/scripts/gpu/upstream
+LABEL org.opencontainers.image.description="FastVideo upstream stack + FastVideo main for FastWan-QAD (sm_120a FP4 attention)"
 
 FROM base AS sol-h3
 RUN . /opt/upstream-setup/setup.sh && install_sol_h3_rtx5090 && rm -rf /tmp/uv-cache
