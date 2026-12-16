@@ -132,6 +132,12 @@ struct GenerateArgs {
     /// (`mmaudio`: MMAudio large-44k-v2, AAC). Same as FASTVIDEO_WAN_AUDIO.
     #[arg(long)]
     audio: Option<String>,
+    /// Wan family: lip-sync the mp4 to this speech wav with the
+    /// MuseTalk v1.5 sidecar (mouth re-rendered, speech muxed as AAC;
+    /// needs FASTVIDEO_MUSETALK_BBOX). Same as FASTVIDEO_WAN_LIPSYNC.
+    /// Mutually exclusive with `--audio mmaudio`.
+    #[arg(long)]
+    lipsync: Option<String>,
     /// LTX distilled two-stage (2.3 / 2.5): half-res → upsampler → refine.
     #[arg(long, default_value_t = false)]
     two_stage: bool,
@@ -326,6 +332,15 @@ fn main() -> Result<()> {
                 None | Some("none") => {}
                 Some("mmaudio") => std::env::set_var("FASTVIDEO_WAN_AUDIO", "mmaudio"),
                 Some(other) => anyhow::bail!("--audio {other}: want none or mmaudio"),
+            }
+            if let Some(wav) = &args.lipsync {
+                if matches!(args.audio.as_deref(), Some("mmaudio")) {
+                    anyhow::bail!(
+                        "--lipsync and --audio mmaudio are mutually exclusive in v1: \
+                         both fight over the audio track (docs/ports/musetalk.md)"
+                    );
+                }
+                std::env::set_var("FASTVIDEO_WAN_LIPSYNC", wav);
             }
             let file = args
                 .config

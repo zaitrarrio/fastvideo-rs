@@ -62,7 +62,9 @@ export const MANIFEST_FAMILIES: ManifestFamily[] = [
       "fasth3-v2-nvfp4-taeh3",
       "fasth3-4step-vsa-nvfp4-taeh3",
       "fasth3-4step-vsa-taeh3",
-      "fasth3-omni-8step-taeh3"
+      "fasth3-omni-8step-taeh3",
+      "pika-h3-flex",
+      "pika-h3-flex-ref2va"
     ]
   },
   {
@@ -814,6 +816,72 @@ export const MANIFEST_VARIANTS: Record<string, ManifestVariant> = {
       "needs": []
     }
   },
+  "pika-h3-flex": {
+    "family": "h3",
+    "tier": null,
+    "served_names": [
+      "pika-flex"
+    ],
+    "public_names": [
+      "MiniMax-H3-Pika-Flex"
+    ],
+    "tasks": [
+      "t2v",
+      "i2v",
+      "keyframes"
+    ],
+    "resident_default": true,
+    "recipe_name": "pika-h3-flex-6step-dense",
+    "trees": [
+      "h3-base",
+      "pika-h3-flex/fl2va"
+    ],
+    "weight_trees": [
+      "h3-base",
+      "pika-h3-flex/fl2va"
+    ],
+    "main_tree": "h3-base",
+    "gpu": {
+      "min_vram_gib": 80,
+      "min_sm": 89,
+      "needs": [
+        "fp8"
+      ]
+    }
+  },
+  "pika-h3-flex-ref2va": {
+    "family": "h3",
+    "tier": null,
+    "served_names": [
+      "pika-flex-ref2va"
+    ],
+    "public_names": [
+      "MiniMax-H3-Pika-Flex-Ref2VA"
+    ],
+    "tasks": [
+      "ref2v"
+    ],
+    "resident_default": true,
+    "recipe_name": "pika-h3-flex-ref2va-6step-dense",
+    "trees": [
+      "h3-base",
+      "h3-ref2va",
+      "pika-h3-flex/ref2va"
+    ],
+    "weight_trees": [
+      "h3-base",
+      "h3-ref2va",
+      "pika-h3-flex/ref2va"
+    ],
+    "main_tree": "h3-base",
+    "gpu": {
+      "min_vram_gib": 80,
+      "min_sm": 89,
+      "needs": [
+        "fp8"
+      ]
+    }
+  },
   "ltx25-distill-dense": {
     "family": "ltx2",
     "tier": "max",
@@ -1546,6 +1614,22 @@ export const MODEL_NAMES: Record<string, { variant: string; kind: "tier" | "id" 
   },
   "ltx25-ref2v": {
     "variant": "ltx25-ref2v",
+    "kind": "id"
+  },
+  "pika-flex": {
+    "variant": "pika-h3-flex",
+    "kind": "served"
+  },
+  "pika-flex-ref2va": {
+    "variant": "pika-h3-flex-ref2va",
+    "kind": "served"
+  },
+  "pika-h3-flex": {
+    "variant": "pika-h3-flex",
+    "kind": "id"
+  },
+  "pika-h3-flex-ref2va": {
+    "variant": "pika-h3-flex-ref2va",
     "kind": "id"
   },
   "sfwan21-1.3b": {

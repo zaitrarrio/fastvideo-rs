@@ -40,6 +40,7 @@ pub mod longcat;
 pub mod ltx2;
 pub mod matrixgame;
 pub mod mmaudio;
+pub mod musetalk;
 pub mod pisa_attn;
 pub mod rt;
 pub mod sana_video;

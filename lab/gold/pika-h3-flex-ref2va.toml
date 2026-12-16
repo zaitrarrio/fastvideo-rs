@@ -1,0 +1,102 @@
+# Gold standard of `pika-h3-flex-ref2va` (h3, untiered): docs/adr/0009-gold-standard-files.md.
+# Every number is copied from the [[source]] that cites it; absent numbers are listed under [[gap]].
+# `fv-lab run gold` (plan D1/D3) fills [last_validated] and replaces these with its own run record.
+# MiniMax-H3 + the Pika H3 Flex Ref2VA rank-128 task adapter as an unmerged branch: 6 forwards
+# (re-noise ladder, knots 1000/750/500/250/100/40, shifts 12 / 3, no CFG), dense attention, MXFP8 base.
+# Licence: MiniMax H3 Community License; territory excludes US/EU/UK/South Korea
+# (docs/ports/pika-integration.md). No commercial-readiness claim.
+
+schema = 1
+
+[model]
+variant = "pika-h3-flex-ref2va"
+family = "h3"
+profile = "h3/pika_h3_flex_ref2va_dense"
+
+[tier]
+gpu = "RTX PRO 6000 Blackwell"
+sm = 120
+vram_gib = 96
+offer = "GKE g4-standard-48 (1x RTX PRO 6000 96GB), us-central1 spot; GPU-verified 2026-12-15, gold run pending"
+
+[workload]
+width = 1344
+height = 768
+frames = 124
+fps = 24
+steps = 6
+prompt_set = "scripts/gpu/prompts-eval.json (the five gate prompts)"
+note = "GPU-verified 2026-12-15 on GKE RTX PRO 6000 (Ref2VA 768p 5s 1635s, 1344x768 124f 24fps AAC 32kHz stereo, frames viewed coherent; peak sampled 71455 MiB for the job) but no gold run, so every number below stays a gap. Perf note: 1635s is ~19x the FL2VA 87s case - ref trunk / branch path perf follow-up. Oracle not run (exclusion). Ref2VA at the 768p 16:9 bucket. The reference repository's runs (h3-rs pika-flex, its own binary) are not fastvideo-rs numbers and none is copied here."
+
+[latency]
+
+[quality]
+
+[cost]
+
+[[source]]
+fields = []
+path = "docs/ports/pika-h3-flex.md"
+heading = "Recipe"
+date = "2026-12-14"
+note = "The recipe (adapter, ladder, buckets, tasks) and where each semantic came from. Not a measurement source."
+
+[[gap]]
+field = "latency.p50_s"
+why = "no gold run of this variant yet (GPU cases verified 2026-12-15 are not a gold run)"
+
+[[gap]]
+field = "latency.min_s"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "latency.max_s"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "latency.denoise_s"
+why = "no gold run of this variant yet; h3-rs Server Edition timings are another binary and are not copied"
+
+[[gap]]
+field = "latency.decode_s"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "latency.load_s"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "latency.peak_gib"
+why = "no gold run of this variant yet; BF16-resident upstream is about 129 GiB on GB200 and will not fit 96GB, the served path is MXFP8 base + bf16 branch factors (about 1.29 GiB) with offload as needed"
+
+[[gap]]
+field = "latency.fps"
+why = "a clip, not a stream"
+
+[[gap]]
+field = "latency.ttff_s"
+why = "a clip, not a stream"
+
+[[gap]]
+field = "quality.psnr_vs_upstream_min_db"
+why = "no oracle measurement yet (exclusion); the checklist in docs/ports/pika-integration.md names the comparison"
+
+[[gap]]
+field = "quality.lpips_vs_upstream_max"
+why = "no measurement against the release's PyTorch run yet"
+
+[[gap]]
+field = "quality.sharpness_ratio"
+why = "no measurement yet"
+
+[[gap]]
+field = "quality.jitter_ratio"
+why = "no measurement yet"
+
+[[gap]]
+field = "cost.usd_per_hr"
+why = "GKE spot price to be read from the Billing Catalog at provisioning; no dated price copied"
+
+[[gap]]
+field = "cost.usd_per_clip"
+why = "derived from latency.p50_s, which has no gold run yet"

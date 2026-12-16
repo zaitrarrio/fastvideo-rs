@@ -1,0 +1,66 @@
+# MuseTalk v1.5 lip-sync sidecar (docs/ports/musetalk.md): the dub stage
+# after the video-only Wan family, plus our port alone on a fixture clip.
+# Mirrors lab/cells/mmaudio-sidecar.toml; NOT a served variant (no
+# families/*.toml row, no lab/gold file, no EMBEDDED_GOLD entry).
+#
+# `wan13-lipsync`: FastWan 1.3B DMD at 480x832, 81 frames, warm, with
+# `--lipsync {fixture speech}` (the finished clip is re-rendered around
+# the mouth and the speech muxed in as AAC; benchmark.json's `lipsync`
+# holds the video / dub / end-to-end split and the dub real-time
+# factor). Mutually exclusive with `--audio mmaudio` in v1 (both fight
+# over the audio track; the CLI and the Wan pipeline refuse the pair).
+# `ours-dub`: our port alone (`fv-gpucheck musetalk dub`) on the fixture
+# clip, three timed runs (dubbed.mp4, musetalk.json in its directory).
+#
+# Face boxes: v1 has NO detector (DWPose/S3FD not ported; YuNet deferred
+# — docs/ports/musetalk.md "Face boxes"). Both arms take caller-supplied
+# upstream-style crop boxes from the fixture files below, via
+# FASTVIDEO_MUSETALK_BBOX (wan arm) / --bbox (ours-dub). The wan arm's
+# box file must match the deterministic seed-1024 clip's face: record it
+# from the first run's frames (upstream DWPose offline, or by hand)
+# before this arm is a gate — until then it is a smoke arm, and a wrong
+# box dubs the wrong region without erroring. That is the v1 quality
+# gap, stated plainly.
+#
+# Fixtures live in the musetalk-v15 tree (fixtures/speech.wav,
+# fixtures/clip.mp4, fixtures/clip-bbox.json, fixtures/wan13-bbox.json)
+# so the arm gates cover them. OPEN: fixture provenance/licence (speech
+# wav + face clip) and placing them in the tree — the tree itself is
+# not on a volume or in R2 yet (owner approval pending 2026-12-13;
+# fetch-musetalk.sh is pod-local only until then). The tier is therefore
+# weights = "volume" and cannot run until the tree lands; do not switch
+# it to volume+r2 before the R2 publish + weights-r2.tsv row exist.
+#
+# Each arm gates on a verify-weights.sh cell whose trees are exactly the
+# arm's: `fastwan21-1.3b-musetalk` (the Wan tree and musetalk-v15,
+# composite cell added in lockstep), `musetalk-v15`.
+# Licence: MuseTalk v1.5 weights MIT with the HDTF training-data caveat
+# (docs/ports/musetalk.md "Weights"); SD-VAE MIT, Whisper Apache-2.0/MIT,
+# BiSeNet MIT. No CC-BY-NC component, unlike MMAudio.
+# Schema: crates/fastvideo-lab/schemas/cell.v1.json.
+schema = 1
+name = "musetalk-sidecar"
+description = "The MuseTalk v1.5 lip-sync sidecar on FastWan 1.3B DMD (wan gen --lipsync, 480x832x81, warm), then our MuseTalk port alone on a fixture clip, timed"
+
+[workload]
+model = "wan musetalk"
+prompt = "A woman speaking to camera in a bright studio, head and shoulders, frontal face, natural mouth movement."
+seed = 1024
+frames = 81
+note = "frames is wan gen's command-line default --num-frames 81 at its default 480x832 (wan_stage.rs); the speech fixture drives the dub length, so keep it near 81/16 = 5.06 s or the output frame count follows the audio (floor(duration*fps), source ping-pongs); ours-dub reads the fixture clip, not wan13-lipsync's output, so the arms are independent"
+
+[[arm]]
+name = "wan13-lipsync"
+gate = "fastwan21-1.3b-musetalk"
+trees = ["fastwan21-1.3b", "musetalk-v15"]
+env = ["FASTVIDEO_MUSETALK_WEIGHTS={weights}/musetalk-v15", "FASTVIDEO_MUSETALK_BBOX={weights}/musetalk-v15/fixtures/wan13-bbox.json", "FASTVIDEO_TAE_DIR={tae}"]
+argv = ["--mode", "fast", "--vsa", "wan", "gen", "--weights", "{weights}/fastwan21-1.3b", "--prompt", "{prompt}", "--seed",
+  "{seed}", "--num-frames", "{frames}", "--warm", "--lipsync", "{weights}/musetalk-v15/fixtures/speech.wav", "--clip-dir", "{runs}/{arm}/frames"]
+
+[[arm]]
+name = "ours-dub"
+gate = "musetalk-v15"
+trees = ["musetalk-v15"]
+argv = ["--mode", "fast", "musetalk", "dub", "--weights", "{weights}/musetalk-v15", "--video",
+  "{weights}/musetalk-v15/fixtures/clip.mp4", "--audio", "{weights}/musetalk-v15/fixtures/speech.wav",
+  "--bbox", "{weights}/musetalk-v15/fixtures/clip-bbox.json", "--runs", "3", "--out", "{runs}/{arm}"]

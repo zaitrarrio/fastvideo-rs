@@ -98,6 +98,17 @@ sana-video-2b-480p	Efficient-Large-Model/SANA-Video_2B_480p_diffusers	model_inde
 # apple/DFN5B-CLIP-ViT-H-14-384) plus converted safetensors: fetch it with scripts/gpu/fetch-mmaudio.sh.
 # The row below is the MMAudio part for hf-fm fetchers.
 mmaudio-44k-v2	hkchengrex/MMAudio	weights/mmaudio_large_44k_v2.pth ext_weights/v1-44.pth ext_weights/synchformer_state_dict.pth
+# musetalk-v15 spans four repos (TMElyralab/MuseTalk, stabilityai/sd-vae-ft-mse,
+# openai/whisper-tiny, ManyOtherFunctions/face-parse-bisent) plus converted
+# fp16 safetensors: fetch it with scripts/gpu/fetch-musetalk.sh. NOT on a
+# volume or in R2 yet (owner approval pending 2026-12-13; pod-local only).
+# The row below is the MuseTalk part for hf-fm fetchers.
+musetalk-v15	TMElyralab/MuseTalk	musetalkV15/unet.pth musetalkV15/musetalk.json
+# DWD UltraFrame (fastvideo-dwd, AGPL; 2026-12-15, owner-approved): R2 only (fv-weights/weights/<dest>/<rev>/, sha256.txt),
+# not on the EU volume. The adapter (8 F16 Sol layers), the LMS x2 latent upscaler, ComfyUI's pruned Ref2VA base.
+dwd-ultraframe	Relic-Studios/DWD-UltraFrame	DWD_Ultraframe.safetensors
+h3-latent-upscaler	Alissonerdx/Minimax-H3-ComfyUI	latent_upscaler/h3_upscaler_lms_v0.1.safetensors
+minimax-h3-comfy	Comfy-Org/MiniMax-H3	diffusion_models/minimax_h3_ref2va_pruned_bf16.safetensors
 # auxiliary/: small pinned non-Hub weights (TAE decoders, LPIPS, the Real-ESRGAN upscaler). dest<TAB>url:<pinned url><TAB>sha256:<hex> size:<bytes>.
 # Same files and hashes as fetch-tae.sh / fetch_taehv.sh / fetch-lpips.sh; runpod.sh's Hub fetch skips auxiliary/ rows,
 # verify-weights.sh aux checks each file's size and SHA-256.
@@ -217,3 +228,11 @@ avatar-rs/kandinsky-s2v-1.0-lite-distill	kandinskylab/Kandinsky-S2V-1.0-Lite-dis
 avatar-rs/ditto-talkinghead	digital-avatar/ditto-talkinghead	README.md LICENSE ditto_cfg/* ditto_pytorch/models/* ditto_pytorch/aux_models/hubert_streaming_fix_kv.onnx ditto_pytorch/aux_models/landmark203.onnx ditto_pytorch/aux_models/face_landmarker.task ditto_onnx/appearance_extractor.onnx ditto_onnx/blaze_face.onnx ditto_onnx/decoder.onnx ditto_onnx/face_mesh.onnx ditto_onnx/hubert.onnx ditto_onnx/landmark106.onnx ditto_onnx/landmark203.onnx ditto_onnx/lmdm_v0.4_hubert.onnx ditto_onnx/motion_extractor.onnx ditto_onnx/stitch_network.onnx ditto_onnx/warp_network.onnx ditto_onnx/warp_network_ori.onnx ditto_onnx/libgrid_sample_3d_plugin.so
 avatar-rs/ampixa-talkinghead	ampixa/talkinghead	README.md LICENSE NOTICE MANIFEST.json common/* full/* realtime/* onnx/* web/* coreml/*
 avatar-rs/avtr-1	avaturn-live/avtr-1	README.md LICENSE THIRD-PARTY-NOTICES.md build_artifacts/* avatars_artifacts/*
+
+# pika-h3-flex (docs/ports/pika-integration.md): Pika H3 Flex rank-128 task
+# adapters only (fl2va/ + ref2va/, ~5.16 GiB); do NOT publish the release
+# repo's duplicated base components (~210 GB) or the ComfyUI LoRAs. Licence:
+# MiniMax H3 Community License, territory excludes US/EU/UK/South Korea.
+# PENDING_R2: R2 publication not approved yet (2026-12-15); no
+# weights-r2.tsv row until publish + verify, gold arms skip meanwhile.
+pika-h3-flex	Pika-Labs/Pika-H3-Flex	fl2va/adapter.safetensors fl2va/manifest.json ref2va/adapter.safetensors ref2va/manifest.json

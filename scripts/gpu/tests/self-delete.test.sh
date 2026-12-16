@@ -62,6 +62,7 @@ LOCAL=(
   scripts/gpu/fetch-hub-tree.sh
   scripts/gpu/fetch-ltx-iclora.sh
   scripts/gpu/fetch-mmaudio.sh
+  scripts/gpu/fetch-musetalk.sh
   scripts/gpu/r2-copy-volume.sh
   scripts/gpu/r2-fetch-bench.sh
   scripts/gpu/r2-fill-volume.sh

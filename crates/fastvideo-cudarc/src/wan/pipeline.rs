@@ -316,6 +316,14 @@ pub struct WanTimings {
     pub audio_generate_s: f64,
     /// Seconds of audio produced.
     pub audio_clip_s: f64,
+    /// The opt-in lip-sync sidecar (`FASTVIDEO_WAN_LIPSYNC=<wav>`,
+    /// `crate::musetalk::sidecar`): read-back, MuseTalk dub and the
+    /// speech mux, after the mp4 and before the PNGs. 0 when off.
+    pub lipsync_s: f64,
+    /// Of `lipsync_s`: the dub itself (face+audio+unet+blend stages).
+    pub lipsync_generate_s: f64,
+    /// Seconds of dubbed video produced.
+    pub lipsync_clip_s: f64,
 }
 
 /// What [`WanPipeline::generate_to`] produced.
@@ -1118,6 +1126,30 @@ impl WanPipeline {
         timings.rgb_s = split.rgb_s;
         timings.push_s = split.push_s;
         timings.wait_s = split.wait_s;
+        if crate::musetalk::sidecar::requested() && crate::mmaudio::sidecar::requested() {
+            return Err(PipelineError::Message(
+                "FASTVIDEO_WAN_LIPSYNC and FASTVIDEO_WAN_AUDIO=mmaudio are \
+                 mutually exclusive in v1: both fight over the audio track \
+                 (docs/ports/musetalk.md)"
+                    .into(),
+            ));
+        }
+        if let (true, Some(p)) = (crate::musetalk::sidecar::requested(), &mp4_path) {
+            let wav = fastvideo_models::settings::env_var_os("FASTVIDEO_WAN_LIPSYNC")
+                .map(std::path::PathBuf::from)
+                .expect("requested() implies FASTVIDEO_WAN_LIPSYNC is set");
+            let timer = std::time::Instant::now();
+            let rep = crate::musetalk::sidecar::run_on_mp4(Path::new(p), &wav, frames, cfg.fps)?;
+            timings.lipsync_s = timer.elapsed().as_secs_f64();
+            timings.lipsync_generate_s = rep.face_s + rep.audio_s + rep.unet_s + rep.blend_s;
+            timings.lipsync_clip_s = rep.clip_s;
+            super::log::info(format_args!(
+                "lipsync sidecar (musetalk): {:.2}s dub, {:.2}s total, rtf {:.3} -> {p}",
+                timings.lipsync_generate_s,
+                timings.lipsync_s,
+                rep.lipsync_rtf()
+            ));
+        }
         if let (true, Some(p)) = (crate::mmaudio::sidecar::requested(), &mp4_path) {
             let timer = std::time::Instant::now();
             let rep = crate::mmaudio::sidecar::run_on_mp4(

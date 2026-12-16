@@ -449,6 +449,7 @@ pub const SMALL_FAMILIES: &[&str] = &[
     "glm_image",
     "stable_audio",
     "mmaudio",
+    "musetalk",
 ];
 
 /// The spec of any family `fastvideo-core` registers (its
@@ -469,6 +470,7 @@ pub fn family_spec(name: &str) -> Option<ModelSpec> {
         "flux" => small_spec("flux", &[F::Flux, RT, F::TextEncoder]),
         "flux2" => small_spec("flux2", &[F::Flux2, RT, F::TextEncoder]),
         "mmaudio" => small_spec("mmaudio", &[F::MmAudio, RT]),
+        "musetalk" => small_spec("musetalk", &[F::MuseTalk, RT]),
         "kandinsky5" => small_spec("kandinsky5", &[RT, F::TextEncoder]),
         "longcat" => small_spec("longcat", &[RT, F::TextEncoder]),
         "gen3c" => small_spec("gen3c", &[RT, F::TextEncoder]),

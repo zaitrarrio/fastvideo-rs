@@ -229,6 +229,7 @@ against Hub weights is still gated on those weights. See
 | `stable_audio_open_1_0` | t2a | `FastVideo/stable-audio-open-1.0-Diffusers` | T5 / CLIP |
 | `stable_audio_open_small` | t2a | `FastVideo/stable-audio-open-small-Diffusers` | T5 / CLIP |
 | `mmaudio_large_44k_v2` | v2a, t2a | `hkchengrex/MMAudio` (tree from `scripts/gpu/fetch-mmaudio.sh`) | CLIP DFN5B text; CLIP + Synchformer visual. Also the opt-in Wan soundtrack stage (`--audio mmaudio`). See [ports/mmaudio.md](ports/mmaudio.md) |
+| `musetalk_v15` | control | `TMElyralab/MuseTalk` (tree from `scripts/gpu/fetch-musetalk.sh`) | Whisper-tiny audio; caller-supplied final face crop boxes, extra_margin included (no detector in v1). Also the opt-in Wan lip-sync stage (`--lipsync <wav>`). See [ports/musetalk.md](ports/musetalk.md) |
 
 The Apple Silicon scaffold `fastvideo-mlx` (host stubs, `mlx-rs` behind a
 feature, no generate path) was retired in plan B6
@@ -370,7 +371,7 @@ process: the first read is cached).
 | `FASTVIDEO_H3_FUSE` | env, then profile | flag | `1` | once per process | H3 | `kernel_fusion` | H3 fused MXFP8 activation and residual-plus-norm kernels (bit-identical); `0` runs the separate ops. |
 | `FASTVIDEO_H3_GLUE` | env, then profile | flag | `1` | once per process | H3 | `kernel_fusion` | H3 glue kernels between the fused ops (bit-identical); `0` runs the separate ops. |
 | `FASTVIDEO_H3_GRAPHS` | env, then profile | flag | `0` | per call | H3 | `cuda_graphs` | CUDA-graph capture of the H3 denoise step. |
-| `FASTVIDEO_H3_LORA_BRANCH` | env, then profile | text: `1` / `on` / `true` / `branch`, or `0` / `off` / `false` / `merge` (trimmed; empty is unset); anything else is an error | `1` for the LongLive-Plug recipes (`h3-plug-4step`, `h3-plug-cfg`), `0` for every other adapter | per load | H3 | `lora` | Run an H3 adapter's low-rank pairs as an unmerged branch (`y = W x + B (A x)`, the base quantized alone) instead of merging them into the weights. |
+| `FASTVIDEO_H3_LORA_BRANCH` | env, then profile | text: `1` / `on` / `true` / `branch`, or `0` / `off` / `false` / `merge` (trimmed; empty is unset); anything else is an error | `1` for the LongLive-Plug (`h3-plug-4step`, `h3-plug-cfg`) and Pika H3 Flex (`pika-h3-flex`, `pika-h3-flex-ref2va`) recipes, `0` for every other adapter | per load | H3 | `lora` | Run an H3 adapter's low-rank pairs as an unmerged branch (`y = W x + B (A x)`, the base quantized alone) instead of merging them into the weights. |
 | `FASTVIDEO_H3_LORA_DEVICE` | env, then profile | flag | `1` | once per process | H3 | `lora` | Fuse H3 LoRAs on the device. |
 | `FASTVIDEO_H3_LORA_VERIFY` | env, then profile | flag | `0` | once per process | H3 | `debug` | Check the device LoRA fusion against the host. |
 | `FASTVIDEO_H3_LTX_ADAPTER` | env | text: a path | found beside the H3 weights | per load | H3 | `weights` | Spark bridge LTX adapter checkpoint. |
@@ -442,11 +443,14 @@ process: the first read is cached).
 | `FASTVIDEO_LTX_VAE_FAST` | env, then profile | flag | `1` | once per process | LTX-2 | `video_decoder` | LTX conv VAE tiled decode on the channels-last bf16 decoder (default on); `0` restores the f32 streaming decoder. |
 | `FASTVIDEO_MMAUDIO_INJECT` | env | text: comma-separated stage names | unset | per call | MMAudio | `debug` | MMAudio stages whose reference tensors are injected. |
 | `FASTVIDEO_MMAUDIO_WEIGHTS` | env | text: a directory | `MMAUDIO_MODEL_PATH`, else under `FV_WEIGHTS` | per load | MMAudio | `weights` | MMAudio weights root. |
+| `FASTVIDEO_MUSETALK_BBOX` | env | text: x1,y1,x2,y2 or a per-frame box file | unset | per generate | MuseTalk | `face` | MuseTalk final face crop box(es), extra_margin included; required in v1 (no detector). |
+| `FASTVIDEO_MUSETALK_WEIGHTS` | env | text: a directory | `MUSETALK_MODEL_PATH`, else under `FV_WEIGHTS` | per load | MuseTalk | `weights` | MuseTalk weights root. |
 | `FASTVIDEO_NVFP4` | env, then profile | text: `0` / `off` / `false` / `none` / `no`, `1` / `static_6` / `te` / ..., `static_4`, `mse` / `4o6` (any case); unknown = off | `0` | per load | runtime | `ffn_precision` | W4A4 dequant (`1` → `static_6`; `mse` for FourOverSix). LTX-2: the video FFN on NVFP4 tensor cores (`static_6` / `static_4`). |
 | `FASTVIDEO_NVFP4_COSMOS_STEPS` | reserved (not read) | text: `1` / `true` / `on` / `yes` (trimmed, any case) | `0` | per load | Cosmos | `ffn_precision` | Reserved: restrict NVFP4 to the middle Cosmos steps (the parser exists, no reader yet). |
 | `FASTVIDEO_NVFP4_LTX_VIDEO_FFN` | reserved (not read) | text: `1` / `true` / `on` / `yes` (trimmed, any case) | `0` | per load | LTX-2 | `ffn_precision` | Reserved: restrict NVFP4 to the LTX video FFN (the parser exists, no reader yet). |
 | `FASTVIDEO_NVFP4_OXIDE_GEMM` | env, then profile | text: `1` / `true` / `on` / `yes` (trimmed, any case) | `0` | per call | runtime | `kernel_choice` | Tile-IR W4A4 GEMM (profile `[kernels] nvfp4_gemm`); off until it beats cuBLAS bf16. |
 | `FASTVIDEO_NVRTC_PTX` | env, then profile | flag | `0` | per load | runtime | `kernel_choice` | Have NVRTC emit PTX instead of SASS. |
+| `FASTVIDEO_PIKA_ROOT` | env | text: a directory | `<base_root>/../pika-h3-flex` | per load | H3 | `lora` | Where the Pika H3 Flex task adapters live (`fl2va/`, `ref2va/`). |
 | `FASTVIDEO_PISA_FIRST_ORDER` | env, then profile | keyword | `1` | per call | runtime | `attention` | `0` drops PISA's first-order term. |
 | `FASTVIDEO_PISA_KERNEL` | env, then profile | keyword | `fused` | per call | runtime | `kernel_choice` | `legacy` runs the unfused PISA kernel. |
 | `FASTVIDEO_PJRT_PLUGIN` | env | text: a file path (empty = unset) | `TPU_LIBRARY_PATH`, else the Python `libtpu` package's `libtpu.so` | once per process | runtime | `tpu` | PJRT plugin `fastvideo tpu` loads (`--plugin` wins; ADR-0025). |
@@ -524,6 +528,7 @@ process: the first read is cached).
 | `FASTVIDEO_WAN_FUSE` | env, then profile | flag | `1` | once per process | Wan | `kernel_fusion` | Wan block residual + LayerNorm (+ AdaLN) as one kernel under bf16 activations (default on); `0` runs the byte-identical two-kernel form. |
 | `FASTVIDEO_WAN_GRAPH` | env, then profile | flag | `1` | once per process | Wan | `cuda_graphs` | CUDA-graph capture of the Wan step. |
 | `FASTVIDEO_WAN_GRAPH_CUBLAS_WS_MIB` | env, then profile | usize | `32` | per call | Wan | `memory` | cuBLAS workspace for graph-captured GEMMs. |
+| `FASTVIDEO_WAN_LIPSYNC` | env | text: a speech wav path | unset | per generate | MuseTalk | `lipsync` | MuseTalk lip-sync dub for Wan clips (the speech wav). |
 | `FASTVIDEO_WAN_MOE` | env | text: `auto` / empty, `both` / `resident`, `swap` / `parked` (trimmed, any case); anything else is an error | `auto` | per load | Wan | `residency` | Wan 2.2 A14B experts: `auto` (both resident when the free memory after UMT5 covers two bf16 experts plus `FASTVIDEO_WAN_MOE_HEADROOM_GIB`, else `swap`), `both`, or `swap` (both parked in pinned host memory, swapped at the 0.875 boundary). See [ports/sol-wan-ltx23.md](ports/sol-wan-ltx23.md). |
 | `FASTVIDEO_WAN_MOE_HEADROOM_GIB` | env | text: GiB as a finite `f64` ≥ 0 (trimmed) | `36` | per load | Wan | `residency` | Headroom `FASTVIDEO_WAN_MOE=auto` keeps beside two experts. |
 | `FASTVIDEO_WAN_PISA` | env | text: `1`, `pisa`, `true` or `on` (trimmed), else `WAN22_PISA` | `0` | per load | Wan | `attention_backend` | Wan PISA sparse attention. |

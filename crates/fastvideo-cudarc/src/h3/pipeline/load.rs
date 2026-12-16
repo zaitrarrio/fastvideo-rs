@@ -74,8 +74,14 @@ pub enum H3AdapterPlan {
     Vdn,
     /// A LongLive-Plug H3 recipe.
     Plug(PlugRecipe),
+    /// Pika H3 Flex: the trunk's rank-128 task adapter as a branch
+    /// (docs/ports/pika-h3-flex.md).
+    Pika(PikaTrunk),
     /// A MiniMax-H3 Turbo LoRA folded into the bf16 weights.
     Turbo { turbo: TurboLora, forwards: usize },
+    /// A caller's ComfyUI-layout LoRA file ([`H3PipelineOptions::lora`]),
+    /// alpha = rank, at `adapter_strength` (default 1).
+    ComfyLora(PathBuf),
 }
 
 impl H3AdapterPlan {
@@ -92,9 +98,11 @@ impl H3AdapterPlan {
             ),
             Self::Vdn => "vdn".into(),
             Self::Plug(p) => format!("plug {}", p.name),
+            Self::Pika(t) => format!("pika-h3-flex {}", t.dir()),
             Self::Turbo { turbo, forwards } => {
                 format!("turbo {} forwards={forwards}", turbo.stem())
             }
+            Self::ComfyLora(p) => format!("comfy lora {}", p.display()),
         }
     }
 }
@@ -278,7 +286,10 @@ impl H3LoadPlan {
             crate::h3::vae::nvfp4_setting_from(settings)?,
             facts.live_sm_major(),
         )?;
-        let schedule = H3JointSchedule::from_contract(&contract).map_err(msg)?;
+        let schedule = match options.schedule.clone() {
+            Some(s) => s,
+            None => H3JointSchedule::from_contract(&contract).map_err(msg)?,
+        };
         if contract.dense {
             options.dense = true;
         }
@@ -486,6 +497,7 @@ impl H3LoadPlan {
                 FastH3PreviewVariant::from_recipe(r).is_some()
                     || is_sol_h3_recipe(r)
                     || PlugRecipe::is_plug(r)
+                    || is_pika_recipe(r)
                     || parse_turbo_recipe(r).is_some()
             });
         let skip_adaln = !has_adapter && options.adaln_cache.as_deref().is_some_and(Path::is_file);
@@ -574,6 +586,23 @@ impl H3LoadPlan {
                 )));
             }
             H3AdapterPlan::Plug(plug)
+        } else if let Some(trunk) = options.recipe.as_deref().and_then(trunk_for_recipe) {
+            // The recipe names the trunk; the load must agree, or the
+            // adapter would land on the wrong transformer.
+            match (trunk, options.ref2va) {
+                (PikaTrunk::Fl2va, true) => {
+                    return Err(msg(
+                        "recipe pika-h3-flex: the FL2VA adapter runs on the base transformer (T2VA/I2VA/L2VA/FL2VA), not Ref2VA; use pika-h3-flex-ref2va".to_string(),
+                    ));
+                }
+                (PikaTrunk::Ref2va, false) => {
+                    return Err(msg(
+                        "recipe pika-h3-flex-ref2va: the Ref2VA adapter needs the Ref2VA trunk (ref2va=true / the pika-h3-flex-ref2va variant)".to_string(),
+                    ));
+                }
+                _ => {}
+            }
+            H3AdapterPlan::Pika(trunk)
         } else if let Some(turbo) = options.recipe.as_deref().and_then(parse_turbo_recipe) {
             let (turbo, forwards) = turbo.map_err(msg)?;
             if options.ref2va {
@@ -585,6 +614,17 @@ impl H3LoadPlan {
             H3AdapterPlan::Turbo { turbo, forwards }
         } else {
             H3AdapterPlan::None
+        };
+        let adapter = match (&options.lora, adapter) {
+            (None, a) => a,
+            (Some(p), H3AdapterPlan::None) => H3AdapterPlan::ComfyLora(p.clone()),
+            (Some(p), a) => {
+                return Err(msg(format!(
+                    "h3: a LoRA file ({}) beside the recipe's adapter ({})",
+                    p.display(),
+                    a.describe()
+                )))
+            }
         };
         // The step-output seam: TeaCache over the recipe's forwards unless
         // the technique names its own count.
@@ -1171,6 +1211,53 @@ impl H3LoadPlan {
                 ));
                 Some(fuse)
             }
+            H3AdapterPlan::Pika(trunk) => {
+                let trunk = *trunk;
+                let pika_root = fastvideo_models::settings::env_var_os(
+                    fastvideo_models::h3::pika::PIKA_ROOT_ENV,
+                )
+                .map(std::path::PathBuf::from);
+                let path = fastvideo_models::h3::pika::resolve_adapter(
+                    trunk,
+                    root,
+                    pika_root.as_deref(),
+                    options.adapter.as_deref(),
+                )
+                .map_err(msg)?;
+                let fuse = crate::h3::lora::H3LoraFuse::open(
+                    &map,
+                    &path,
+                    fastvideo_models::h3::pika::PIKA_ALPHA,
+                    1.0,
+                )?;
+                if fuse.pairs_total != fastvideo_models::h3::pika::PIKA_PAIRS
+                    || fuse.rank != fastvideo_models::h3::pika::PIKA_RANK
+                {
+                    return Err(msg(format!(
+                        "pika-h3-flex {}: {} pairs rank {} in {}, expected {} pairs rank {} ({} {})",
+                        trunk.dir(),
+                        fuse.pairs_total,
+                        fuse.rank,
+                        path.display(),
+                        fastvideo_models::h3::pika::PIKA_PAIRS,
+                        fastvideo_models::h3::pika::PIKA_RANK,
+                        fastvideo_models::h3::pika::PIKA_REPO,
+                        trunk.adapter_rel(),
+                    )));
+                }
+                crate::rt::log::info(format_args!(
+                    "h3 pika-h3-flex {}: fuse {} pairs rank={} alpha={} scale={} ({}; {}; licence: {})",
+                    trunk.dir(),
+                    fuse.pairs_total,
+                    fuse.rank,
+                    fuse.alpha,
+                    fuse.effective_scale(),
+                    path.display(),
+                    trunk.release_id(),
+                    fastvideo_models::h3::pika::PIKA_LICENCE
+                ));
+                Some(fuse)
+            }
             H3AdapterPlan::Turbo { turbo, forwards } => {
                 // MiniMax-H3 Turbo LoRA (the MiniMax-H3-Turbo-Lora Space): base
                 // MiniMax-H3 + one adapter folded into the bf16 weights here, before
@@ -1200,13 +1287,35 @@ impl H3LoadPlan {
                 ));
                 Some(fuse)
             }
+            H3AdapterPlan::ComfyLora(path) => {
+                let strength = options.adapter_strength.unwrap_or(1.0);
+                let fuse = crate::h3::lora::H3LoraFuse::open_turbo(
+                    &map,
+                    path,
+                    TurboLora::Larry,
+                    strength,
+                )?;
+                crate::rt::log::info(format_args!(
+                    "h3 lora {}: {} pairs rank={} strength={strength}",
+                    path.display(),
+                    fuse.pairs_total,
+                    fuse.rank,
+                ));
+                Some(fuse)
+            }
         };
         // How the pairs reach the linears: an unmerged branch for the Plug
         // recipes (a merge keeps only what survives the device weight's
         // rounding; docs/techniques.md "LongLive-Plug recipes"), the merge
         // for everything else; `FASTVIDEO_H3_LORA_BRANCH` overrides.
         if let Some(fuse) = lora.as_mut() {
-            let plug = matches!(self.adapter, H3AdapterPlan::Plug(_));
+            // Plug / Pika adapters and a caller's LoRA file default to the
+            // branch: their deltas are not rounded away by a bf16 (or
+            // quantized) base.
+            let plug = matches!(
+                self.adapter,
+                H3AdapterPlan::Plug(_) | H3AdapterPlan::Pika(_) | H3AdapterPlan::ComfyLora(_)
+            );
             let mode =
                 crate::h3::lora::LoraMode::from_settings(&fastvideo_models::settings::Live, plug)?;
             fuse.set_mode(mode);
