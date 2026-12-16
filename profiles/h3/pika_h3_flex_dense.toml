@@ -1,0 +1,23 @@
+# Pika H3 Flex FL2VA served as a family variant (families/h3.toml
+# `pika-h3-flex`): base MiniMax-H3 with the rank-128 FL2VA task adapter
+# (Pika-Labs/Pika-H3-Flex `fl2va/adapter.safetensors`) run as an unmerged
+# branch at forward time (FASTVIDEO_H3_LORA_BRANCH, default on for the
+# Pika recipes), the base quantized to MXFP8 alone, bf16 activations,
+# dense attention (no VSA in the release), the six-forward re-noise
+# ladder (knots 1000/750/500/250/100/40, shifts 12 / 3, no CFG).
+# docs/ports/pika-h3-flex.md.
+
+[id]
+name = "pika_h3_flex_dense"
+family = "minimax_h3"
+description = "Pika H3 Flex FL2VA (6-forward re-noise ladder), the rank-128 adapter as an unmerged branch, dense attention, MXFP8."
+
+[pipeline]
+model = "h3"
+recipe = "pika-h3-flex"
+
+[techniques.dense_attention]
+
+[techniques.mxfp8]
+
+[techniques.bf16_activations]

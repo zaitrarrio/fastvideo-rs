@@ -8,6 +8,7 @@ pub mod lora;
 pub mod memory;
 pub mod mrope;
 pub mod packing;
+pub mod pika;
 pub mod presentation;
 pub mod reference;
 pub mod schedule;
