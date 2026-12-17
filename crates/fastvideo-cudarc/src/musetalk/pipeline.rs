@@ -355,7 +355,7 @@ impl MuseTalkPipeline {
         let mut out_frames: Vec<Vec<u8>> = Vec::with_capacity(num_frames);
         for i in 0..num_frames {
             let key = (src_index[i], bboxes[i]);
-            if !mask_cache.contains_key(&key) {
+            if let std::collections::hash_map::Entry::Vacant(slot) = mask_cache.entry(key) {
                 let crop_box = blend::expanded_crop_box(bboxes[i]);
                 let expanded =
                     blend::expanded_crop(&video.frames[src_index[i]], width, height, crop_box);
@@ -374,7 +374,7 @@ impl MuseTalkPipeline {
                     bboxes[i],
                     &parse,
                 );
-                mask_cache.insert(key, (mask, crop_box, crop_w));
+                slot.insert((mask, crop_box, crop_w));
             }
             let (mask, crop_box, crop_w) = &mask_cache[&key];
             out_frames.push(blend::composite(
