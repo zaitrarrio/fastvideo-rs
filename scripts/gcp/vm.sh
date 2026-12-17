@@ -106,8 +106,8 @@ family_machine() {
 # FV_GCP_SECRETS_FILE: KEY=VALUE lines (only SECRET_NAMES, HF_TOKEN and the
 # Cloudflare pair below), exported into this process; values never echoed.
 # The Cloudflare credentials' one pair of names, CLOUDFLARE_ACCOUNT_ID and
-# CLOUDFLARE_API_TOKEN, stands in for fv-serve's FV_CF_ACCOUNT_ID /
-# FV_CF_API_TOKEN when those are unset (the VM still gets the FV_CF_* names).
+# CLOUDFLARE_API_TOKEN, wins over the older FV_CF_ACCOUNT_ID /
+# FV_CF_API_TOKEN, which are their fallbacks (the VM gets the FV_CF_* names).
 load_secrets_file() {
   local f="${FV_GCP_SECRETS_FILE:-}" line k v ok n
   if [[ -n "$f" ]]; then
@@ -120,8 +120,8 @@ load_secrets_file() {
       export "$k=$v"
     done <"$f"
   fi
-  [[ -n "${FV_CF_ACCOUNT_ID:-}" || -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]] || export FV_CF_ACCOUNT_ID="$CLOUDFLARE_ACCOUNT_ID"
-  [[ -n "${FV_CF_API_TOKEN:-}" || -z "${CLOUDFLARE_API_TOKEN:-}" ]] || export FV_CF_API_TOKEN="$CLOUDFLARE_API_TOKEN"
+  [[ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]] || export FV_CF_ACCOUNT_ID="$CLOUDFLARE_ACCOUNT_ID"
+  [[ -z "${CLOUDFLARE_API_TOKEN:-}" ]] || export FV_CF_API_TOKEN="$CLOUDFLARE_API_TOKEN"
   return 0
 }
 

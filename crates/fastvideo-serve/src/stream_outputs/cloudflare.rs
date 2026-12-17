@@ -290,13 +290,13 @@ impl CfStream {
                 self.s.account_id
             ),
             Ok(st) => format!(
-                ": Cloudflare says the token is {st}: make a new one with Account > Stream > Edit, no expiry and no IP filter, and replace the one this server reads as FV_CF_STREAM_API_TOKEN, else CLOUDFLARE_API_TOKEN (the Studio Worker's CLOUDFLARE_API_TOKEN secret; then start a new pod) {DOC}"
+                ": Cloudflare says the token is {st}: make a new one with Account > Stream > Edit, no expiry and no IP filter, and replace the one this server reads as CLOUDFLARE_API_TOKEN, else FV_CF_STREAM_API_TOKEN (the Studio Worker's CLOUDFLARE_API_TOKEN secret; then start a new pod) {DOC}"
             ),
             Err(Some(d)) if d.to_ascii_lowercase().contains("location") => format!(
                 ": the token is filtered to client IPs and this host is not one of them (tokens/verify: {d}); every new pod has another address, so remove the token's Client IP Address Filtering {DOC}"
             ),
             Err(Some(d)) => format!(
-                ": Cloudflare refuses the token itself (tokens/verify: {d}): it was deleted or rolled, or it is filtered to client IPs; replace the one this server reads as FV_CF_STREAM_API_TOKEN, else CLOUDFLARE_API_TOKEN (the Studio Worker's CLOUDFLARE_API_TOKEN secret; then start a new pod) {DOC}"
+                ": Cloudflare refuses the token itself (tokens/verify: {d}): it was deleted or rolled, or it is filtered to client IPs; replace the one this server reads as CLOUDFLARE_API_TOKEN, else FV_CF_STREAM_API_TOKEN (the Studio Worker's CLOUDFLARE_API_TOKEN secret; then start a new pod) {DOC}"
             ),
             Err(None) => format!(
                 ": the API token needs the Account > Stream > Edit permission and Stream must be enabled on the account; check too that it has not expired and has no IP filter {DOC}"

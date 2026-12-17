@@ -1,8 +1,8 @@
 //! ONE live smoke test of `D1JobStore` against the real Cloudflare D1
 //! database `fv-jobs` (design §0 decision 7). Needs the `fetch` feature and
-//! a token in `FV_CF_API_TOKEN` or `CLOUDFLARE_API_TOKEN`; without one it
+//! a token in `CLOUDFLARE_API_TOKEN` or `FV_CF_API_TOKEN`; without one it
 //! prints a skip note and passes. The account and database ids come from
-//! `FV_CF_ACCOUNT_ID` (or `CLOUDFLARE_ACCOUNT_ID`) / `FV_D1_DATABASE_ID` or are looked up through the
+//! `CLOUDFLARE_ACCOUNT_ID` (or `FV_CF_ACCOUNT_ID`) / `FV_D1_DATABASE_ID` or are looked up through the
 //! Cloudflare API (first account; database named `fv-jobs`).
 //!
 //! The database is shared (production workers, other test runs at the same
@@ -70,12 +70,12 @@ fn resolved() -> ResolvedJob {
 
 #[tokio::test]
 async fn live_d1_smoke() {
-    let Some(token) = var("FV_CF_API_TOKEN").or_else(|| var("CLOUDFLARE_API_TOKEN")) else {
-        eprintln!("live_d1_smoke: skipped (no FV_CF_API_TOKEN / CLOUDFLARE_API_TOKEN)");
+    let Some(token) = var("CLOUDFLARE_API_TOKEN").or_else(|| var("FV_CF_API_TOKEN")) else {
+        eprintln!("live_d1_smoke: skipped (no CLOUDFLARE_API_TOKEN / FV_CF_API_TOKEN)");
         return;
     };
     let http = reqwest::Client::new();
-    let account = match var("FV_CF_ACCOUNT_ID").or_else(|| var("CLOUDFLARE_ACCOUNT_ID")) {
+    let account = match var("CLOUDFLARE_ACCOUNT_ID").or_else(|| var("FV_CF_ACCOUNT_ID")) {
         Some(a) => a,
         None => {
             let v = cf_get(&http, &token, "/accounts").await;
