@@ -13,7 +13,7 @@
 import { buildPodHealth, buildPodVerdict, stopBuildPod, type BuildPodHealth } from "./buildpod";
 import { BUILD_POD_START_CMD } from "./buildpod-start";
 import { b64, randomToken, seal, sha256Hex, unseal } from "./crypto";
-import { defaults, type Env } from "./env";
+import { cfAccountId, defaults, type Env } from "./env";
 import { deleteRunner, listRunners, queuedJobs, repoFile, runnerPatSet, runnerRegistrationToken, type GhRunner } from "./github";
 import { runpod, type RunpodPod } from "./runpod";
 import { audit, fetchWithTimeout, getSetting, HttpError, now, putSetting, scrub, utcDay } from "./util";
@@ -45,7 +45,7 @@ export interface BuildPodsPolicy {
   wake_workflows: string[]; // a queued/running run of these workflows wakes a pod too
   server_ref: string;
   image: string; // "" = the BASE_IMAGE_TAG pin of build-pod.sh at server_ref
-  cache: { r2_bucket: string; r2_endpoint: string }; // "" endpoint: https://<CF_ACCOUNT_ID>.r2.cloudflarestorage.com
+  cache: { r2_bucket: string; r2_endpoint: string }; // "" endpoint: https://<CLOUDFLARE_ACCOUNT_ID>.r2.cloudflarestorage.com
 }
 
 export const DEFAULT_BUILD_PODS_POLICY: BuildPodsPolicy = {
@@ -389,7 +389,8 @@ export function buildPodPayload(p: PayloadIn): Record<string, unknown> {
 }
 function r2Of(env: Env, pol: BuildPodsPolicy): PayloadIn["r2"] {
   if (!env.BUILD_CACHE_R2_ACCESS_KEY_ID || !env.BUILD_CACHE_R2_SECRET_ACCESS_KEY) return null;
-  const endpoint = pol.cache.r2_endpoint || (env.CF_ACCOUNT_ID ? `https://${env.CF_ACCOUNT_ID}.r2.cloudflarestorage.com` : "");
+  const acct = cfAccountId(env);
+  const endpoint = pol.cache.r2_endpoint || (acct ? `https://${acct}.r2.cloudflarestorage.com` : "");
   if (!endpoint) return null;
   return { endpoint, bucket: pol.cache.r2_bucket, key_id: env.BUILD_CACHE_R2_ACCESS_KEY_ID, secret: env.BUILD_CACHE_R2_SECRET_ACCESS_KEY };
 }

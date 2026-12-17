@@ -417,8 +417,8 @@ Deploy scripts boot what the templates name:
 |---|---|---|
 | `GITHUB_TOKEN` (automatic) | push to GHCR, registry build cache | yes (built in) |
 | `RUNPOD_API_KEY` | `release.yml` template sync; `Register the Runpod templates` when the templates follow `latest` (REST v1 `/templates`) | for Runpod publishing; without it the step warns and skips |
-| `FV_CF_API_TOKEN` (or `CLOUDFLARE_API_TOKEN`) | release history in D1: `Record the latest release`, `release.yml` | for release history; without it serve-image warns and release.yml fails |
-| `FV_CF_ACCOUNT_ID`, `FV_D1_DATABASE_ID` | the same | no (looked up from the token: first account, database `fv-jobs`) |
+| `CLOUDFLARE_API_TOKEN` (the old secret name `FV_CF_API_TOKEN` is read while it is unset) | release history in D1: `Record the latest release`, `release.yml` | for release history; without it serve-image warns and release.yml fails |
+| `CLOUDFLARE_ACCOUNT_ID` (or the old `FV_CF_ACCOUNT_ID`), `FV_D1_DATABASE_ID` | the same | no (looked up from the token: first account, database `fv-jobs`) |
 | `RUNPOD_REGISTRY_AUTH_ID` | added to the templates as `containerRegistryAuthId` | only if the GHCR package becomes private |
 
 The Runpod account needs the `fv_*` Runpod secrets the templates reference

@@ -168,7 +168,7 @@ pub fn missing_keys(ctx: &Ctx<'_>, d: &Digests) -> Vec<String> {
 
 fn need_d1<'a>(ctx: &Ctx<'a>) -> Result<super::d1::D1<'a>, ReleaseError> {
     let d1 = ctx.d1().ok_or_else(|| {
-        refused("D1 is the release history: set FV_CF_API_TOKEN (or CLOUDFLARE_API_TOKEN)")
+        refused("D1 is the release history: set CLOUDFLARE_API_TOKEN (or FV_CF_API_TOKEN)")
     })?;
     d1.ensure_schema()
         .map_err(|e| refused(format!("D1 schema: {e}")))?;
@@ -484,7 +484,7 @@ fn apply(
         return Ok(());
     }
     let d1 = d1.ok_or_else(|| {
-        refused("D1 is the release history: set FV_CF_API_TOKEN (or CLOUDFLARE_API_TOKEN)")
+        refused("D1 is the release history: set CLOUDFLARE_API_TOKEN (or FV_CF_API_TOKEN)")
     })?;
     let reg = Registry::new(d1, ctx.clock, ctx.env);
     if action == "rollback" {

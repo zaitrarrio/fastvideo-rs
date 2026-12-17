@@ -32,9 +32,10 @@ create-bucket, record (weights-r2.tsv rows of the published manifests).
 
 Credentials (never printed): FV_WEIGHTS_R2_ACCESS_KEY_ID / FV_WEIGHTS_R2_SECRET_ACCESS_KEY,
 else S3 credentials derived from a Cloudflare API token with R2 rights
-(--cf-token-file, default /root/.config/fv/cf_api_token: access key = the
+(CLOUDFLARE_API_TOKEN, else the file --cf-token-file, default
+CLOUDFLARE_API_TOKEN_FILE or /root/.config/fv/cf_api_token: access key = the
 token's id, secret = SHA-256 of the token; developers.cloudflare.com/r2/api/tokens).
-Endpoint FV_WEIGHTS_R2_ENDPOINT (default https://<FV_CF_ACCOUNT_ID>.r2.cloudflarestorage.com),
+Endpoint FV_WEIGHTS_R2_ENDPOINT (default https://<CLOUDFLARE_ACCOUNT_ID>.r2.cloudflarestorage.com),
 bucket FV_WEIGHTS_R2_BUCKET (default fv-weights), --bucket overrides.
 
 The oracle references (fv-lab oracle --via r2, ADR-0019 §24) live in their own
@@ -72,7 +73,21 @@ _spec.loader.exec_module(r2_fetch)
 
 MANIFEST_FORMAT = "fv-weights-manifest/1"
 PART_SIZE = 64 << 20
-DEFAULT_ACCOUNT = "0cd06fd37ee4e07de370821cb3852a8a"  # control/wrangler.toml [env.staging.vars] CF_ACCOUNT_ID
+DEFAULT_ACCOUNT = "0cd06fd37ee4e07de370821cb3852a8a"  # control/wrangler.toml [env.staging.vars] CLOUDFLARE_ACCOUNT_ID
+
+
+def cf_account():
+    """The Cloudflare account: CLOUDFLARE_ACCOUNT_ID, else the old FV_CF_ACCOUNT_ID, else the default."""
+    return os.environ.get("CLOUDFLARE_ACCOUNT_ID") or os.environ.get("FV_CF_ACCOUNT_ID") or DEFAULT_ACCOUNT
+
+
+def cf_token(args):
+    """The Cloudflare API token: CLOUDFLARE_API_TOKEN, else the --cf-token-file file (None: neither)."""
+    tok = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+    if tok:
+        return tok
+    f = Path(args.cf_token_file)
+    return f.read_text().strip() if f.is_file() else None
 DEFAULT_BUCKET = "fv-weights"
 DEFAULT_ORACLE_BUCKET = "fv-oracle-refs"
 HUB = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
@@ -363,7 +378,7 @@ def credentials(args):
         secret = os.environ.get(f"{kp}_SECRET_ACCESS_KEY", "").strip()
         if not (access and secret) or "{{" in access + secret:
             raise Fail(f"no R2 credentials: set {kp}_ACCESS_KEY_ID / {kp}_SECRET_ACCESS_KEY")
-        acct = os.environ.get("FV_CF_ACCOUNT_ID", DEFAULT_ACCOUNT)
+        acct = cf_account()
         endpoint = os.environ.get(f"{kp}_ENDPOINT") or os.environ.get("FV_WEIGHTS_R2_ENDPOINT") or f"https://{acct}.r2.cloudflarestorage.com"
         bucket = args.bucket or os.environ.get(f"{kp}_BUCKET", "").strip() or DEFAULT_ORACLE_BUCKET
         if bucket == DEFAULT_BUCKET:
@@ -372,15 +387,14 @@ def credentials(args):
     access = os.environ.get("FV_WEIGHTS_R2_ACCESS_KEY_ID", "")
     secret = os.environ.get("FV_WEIGHTS_R2_SECRET_ACCESS_KEY", "")
     if not (access and secret):
-        f = Path(args.cf_token_file)
-        if not f.is_file():
-            raise Fail("no R2 credentials: set FV_WEIGHTS_R2_ACCESS_KEY_ID / FV_WEIGHTS_R2_SECRET_ACCESS_KEY or --cf-token-file")
-        tok = f.read_text().strip()
+        tok = cf_token(args)
+        if not tok:
+            raise Fail("no R2 credentials: set FV_WEIGHTS_R2_ACCESS_KEY_ID / FV_WEIGHTS_R2_SECRET_ACCESS_KEY, CLOUDFLARE_API_TOKEN or --cf-token-file")
         req = urllib.request.Request("https://api.cloudflare.com/client/v4/user/tokens/verify", headers={"authorization": "Bearer " + tok})
         with urllib.request.urlopen(req, timeout=30) as r:
             access = json.load(r)["result"]["id"]
         secret = hashlib.sha256(tok.encode()).hexdigest()
-    acct = os.environ.get("FV_CF_ACCOUNT_ID", DEFAULT_ACCOUNT)
+    acct = cf_account()
     endpoint = os.environ.get("FV_WEIGHTS_R2_ENDPOINT") or f"https://{acct}.r2.cloudflarestorage.com"
     bucket = args.bucket or os.environ.get("FV_WEIGHTS_R2_BUCKET") or DEFAULT_BUCKET
     return S3(endpoint, bucket, access, secret)
@@ -1243,8 +1257,10 @@ def cmd_adopt_r2(s3, args):
 
 
 def cmd_create_bucket(args):
-    tok = Path(args.cf_token_file).read_text().strip()
-    acct = os.environ.get("FV_CF_ACCOUNT_ID", DEFAULT_ACCOUNT)
+    tok = cf_token(args)
+    if not tok:
+        raise Fail("create-bucket: no Cloudflare API token (CLOUDFLARE_API_TOKEN or --cf-token-file)")
+    acct = cf_account()
     bucket = args.bucket or os.environ.get("FV_WEIGHTS_R2_BUCKET") or DEFAULT_BUCKET
     body = json.dumps({"name": bucket, "locationHint": args.location}).encode()
     req = urllib.request.Request(f"https://api.cloudflare.com/client/v4/accounts/{acct}/r2/buckets", data=body, method="POST", headers={"authorization": "Bearer " + tok, "content-type": "application/json"})
@@ -1261,7 +1277,7 @@ def main(argv=None):
     ap.add_argument("--bucket", default="")
     ap.add_argument("--prefix", default=None, help="a key prefix for tests (e.g. test/<name>/); default FV_WEIGHTS_R2_PREFIX (FV_ORACLE_R2_PREFIX with --key-prefix FV_ORACLE_R2); empty in production")
     ap.add_argument("--key-prefix", default="", help="read the key, bucket, endpoint and prefix from <KEY_PREFIX>_ACCESS_KEY_ID, _SECRET_ACCESS_KEY, _BUCKET, _ENDPOINT, _PREFIX (FV_ORACLE_R2: the oracle references' bucket and key)")
-    ap.add_argument("--cf-token-file", default="/root/.config/fv/cf_api_token")
+    ap.add_argument("--cf-token-file", default=os.environ.get("CLOUDFLARE_API_TOKEN_FILE") or "/root/.config/fv/cf_api_token")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("publish-hub", "publish-dir"):
         p = sub.add_parser(name)

@@ -529,7 +529,7 @@ export const BuildPodsPolicyZ = z
     cache: z
       .object({
         r2_bucket: z.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/, { message: "an R2 bucket name (3-63 lower-case letters, digits, -)" }).describe("The sccache bucket."),
-        r2_endpoint: z.union([z.literal(""), z.string().regex(/^https:\/\/[A-Za-z0-9.-]+$/, { message: "https://host" })]).describe("\"\": https://<CF_ACCOUNT_ID>.r2.cloudflarestorage.com."),
+        r2_endpoint: z.union([z.literal(""), z.string().regex(/^https:\/\/[A-Za-z0-9.-]+$/, { message: "https://host" })]).describe("\"\": https://<CLOUDFLARE_ACCOUNT_ID>.r2.cloudflarestorage.com."),
       })
       .strict(),
   })

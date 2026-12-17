@@ -14,7 +14,7 @@ import { scrub } from "../../src/util";
 import { d1 } from "./d1shim";
 
 const API = "cftun_SECRET_0123456789";
-const named = { CF_TUNNEL_API_TOKEN: API, CF_ACCOUNT_ID: "acct", FV_TUNNEL_ZONE: "maximal.llc", FV_TUNNEL_HOST_TEMPLATE: "{pod}-fv-pods.maximal.llc", CF_API: "https://cf.test/client/v4" };
+const named = { CF_TUNNEL_API_TOKEN: API, CLOUDFLARE_ACCOUNT_ID: "acct", FV_TUNNEL_ZONE: "maximal.llc", FV_TUNNEL_HOST_TEMPLATE: "{pod}-fv-pods.maximal.llc", CF_API: "https://cf.test/client/v4" };
 const mkEnv = (over: Partial<Env> = {}): Env =>
   ({
     DB: d1(),
@@ -35,11 +35,15 @@ describe("settings", () => {
   it("half set: quick, and it says what is missing", () => {
     const s = tunnelSettings(mkEnv({ FV_TUNNEL_HOST_TEMPLATE: "{pod}-fv-pods.maximal.llc", FV_TUNNEL_ZONE: "maximal.llc" }));
     expect(s.mode).toBe("quick");
-    expect(s.missing).toEqual(["CF_ACCOUNT_ID", "CF_TUNNEL_API_TOKEN"]);
-    expect(s.warning).toMatch(/named pod tunnels need CF_ACCOUNT_ID, CF_TUNNEL_API_TOKEN: GMI \/ Brev pods use quick tunnels/);
+    expect(s.missing).toEqual(["CLOUDFLARE_ACCOUNT_ID", "CF_TUNNEL_API_TOKEN"]);
+    expect(s.warning).toMatch(/named pod tunnels need CLOUDFLARE_ACCOUNT_ID, CF_TUNNEL_API_TOKEN: GMI \/ Brev pods use quick tunnels/);
   });
   it("one level below the zone: named, no warning", () => {
     expect(tunnelSettings(mkEnv(named))).toMatchObject({ mode: "named", levels: 1, warning: null, error: null });
+  });
+  it("the account id under its old var name CF_ACCOUNT_ID still counts (a deploy before the var moved)", () => {
+    const { CLOUDFLARE_ACCOUNT_ID: _, ...old } = named;
+    expect(tunnelSettings(mkEnv({ ...old, CF_ACCOUNT_ID: "acct" }))).toMatchObject({ mode: "named", missing: [] });
   });
   it("two levels below the zone: a loud warning naming Advanced Certificate Manager (Universal SSL covers *.zone only)", () => {
     const s = tunnelSettings(mkEnv({ ...named, FV_TUNNEL_HOST_TEMPLATE: "{pod}.fv-pods.maximal.llc" }));

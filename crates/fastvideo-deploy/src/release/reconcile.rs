@@ -152,7 +152,7 @@ fn shown(v: Option<&Value>) -> String {
 /// `reconcile`; the summary counts (gone, unknown, drifted).
 pub fn reconcile(ctx: &Ctx<'_>, o: &Options) -> Result<(usize, usize, usize), ReleaseError> {
     let d1 = ctx.d1().ok_or_else(|| {
-        super::refused("D1 is the release history: set FV_CF_API_TOKEN (or CLOUDFLARE_API_TOKEN)")
+        super::refused("D1 is the release history: set CLOUDFLARE_API_TOKEN (or FV_CF_API_TOKEN)")
     })?;
     d1.ensure_schema()
         .map_err(|e| super::refused(format!("D1 schema: {e}")))?;

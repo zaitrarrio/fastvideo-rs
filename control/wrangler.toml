@@ -1,6 +1,7 @@
 # fv-control: the cluster controller (docs/control/README.md).
 # Secrets (wrangler secret put, never here): RUNPOD_API_KEY,
-# CLOUDFLARE_API_KEY, GITHUB_PAT, CONTROL_KEK, SESSION_SECRET,
+# CLOUDFLARE_API_TOKEN (the Analytics Engine SQL token; the old secret name CLOUDFLARE_API_KEY is
+# read while it is unset), GITHUB_PAT, CONTROL_KEK, SESSION_SECRET,
 # CLOUDRIFT_API_KEY (optional: the CloudRift provider, docs/ops/cloudrift.md),
 # CF_TUNNEL_API_TOKEN (optional: named GMI / Brev pod tunnels, docs/serve/deploy-gmi-brev.md §6.4),
 # GITHUB_RUNNER_PAT, BUILD_CACHE_R2_ACCESS_KEY_ID, BUILD_CACHE_R2_SECRET_ACCESS_KEY
@@ -82,7 +83,7 @@ crons = ["* * * * *"]
 
 [env.staging.vars]
 ENVIRONMENT = "staging"
-CF_ACCOUNT_ID = "0cd06fd37ee4e07de370821cb3852a8a"
+CLOUDFLARE_ACCOUNT_ID = "0cd06fd37ee4e07de370821cb3852a8a"
 GITHUB_REPO = "zaitrarrio/fastvideo-rs"
 RELEASE_WORKFLOW = "release.yml"
 SERVE_REPO = "ghcr.io/zaitrarrio/fastvideo-rs-serve"

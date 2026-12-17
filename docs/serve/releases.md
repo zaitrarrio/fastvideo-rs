@@ -167,14 +167,16 @@ rolled here: an endpoint on a shared template follows the template, which
 | secret | for |
 |---|---|
 | `RUNPOD_API_KEY` | the template sync (already set) |
-| `FV_CF_API_TOKEN` (or `CLOUDFLARE_API_TOKEN`) | D1: a Cloudflare API token with D1 edit on the account |
-| `FV_CF_ACCOUNT_ID`, `FV_D1_DATABASE_ID` | optional (looked up from the token: first account, database `fv-jobs`) |
+| `CLOUDFLARE_API_TOKEN` (the old secret name `FV_CF_API_TOKEN` is read while it is unset) | D1: a Cloudflare API token with D1 edit on the account |
+| `CLOUDFLARE_ACCOUNT_ID` (or the old `FV_CF_ACCOUNT_ID`), `FV_D1_DATABASE_ID` | optional (looked up from the token: first account, database `fv-jobs`) |
 
 serve-image.yml records each main build as a `latest` release with the same
 token (and only warns without it).
 
 Locally the same variables come from the environment or `.env`
-(`CLOUDFLARE_API_KEY` works as the token). No script prints a secret: tokens
+(`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; fv-serve's `FV_CF_API_TOKEN` /
+`FV_CF_ACCOUNT_ID` win when set; `CLOUDFLARE_API_KEY` is no longer read: wrangler
+takes that name for the Global API Key). No script prints a secret: tokens
 reach curl through header file descriptors, and only named fields of Runpod
 objects are ever shown.
 

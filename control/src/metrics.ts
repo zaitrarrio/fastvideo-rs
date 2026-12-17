@@ -1,8 +1,8 @@
 // Time series (docs/control/README.md "Observability"): per-minute pod
 // samples go to Workers Analytics Engine
 // (dataset fv_control_metrics) when it is bound, else to D1 pod_samples
-// (24 h). Charts read AE through its SQL API (CLOUDFLARE_API_KEY).
-import { defaults, type Env } from "./env";
+// (24 h). Charts read AE through its SQL API (CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID).
+import { cfAccountId, cfApiToken, defaults, type Env } from "./env";
 import { fetchWithTimeout } from "./util";
 
 export interface PodSample {
@@ -69,11 +69,13 @@ GROUP BY t, pod ORDER BY t FORMAT JSON`;
 
 export async function querySeries(env: Env, hours: number, pod?: string): Promise<{ source: string; points: SeriesPoint[] }> {
   const bucketMin = hours <= 3 ? 1 : hours <= 12 ? 5 : 15;
-  if (env.METRICS && env.CLOUDFLARE_API_KEY && env.CF_ACCOUNT_ID) {
+  const token = cfApiToken(env);
+  const acct = cfAccountId(env);
+  if (env.METRICS && token && acct) {
     try {
-      const r = await fetchWithTimeout(`${defaults.cfApi(env)}/accounts/${env.CF_ACCOUNT_ID}/analytics_engine/sql`, {
+      const r = await fetchWithTimeout(`${defaults.cfApi(env)}/accounts/${acct}/analytics_engine/sql`, {
         method: "POST",
-        headers: { authorization: `Bearer ${env.CLOUDFLARE_API_KEY}` },
+        headers: { authorization: `Bearer ${token}` },
         body: aeSeriesSql(hours, bucketMin, pod),
         timeoutMs: 20000,
       });

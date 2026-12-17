@@ -81,7 +81,8 @@ the same `up_sha` is the same reference, a changed reference is a new `<up7>`. N
 
 Credentials are never printed and never put on a pod's command line. The tool takes
 `FV_WEIGHTS_R2_ACCESS_KEY_ID` / `FV_WEIGHTS_R2_SECRET_ACCESS_KEY`. Without them it derives S3 credentials from a
-Cloudflare API token with R2 rights (`--cf-token-file`, default `/root/.config/fv/cf_api_token`): the access key
+Cloudflare API token with R2 rights (`CLOUDFLARE_API_TOKEN`, else the file `--cf-token-file`, default
+`CLOUDFLARE_API_TOKEN_FILE` or `/root/.config/fv/cf_api_token`; the account is `CLOUDFLARE_ACCOUNT_ID`): the access key
 is the token's id and the secret is the SHA-256 of the token (developers.cloudflare.com/r2/api/tokens, "Get S3
 API credentials from an API token"). For a pod, create an **Object Read & Write** token scoped to `fv-weights`
 in the dashboard (R2 → Manage API tokens). Pass its key pair in the pod's env and delete the token afterwards.
@@ -127,7 +128,7 @@ pod ──N × ranged GET (2 × 64 MiB parts each) on the presigned URLs──�
   **Object Read only** token scoped to `fv-weights`). It reads manifests and presigns URLs (SigV4 query auth,
   WebCrypto, checked against AWS's published example). The plan holds only the trees of the pod's own pool
   (`weightsPlan`), never what the request names. The pod must be a live pod of the token's cluster. Optional vars:
-  `WEIGHTS_R2_BUCKET` (default `fv-weights`), `WEIGHTS_R2_ENDPOINT` (default from `CF_ACCOUNT_ID`),
+  `WEIGHTS_R2_BUCKET` (default `fv-weights`), `WEIGHTS_R2_ENDPOINT` (default from `CLOUDFLARE_ACCOUNT_ID`),
   `WEIGHTS_R2_URL_TTL_S` (3600, clamped to 300-21600), and `WEIGHTS_R2_EXTRA_TREES` (JSON rows like
   `weights-r2.tsv`'s, for tests or as a stopgap until the next deploy).
 - **The fetcher** (`r2-fetch.py`, stdlib only). The serve images carry it at `/opt/fastvideo-rs/bin/r2-fetch.py`

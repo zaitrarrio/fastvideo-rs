@@ -34,7 +34,7 @@ const mkEnv = (over: Partial<Env> = {}): Env =>
     SESSION_SECRET: "s".repeat(40),
     RUNPOD_API_KEY: "rpa_test_key_0123456789",
     PUBLIC_URL: "https://fvc.test",
-    CF_ACCOUNT_ID: "acct",
+    CLOUDFLARE_ACCOUNT_ID: "acct",
     WEIGHTS_R2_ACCESS_KEY_ID: ACCESS,
     WEIGHTS_R2_SECRET_ACCESS_KEY: SECRET,
     WEIGHTS_R2_AUX: "0",

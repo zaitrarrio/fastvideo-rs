@@ -613,8 +613,8 @@ checked (as `runpod-pod.sh`: create, backstop, row; the write can take minutes a
 instance deleted at once for a failed backstop or its billed price gets no row), `ready` when `/ping` is 200,
 `deleted` after every delete (a replacement, the exit, a sweep, `down`, and the detached backstop's delete at the
 deadline, `run_backstop_recorded`). Best effort, as `registry.sh`: a D1 failure is a
-warning, never a failed deploy; without a Cloudflare token (`FV_CF_API_TOKEN`, `CLOUDFLARE_API_TOKEN`,
-`CLOUDFLARE_API_KEY`) nothing is written, and `FV_REGISTRY=0` turns it off. Only Runpod pods and endpoints are
+warning, never a failed deploy; without a Cloudflare token (`FV_CF_API_TOKEN`, `CLOUDFLARE_API_TOKEN`;
+`CLOUDFLARE_API_KEY` until 2026-12-17) nothing is written, and `FV_REGISTRY=0` turns it off. Only Runpod pods and endpoints are
 recorded (`kind` `pod` / `endpoint`, the endpoint's id without its template): the table's `runpod_id` is matched
 against the Runpod account, so a Vast or GCP row would be marked `gone` by the next `reconcile`.
 

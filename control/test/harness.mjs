@@ -816,7 +816,7 @@ export async function startWorker(mock, secrets) {
   const base = `http://127.0.0.1:${mock.port}`;
   const vars = {
     RUNPOD_REST: `${base}/rp/rest`, RUNPOD_QUEUE: `${base}/rpq/v2`, RUNPOD_GRAPHQL: `${base}/rp/graphql`, RUNPOD_HAPI: `${base}/rp/hapi`, CLOUDRIFT_API: `${base}/cr`, GMI_API: `${base}/gmi`, BREV_API_URL: `${base}/brev`, FV_ENDPOINT_URL_RE: "^http://127\\.0\\.0\\.1:\\d+/pod/(gmi|brev):fv-[a-z0-9-]+$", GITHUB_API: `${base}/gh`, GHCR: `${base}/ghcr`, CF_API: `${base}/cf`,
-    POD_URL_TEMPLATE: `${base}/pod/{pod}`, PUBLIC_URL: `http://127.0.0.1:${port}`, CRON_DISABLED: "1", ENVIRONMENT: "test", CF_ACCOUNT_ID: "acct",
+    POD_URL_TEMPLATE: `${base}/pod/{pod}`, PUBLIC_URL: `http://127.0.0.1:${port}`, CRON_DISABLED: "1", ENVIRONMENT: "test", CLOUDFLARE_ACCOUNT_ID: "acct",
     ...secrets,
   };
   const args = ["dev", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", dir, "--show-interactive-dev-session=false", "--log-level", "warn"];
@@ -846,7 +846,7 @@ export const SECRETS = {
   RUNPOD_API_KEY: "rpa_TESTKEY_0123456789abcdef",
   GITHUB_PAT: "github_pat_TEST_0123456789",
   CLOUDRIFT_API_KEY: "crk_TEST_0123456789abcdef",
-  CLOUDFLARE_API_KEY: "cf_TEST_0123456789abcdef",
+  CLOUDFLARE_API_TOKEN: "cf_TEST_0123456789abcdef",
   GMI_API_KEY: "gmi_TEST_0123456789abcdef",
   BREV_API_TOKEN: "brev_TEST_0123456789abcdef",
   CONTROL_KEK: b64(wc.getRandomValues(new Uint8Array(32))),
