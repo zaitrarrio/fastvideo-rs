@@ -37,8 +37,8 @@
 # Flags: --dry-run --local --dispatch --notes TEXT --no-templates
 #        --allow-partial (a build missing some serve images) --force
 #
-# Env: RUNPOD_API_KEY; D1 (scripts/serve/lib/d1.sh: FV_CF_API_TOKEN or
-# CLOUDFLARE_API_TOKEN / CLOUDFLARE_API_KEY, FV_CF_ACCOUNT_ID, FV_D1_DATABASE_ID);
+# Env: RUNPOD_API_KEY; D1 (scripts/serve/lib/d1.sh: CLOUDFLARE_API_TOKEN,
+# CLOUDFLARE_ACCOUNT_ID (or fv-serve's FV_CF_* names), FV_D1_DATABASE_ID);
 # FV_TEMPLATE_CHANNEL (default stable: the channel the Runpod templates
 # follow); FV_SERVE_REPO; FV_GITHUB_REPO (default zaitrarrio/fastvideo-rs);
 # FV_RELEASE_REF (the branch the workflow runs from, default main).
@@ -116,7 +116,7 @@ age() {
   local s=$(( $(date +%s) - $1 ))
   if ((s < 3600)); then echo "$((s / 60))m"; elif ((s < 172800)); then echo "$((s / 3600))h"; else echo "$((s / 86400))d"; fi
 }
-need_d1() { fv_d1_available || die "D1 is the release history: set FV_CF_API_TOKEN (or CLOUDFLARE_API_TOKEN)"; fv_registry_schema || die "D1 schema"; }
+need_d1() { fv_d1_available || die "D1 is the release history: set CLOUDFLARE_API_TOKEN (or FV_CF_API_TOKEN)"; fv_registry_schema || die "D1 schema"; }
 
 # ---- resolving a build ------------------------------------------------------
 

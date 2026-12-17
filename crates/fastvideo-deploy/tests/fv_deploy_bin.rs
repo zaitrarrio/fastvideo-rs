@@ -545,6 +545,7 @@ fn templates_plan_and_release_refusals_make_no_request() {
             .env_remove("FV_CF_API_TOKEN")
             .env_remove("CLOUDFLARE_API_TOKEN")
             .env_remove("CLOUDFLARE_API_KEY")
+            .env_remove("CLOUDFLARE_ACCOUNT_ID")
             .env_remove("GH_TOKEN")
             .env_remove("GITHUB_TOKEN")
             .env_remove("GITHUB_ACTIONS")

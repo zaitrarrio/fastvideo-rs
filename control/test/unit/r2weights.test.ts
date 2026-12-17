@@ -28,7 +28,7 @@ const mkEnv = (over: Partial<Env> = {}): Env =>
     SESSION_SECRET: "s".repeat(40),
     RUNPOD_API_KEY: "rpa_x",
     PUBLIC_URL: "https://fvc.test",
-    CF_ACCOUNT_ID: "acct",
+    CLOUDFLARE_ACCOUNT_ID: "acct",
     GMI_API_KEY: "gmi_x",
     GMI_PRODUCTS: "container.h200.x1",
     GMI_BUDGET_USD: "20",

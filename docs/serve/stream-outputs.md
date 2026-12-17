@@ -149,12 +149,17 @@ server without an account.
 
 ## The Cloudflare default
 
-Configuration (`[outputs.cloudflare]`, environment wins):
+Configuration (`[outputs.cloudflare]`, environment wins). The `FV_CF_*` names
+are fv-serve's own and unchanged (the Runpod secrets `fv_cf_account_id` /
+`fv_cf_stream_api_token` set them); everywhere else the Cloudflare
+credentials are `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` (owner
+decision 2026-12-17), which fv-serve reads when its `FV_CF_*` name is unset
+(`FV_CF_*` wins):
 
 | setting | env | default | |
 |---|---|---|---|
-| `account_id` | `FV_CF_ACCOUNT_ID` (also D1's) | – | both id and token make Cloudflare the default |
-| `api_token` | `FV_CF_STREAM_API_TOKEN` (**secret**) | – | needs **Account > Stream > Edit** |
+| `account_id` | `FV_CF_ACCOUNT_ID` (also D1's; unset: `CLOUDFLARE_ACCOUNT_ID`) | – | both id and token make Cloudflare the default |
+| `api_token` | `FV_CF_STREAM_API_TOKEN` (**secret**; unset: `CLOUDFLARE_API_TOKEN`) | – | needs **Account > Stream > Edit** |
 | `api_base` | `FV_CF_STREAM_API_BASE` | `https://api.cloudflare.com/client/v4` | tests point it at a fake |
 | `name_prefix` | `FV_CF_STREAM_NAME_PREFIX` | `fv-` | tests use `fv-test-` |
 | `recording` | – | `auto` | `auto`: off for WebRTC inputs, `automatic` for RTMPS/SRT (Cloudflare serves HLS/DASH of a live input only while it records); `off`; `automatic` |

@@ -149,7 +149,7 @@ if [[ "${FV_SERVE_HEAVY:-0}" == "1" ]]; then
   # tests run in the default pass above.
   run cargo test -p fastvideo-webrtc --features str0m,opus --test ingest
   # fv-serve with outbound HTTP: D1 over HTTP, S3/R2 read-back for LTX v1.
-  # (serve-kit's d1_live smoke test runs above when CLOUDFLARE_API_KEY or
+  # (serve-kit's d1_live smoke test runs above when CLOUDFLARE_API_TOKEN or
   # FV_CF_API_TOKEN is set, and skips otherwise.)
   # This is the serve images' feature set (default + http-client, no
   # `encoders`): output_copies runs here too, so a copy's audio cannot depend

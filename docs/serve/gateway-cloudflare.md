@@ -623,7 +623,8 @@ Reading it:
   **Account → Workers Scripts → Edit** and **Account → D1 → Edit** (plus
   **Account → Workers Tail → Read** for `wrangler tail`) on this account,
   stored at `/root/.config/fv/fv-edge-staging-deploy` (mode 600;
-  `FV_CF_TOKEN_FILE` points `cf-edge.sh` at it).
+  `CLOUDFLARE_API_TOKEN_FILE` points `cf-edge.sh` at it; `CLOUDFLARE_API_TOKEN`
+  in the environment wins, and the old `FV_CF_TOKEN_FILE` is still read).
 - The staging tokens live in `~/.config/fv-edge-staging/` (mode 600, made
   by `cf-edge.sh`), never in the repo or the logs. If that directory is
   lost, `cf-edge.sh deploy` makes new ones and replaces the Worker's

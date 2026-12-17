@@ -14,7 +14,7 @@
 // Which trees exist is pinned in the repo (scripts/gpu/weights-r2.tsv ->
 // R2_TREES, with the manifest's SHA-256): a manifest whose bytes differ is
 // refused, so what a pod loads is what the repo recorded.
-import type { Env } from "./env";
+import { cfAccountId, type Env } from "./env";
 import { hex } from "./crypto";
 import { R2_FETCH_SHA256 } from "./r2-fetch-script";
 import { R2_TREES, type R2Tree } from "./r2-trees";
@@ -46,8 +46,9 @@ export interface R2Cfg {
 /** The weights store's settings, or why weights_source r2 is off. */
 export function r2Cfg(env: Env): { cfg: R2Cfg | null; off: string | null } {
   if (!env.WEIGHTS_R2_ACCESS_KEY_ID || !env.WEIGHTS_R2_SECRET_ACCESS_KEY) return { cfg: null, off: "the R2 weights store is not configured (secrets WEIGHTS_R2_ACCESS_KEY_ID / WEIGHTS_R2_SECRET_ACCESS_KEY; docs/ops/r2-weights.md §4)" };
-  const endpoint = (env.WEIGHTS_R2_ENDPOINT || (env.CF_ACCOUNT_ID ? `https://${env.CF_ACCOUNT_ID}.r2.cloudflarestorage.com` : "")).replace(/\/$/, "");
-  if (!endpoint) return { cfg: null, off: "the R2 weights store has no endpoint (WEIGHTS_R2_ENDPOINT or CF_ACCOUNT_ID)" };
+  const acct = cfAccountId(env);
+  const endpoint = (env.WEIGHTS_R2_ENDPOINT || (acct ? `https://${acct}.r2.cloudflarestorage.com` : "")).replace(/\/$/, "");
+  if (!endpoint) return { cfg: null, off: "the R2 weights store has no endpoint (WEIGHTS_R2_ENDPOINT or CLOUDFLARE_ACCOUNT_ID)" };
   if (!env.PUBLIC_URL) return { cfg: null, off: "PUBLIC_URL is not set: pods ask fv-control for their weights' URLs there" };
   const ttl = Number(env.WEIGHTS_R2_URL_TTL_S || 3600);
   return { cfg: { endpoint, bucket: env.WEIGHTS_R2_BUCKET || DEFAULT_WEIGHTS_BUCKET, accessKeyId: env.WEIGHTS_R2_ACCESS_KEY_ID, secretAccessKey: env.WEIGHTS_R2_SECRET_ACCESS_KEY, ttlS: Number.isFinite(ttl) ? Math.min(Math.max(ttl, 300), 6 * 3600) : 3600 }, off: null };

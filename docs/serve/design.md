@@ -113,7 +113,9 @@ text says **native**.
    UPPERCASE variables `FV_CF_ACCOUNT_ID`, `FV_CF_API_TOKEN`,
    `FV_D1_DATABASE_ID`, `FV_R2_BUCKET`, `FV_R2_ENDPOINT`,
    `FV_R2_ACCESS_KEY_ID`, `FV_R2_SECRET_ACCESS_KEY` (the lower-case spelling
-   is accepted as a fallback). Vast: account env vars under exactly these
+   is accepted as a fallback; unset `FV_CF_ACCOUNT_ID` / `FV_CF_API_TOKEN`
+   fall back to `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN`, the
+   Cloudflare credentials' names everywhere else since 2026-12-17). Vast: account env vars under exactly these
    uppercase names (Vast injects them). Runpod: the secrets keep their
    lower-case names and the template maps them, e.g.
    `FV_CF_API_TOKEN={{ RUNPOD_SECRET_fv_cf_api_token }}`, one line per

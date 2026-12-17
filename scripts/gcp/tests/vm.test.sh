@@ -27,7 +27,7 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$T/k.pem" 2>/
 PK_LINE="$(sed -n 2p "$T/k.pem")" # a line of the private key: must never be printed
 
 unset GCP_SA_KEY_JSON GCP_PROJECT FV_GCP_DRY_RUN FV_DISPATCH_DO_URL FV_INTERNAL_TOKEN FV_ADMIN_TOKEN FV_GCP_SECRETS_FILE
-for n in FV_CF_ACCOUNT_ID FV_CF_API_TOKEN FV_D1_DATABASE_ID FV_R2_BUCKET FV_R2_ENDPOINT FV_R2_ACCESS_KEY_ID \
+for n in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN FV_CF_ACCOUNT_ID FV_CF_API_TOKEN FV_D1_DATABASE_ID FV_R2_BUCKET FV_R2_ENDPOINT FV_R2_ACCESS_KEY_ID \
   FV_R2_SECRET_ACCESS_KEY FV_WEBHOOK_ED25519_KEY FV_URL_SIGNING_KEY FV_GCP_ROLE FV_GCP_TLS FV_GCP_MACHINE; do unset "$n"; done
 export FV_GCP_COMPUTE_API="$M/compute/v1" FV_GCP_STATE="$T/state" FV_GCP_LEDGER="$T/ledger.tsv" FV_GCP_OUT="$T/out" \
   FV_GCP_KEY_DEFAULT="$T/no-default-key" GCP_ZONE=europe-west4-b FV_GCP_SOURCE_CIDR="198.51.100.7/32"
@@ -108,13 +108,16 @@ check "direct worker: needs the D1 key store (FV_CF_API_TOKEN set above, so crea
 check "direct worker env: FV_WORKER_DIRECT, keys auth, D1 key store, family wan" bash -c 'jq -e ".instances[\"fv-w-wan-0101000003\"].metadata.items[] | select(.key == \"fv-env\") | .value | fromjson | .FV_WORKER_DIRECT == \"1\" and .FV_AUTH_MODE == \"keys\" and .FV_KEY_STORE == \"d1\" and .FV_DISPATCH_FAMILIES == \"wan\"" "$0" >/dev/null' "$(snap)"
 run env FV_GCP_DIRECT=1 FV_GCP_SECRETS_FILE= FV_INTERNAL_TOKEN=x bash "$VM" worker wan "$IMG"
 check "direct worker without FV_ADMIN_TOKEN: refused" bash -c '[[ $0 != 0 && $1 == *FV_ADMIN_TOKEN* ]]' "$RC" "$OUT"
+printf 'FV_INTERNAL_TOKEN=internal-sentinel-3\nFV_ADMIN_TOKEN=fvadm_sentinel4\nCLOUDFLARE_ACCOUNT_ID=acct\nFV_D1_DATABASE_ID=d1\n' >"$T/cf.env"
+run env -u FV_CF_API_TOKEN CLOUDFLARE_API_TOKEN=cf-sentinel-secret-1 FV_GCP_SECRETS_FILE="$T/cf.env" FV_GCP_DIRECT=1 FV_GCP_RUN=0101000005 bash "$VM" worker wan "$IMG"
+check "direct worker: CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN stand in for FV_CF_*, shipped under fv-serve's names" bash -c '[[ $0 == 0 ]] && jq -e "[.instances[\"fv-w-wan-0101000005\"].metadata.items[].key] | (index(\"fv-secret-FV_CF_API_TOKEN\") != null) and (index(\"fv-secret-FV_CF_ACCOUNT_ID\") != null)" "$1" >/dev/null' "$RC" "$(snap)"
 run env FV_GCP_SECRETS=secret-manager FV_GCP_RUN=0101000004 bash "$VM" worker h3-max "$IMG"
 check "secret-manager mode: names listed, no values in metadata" bash -c 'jq -e ".instances[\"fv-w-h3-max-0101000004\"].metadata | ([.items[] | select(.key | startswith(\"fv-secret-FV_\"))] | length == 0) and ([.items[] | select(.key == \"fv-secret-names\") | .value | contains(\"FV_INTERNAL_TOKEN\")] | any)" "$0" >/dev/null' "$(snap)"
 printf 'AWS_SECRET=x\n' >"$T/bad.env"
 run env FV_GCP_SECRETS_FILE="$T/bad.env" bash "$VM" worker h3-max "$IMG"
 check "secrets file: an unknown name is refused" bash -c '[[ $0 != 0 && $1 == *"not a secret this script ships"* ]]' "$RC" "$OUT"
 unset FV_GCP_SECRETS_FILE FV_DISPATCH_DO_URL
-check "four VMs created in total" bash -c '[[ $(( $1 - $0 )) == 3 ]]' "$n0" "$(inserts)"
+check "five VMs created in total" bash -c '[[ $(( $1 - $0 )) == 4 ]]' "$n0" "$(inserts)"
 
 # ---- down: ours only
 run bash "$VM" down fv-h3-turbo-0101000001

@@ -20,7 +20,7 @@ for _ in $(seq 50); do [[ -s "$T/port" ]] && break; sleep 0.1; done
 M="http://127.0.0.1:$(cat "$T/port")"
 
 # Everything points at the mock; real credentials never reach it.
-unset CLOUDFLARE_API_KEY CLOUDFLARE_API_TOKEN FV_CF_ACCOUNT_ID FV_D1_DATABASE_ID GITHUB_TOKEN GITHUB_ACTIONS CLAUDECODE FV_RELEASE_CHANNEL
+unset CLOUDFLARE_API_KEY CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID FV_CF_ACCOUNT_ID FV_D1_DATABASE_ID GITHUB_TOKEN GITHUB_ACTIONS CLAUDECODE FV_RELEASE_CHANNEL
 export FV_ENV_FILE=/dev/null
 export FV_D1_API_BASE="$M/client/v4" FV_CF_API_TOKEN=test-cf-token
 export RUNPOD_API_BASE="$M/v2" RUNPOD_GRAPHQL="$M/graphql" RUNPOD_API_KEY=test-runpod-key

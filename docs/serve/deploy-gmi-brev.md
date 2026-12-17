@@ -591,7 +591,7 @@ two kinds; fv-control picks one per launch from its settings.
 
 **Named tunnels (the default once configured; `src/tunnels.ts`).** With
 `FV_TUNNEL_HOST_TEMPLATE` (e.g. `{pod}-fv-pods.maximal.llc`),
-`FV_TUNNEL_ZONE` (`maximal.llc`), `CF_ACCOUNT_ID` and the secret
+`FV_TUNNEL_ZONE` (`maximal.llc`), `CLOUDFLARE_ACCOUNT_ID` and the secret
 `CF_TUNNEL_API_TOKEN` (Tunnel edit on the account, DNS edit on the zone)
 set, fv-control makes, **before the provider's create call**:
 
@@ -789,7 +789,7 @@ storage volume would do the same there (§9).
    on fv-control staging; vars `FV_TUNNEL_ZONE = "maximal.llc"` and
    `FV_TUNNEL_HOST_TEMPLATE = "{pod}-fv-pods.maximal.llc"` (one level below
    the zone: Universal SSL covers it; staging's `wrangler.toml` has both)
-   and `CF_ACCOUNT_ID` (already set). Until the secret is set, pods use
+   and `CLOUDFLARE_ACCOUNT_ID` (already set; `CF_ACCOUNT_ID` before 2026-12-17). Until the secret is set, pods use
    quick tunnels. Check with `fv-control.sh providers` (the `tunnels` line;
    a warning on stderr) and `fv-control.sh tunnels`.
 

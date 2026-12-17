@@ -41,8 +41,10 @@
 # https://<pod>-8000.proxy.runpod.net (API + /console/stream) and
 # https://<pod>-8001.proxy.runpod.net/demo.html.
 #
-# Env: RUNPOD_API_KEY; CLOUDFLARE_API_KEY (Account > Stream > Edit) or
-# FV_CF_STREAM_API_TOKEN; FV_CF_ACCOUNT_ID (default the repo's account);
+# Env: RUNPOD_API_KEY; CLOUDFLARE_API_TOKEN (Account > Stream > Edit; a
+# Stream-only FV_CF_STREAM_API_TOKEN wins when set, as in fv-serve); CLOUDFLARE_ACCOUNT_ID (or
+# FV_CF_ACCOUNT_ID; default the repo's account). The pod gets them as fv-serve's
+# FV_CF_ACCOUNT_ID / FV_CF_STREAM_API_TOKEN;
 # FV_DEMO_PRESET (a deploy/deploy.toml preset id or a configs/serve file;
 # default sfwan); FV_DEMO_WEIGHTS (volume | r2 | hub; default volume);
 # FV_DEMO_SCRIPTS_REF (the git ref the pod fetches scripts/gpu from for r2 and
@@ -71,8 +73,8 @@ MAX_DPH="${RUNPOD_GPU_MAX_DPH:-4.0}"
 CAP_S="${FV_POD_CAP_S:-14400}"
 MIN_BALANCE="${FV_MIN_BALANCE:-8}"
 READY_S="${FV_DEMO_READY_S:-2400}"
-CF_ACCOUNT="${FV_CF_ACCOUNT_ID:-0cd06fd37ee4e07de370821cb3852a8a}"
-CF_TOKEN="${FV_CF_STREAM_API_TOKEN:-${CLOUDFLARE_API_KEY:-}}"
+STREAM_ACCOUNT="${CLOUDFLARE_ACCOUNT_ID:-${FV_CF_ACCOUNT_ID:-0cd06fd37ee4e07de370821cb3852a8a}}"
+STREAM_TOKEN="${FV_CF_STREAM_API_TOKEN:-${CLOUDFLARE_API_TOKEN:-}}"
 STATE="${FV_DEMO_STATE:-$HOME/.config/fv/stream-demo.state}"
 LEDGER="$ROOT/artifacts/runpod/serve/ledger.tsv"
 SCRIPTS_REF="${FV_DEMO_SCRIPTS_REF:-$(git -C "$ROOT" rev-parse HEAD)}"
@@ -180,7 +182,7 @@ payload() { # image gpu name keyhash
   esac
   jq -n --arg name "$3" --arg image "$1" --arg gpu "$2" --arg keys "$4" --argjson disk "$DISK_GB" \
     --arg toml "$(plan .config_b64)" --arg html "$(base64 -w0 <"$HERE/demo.html")" --arg cmd "$(pod_cmd)" \
-    --arg weights "$WEIGHTS_DIR" --arg cf_account "$CF_ACCOUNT" --arg cf_token "$CF_TOKEN" \
+    --arg weights "$WEIGHTS_DIR" --arg cf_account "$STREAM_ACCOUNT" --arg cf_token "$STREAM_TOKEN" \
     --argjson src "$src_env" --argjson vol "$vol" --argjson dcs "$dcs" \
     --arg cuda "${RUNPOD_ALLOWED_CUDA-$(fv_runpod_cuda)}" '{
     name: $name, image: $image, cloud: "SECURE",
@@ -220,7 +222,7 @@ cmd_plan() {
 cmd_up() {
   : "${RUNPOD_API_KEY:?RUNPOD_API_KEY missing}"
   load_plan
-  [[ -n "$CF_TOKEN" ]] || die "no Cloudflare Stream token (FV_CF_STREAM_API_TOKEN or CLOUDFLARE_API_KEY)"
+  [[ -n "$STREAM_TOKEN" ]] || die "no Cloudflare Stream token (CLOUDFLARE_API_TOKEN, or FV_CF_STREAM_API_TOKEN)"
   [[ -z "$(st pod)" ]] || die "state $STATE already has pod $(st pod); run down first"
   describe
   if [[ "$WEIGHTS" != volume ]] && ! git -C "$ROOT" merge-base --is-ancestor "$SCRIPTS_REF" "$(git -C "$ROOT" rev-parse '@{upstream}' 2>/dev/null || echo "$SCRIPTS_REF")" 2>/dev/null; then

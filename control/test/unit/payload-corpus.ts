@@ -21,7 +21,7 @@ import { slsHubEnv, slsWeightsEnv } from "../../src/serverless/weights";
 export const CORPUS_ENV = {
   RUNPOD_API_KEY: "rpa_x",
   PUBLIC_URL: "https://fvc.test",
-  CF_ACCOUNT_ID: "acct",
+  CLOUDFLARE_ACCOUNT_ID: "acct",
   WEIGHTS_R2_ACCESS_KEY_ID: "AK",
   WEIGHTS_R2_SECRET_ACCESS_KEY: "SK",
   FV_HUB_DOWNLOADS_APPROVED: "1",

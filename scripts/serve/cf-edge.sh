@@ -30,8 +30,10 @@
 #   upload_key       FV_UPLOAD_SIGNING_KEY (edge capability URLs for output parts; never
 #                    given to GPU hosts)
 #   url, d1_id       what deploy created
-# Cloudflare token: FV_CF_TOKEN_FILE (default /root/.config/fv/cf_api_token), read from
-# the file into wrangler's environment and curl header files only; never printed.
+# Cloudflare credentials: CLOUDFLARE_API_TOKEN, else the file CLOUDFLARE_API_TOKEN_FILE
+# (default /root/.config/fv/cf_api_token; FV_CF_TOKEN_FILE, its old name, is still read),
+# into wrangler's environment and curl header files only, never printed; the account
+# CLOUDFLARE_ACCOUNT_ID, else the token's only account.
 # Env: FV_EDGE_POOL_LOCATIONS ('{"h3-turbo":"weur","family:wan":"weur"}'; object names),
 # FV_EDGE_SESSION_TTL_MS, FV_EDGE_UPLOAD_TTL_MS, FV_EDGE_ACK_TIMEOUT_MS,
 # FV_EDGE_RECONNECT_GRACE_MS, FV_EDGE_STALE_AFTER_MS, FV_EDGE_REDISPATCH_WAIT_MS,
@@ -61,7 +63,7 @@ WASM_BINDGEN_SHA256="82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e
 STATE="${FV_EDGE_STATE:-${XDG_CONFIG_HOME:-$HOME/.config}/fv-edge-staging}"
 TOOLS="${FV_EDGE_TOOLS:-${XDG_CACHE_HOME:-$HOME/.cache}/fv-edge-tools}"
 OUT="$ROOT/artifacts/edge"
-CF_TOKEN_FILE="${FV_CF_TOKEN_FILE:-/root/.config/fv/cf_api_token}"
+CF_TOKEN_PATH="${CLOUDFLARE_API_TOKEN_FILE:-${FV_CF_TOKEN_FILE:-/root/.config/fv/cf_api_token}}"
 API="https://api.cloudflare.com/client/v4"
 
 umask 077
@@ -195,15 +197,17 @@ cmd_dev() {
 
 # Cloudflare credentials into the environment (wrangler) and a header file (curl).
 cf_env() {
-  [[ -s "$CF_TOKEN_FILE" ]] || die "no Cloudflare token at $CF_TOKEN_FILE"
+  if [[ -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
+    [[ -s "$CF_TOKEN_PATH" ]] || die "no Cloudflare token: set CLOUDFLARE_API_TOKEN or CLOUDFLARE_API_TOKEN_FILE ($CF_TOKEN_PATH)"
+    CLOUDFLARE_API_TOKEN="$(tr -d '\n' <"$CF_TOKEN_PATH")"
+  fi
+  export CLOUDFLARE_API_TOKEN
   HDR="$(mktemp)"
   trap 'rm -f "$HDR"' EXIT
-  printf 'Authorization: Bearer %s\n' "$(tr -d '\n' <"$CF_TOKEN_FILE")" >"$HDR"
-  export CLOUDFLARE_API_TOKEN
-  CLOUDFLARE_API_TOKEN="$(tr -d '\n' <"$CF_TOKEN_FILE")"
+  printf 'Authorization: Bearer %s\n' "$CLOUDFLARE_API_TOKEN" >"$HDR"
   if [[ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
-    CLOUDFLARE_ACCOUNT_ID="${FV_CF_ACCOUNT_ID:-$(curl -sSf -H @"$HDR" "$API/accounts" | python3 -c 'import sys,json; r=json.load(sys.stdin)["result"]; print(r[0]["id"] if len(r)==1 else "")')}"
-    [[ -n "$CLOUDFLARE_ACCOUNT_ID" ]] || die "several accounts: set FV_CF_ACCOUNT_ID"
+    CLOUDFLARE_ACCOUNT_ID="$(curl -sSf -H @"$HDR" "$API/accounts" | python3 -c 'import sys,json; r=json.load(sys.stdin)["result"]; print(r[0]["id"] if len(r)==1 else "")')"
+    [[ -n "$CLOUDFLARE_ACCOUNT_ID" ]] || die "several accounts: set CLOUDFLARE_ACCOUNT_ID"
   fi
   export CLOUDFLARE_ACCOUNT_ID
 }
