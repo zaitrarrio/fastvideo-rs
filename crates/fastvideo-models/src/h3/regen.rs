@@ -141,13 +141,16 @@ pub fn canvas_size(
     Ok((snap(h), snap(w)))
 }
 
+/// A canvas `(height, width)` in pixels.
+pub type Canvas = (usize, usize);
+
 /// `(draft, output)` canvases `(height, width)` for a draft of `w` x `h`
 /// pixels: the 768p canvas the draft is fitted to (1344x768 at 16:9) and
 /// the 2K one with a 1440-pixel short edge (2560x1440 at 16:9, 1440x2560
 /// at 9:16), both on the 32-pixel grid. Drafts off a standard aspect snap
 /// to the nearest family within 3 % (832x480 and 480x272 are both 16:9);
 /// otherwise the draft's own ratio is kept (h3-rs `regen_canvases`).
-pub fn regen_canvases(w: usize, h: usize) -> Result<((usize, usize), (usize, usize)), String> {
+pub fn regen_canvases(w: usize, h: usize) -> Result<(Canvas, Canvas), String> {
     if w == 0 || h == 0 {
         return Err(format!("h3 regen: draft canvas {w}x{h} is empty"));
     }
@@ -561,8 +564,10 @@ impl SharpCurve {
             ));
         }
         Ok(bytes
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| f32::from_le_bytes(*c))
             .collect())
     }
 

@@ -1,6 +1,6 @@
 //! MuseTalk stage. `dub` runs our MuseTalk v1.5 port on a finished clip
-//! plus a speech wav (the Wan sidecar's work, standalone): video + audio
-//! + face crop boxes in, dubbed mp4 out, timed over `--runs` dubs (the
+//! plus a speech wav (the Wan sidecar's work, standalone): video, audio
+//! and face crop boxes in, dubbed mp4 out, timed over `--runs` dubs (the
 //! first is the warm-up when `--runs` > 1). Writes `dubbed.mp4` and
 //! `musetalk.json` (stage split, frames, rtf, peak MiB) into `--out` and
 //! the gpucheck report. Stage dump/inject hooks are not implemented

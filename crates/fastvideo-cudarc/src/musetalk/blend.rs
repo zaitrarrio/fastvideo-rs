@@ -341,7 +341,7 @@ pub fn jaw_mask_512(parse: &[u8]) -> Vec<u8> {
             let in_cheek = (x as i32) <= center - CHEEK_WIDTH || (x as i32) >= center + CHEEK_WIDTH;
             let region = if in_cheek { eroded[i] } else { dilated[i] };
             let mut m = region == 255 && parse[i] != 10;
-            if matches!(parse[i], 11 | 12 | 13) {
+            if matches!(parse[i], 11..=13) {
                 m = true;
             }
             out[i] = if m { 255 } else { 0 };

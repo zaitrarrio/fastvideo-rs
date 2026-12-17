@@ -320,7 +320,7 @@ pub fn log_mel_segment(segment: &[f32]) -> Vec<f32> {
     // log10, dynamic-range floor, affine; transpose to [80, 3000].
     let mut log_mel = vec![0.0f32; MEL_BINS * MEL_FRAMES];
     let mut max_v = f32::NEG_INFINITY;
-    for (t, row) in mel_t.chunks_exact(MEL_BINS).enumerate() {
+    for (t, row) in mel_t.as_chunks::<MEL_BINS>().0.iter().enumerate() {
         for (m, &v) in row.iter().enumerate() {
             let l = v.max(1e-10).log10();
             log_mel[m * MEL_FRAMES + t] = l;
