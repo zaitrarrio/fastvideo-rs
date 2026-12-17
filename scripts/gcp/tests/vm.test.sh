@@ -110,7 +110,7 @@ run env FV_GCP_DIRECT=1 FV_GCP_SECRETS_FILE= FV_INTERNAL_TOKEN=x bash "$VM" work
 check "direct worker without FV_ADMIN_TOKEN: refused" bash -c '[[ $0 != 0 && $1 == *FV_ADMIN_TOKEN* ]]' "$RC" "$OUT"
 printf 'FV_INTERNAL_TOKEN=internal-sentinel-3\nFV_ADMIN_TOKEN=fvadm_sentinel4\nCLOUDFLARE_ACCOUNT_ID=acct\nFV_D1_DATABASE_ID=d1\n' >"$T/cf.env"
 run env -u FV_CF_API_TOKEN CLOUDFLARE_API_TOKEN=cf-sentinel-secret-1 FV_GCP_SECRETS_FILE="$T/cf.env" FV_GCP_DIRECT=1 FV_GCP_RUN=0101000005 bash "$VM" worker wan "$IMG"
-check "direct worker: CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN stand in for FV_CF_*, shipped under fv-serve's names" bash -c '[[ $0 == 0 ]] && jq -e "[.instances[\"fv-w-wan-0101000005\"].metadata.items[].key] | (index(\"fv-secret-FV_CF_API_TOKEN\") != null) and (index(\"fv-secret-FV_CF_ACCOUNT_ID\") != null)" "$1" >/dev/null' "$RC" "$(snap)"
+check "direct worker: CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN win over FV_CF_*, shipped under fv-serve's names" bash -c '[[ $0 == 0 ]] && jq -e "[.instances[\"fv-w-wan-0101000005\"].metadata.items[].key] | (index(\"fv-secret-FV_CF_API_TOKEN\") != null) and (index(\"fv-secret-FV_CF_ACCOUNT_ID\") != null)" "$1" >/dev/null' "$RC" "$(snap)"
 run env FV_GCP_SECRETS=secret-manager FV_GCP_RUN=0101000004 bash "$VM" worker h3-max "$IMG"
 check "secret-manager mode: names listed, no values in metadata" bash -c 'jq -e ".instances[\"fv-w-h3-max-0101000004\"].metadata | ([.items[] | select(.key | startswith(\"fv-secret-FV_\"))] | length == 0) and ([.items[] | select(.key == \"fv-secret-names\") | .value | contains(\"FV_INTERNAL_TOKEN\")] | any)" "$0" >/dev/null' "$(snap)"
 printf 'AWS_SECRET=x\n' >"$T/bad.env"

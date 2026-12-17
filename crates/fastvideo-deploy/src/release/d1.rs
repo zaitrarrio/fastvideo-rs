@@ -3,8 +3,8 @@
 //! to fv-serve's jobs and the gateway's tables (`deploy/d1/registry.sql`).
 //!
 //! Credentials, first set wins (the names fv-serve and the scripts read):
-//! the token `FV_CF_API_TOKEN`, else `CLOUDFLARE_API_TOKEN`; the account
-//! `FV_CF_ACCOUNT_ID`, else `CLOUDFLARE_ACCOUNT_ID`, else the token's first
+//! the token `CLOUDFLARE_API_TOKEN`, else `FV_CF_API_TOKEN`; the account
+//! `CLOUDFLARE_ACCOUNT_ID`, else `FV_CF_ACCOUNT_ID`, else the token's first
 //! account (`CLOUDFLARE_API_KEY` is the Global API Key's name in wrangler,
 //! never read here); the
 //! database `FV_D1_DATABASE_ID`, else the one named `FV_D1_DATABASE_NAME`
@@ -59,10 +59,10 @@ impl std::fmt::Debug for D1<'_> {
 }
 
 /// The token variables, in order (`fv_d1_token`).
-pub const TOKEN_VARS: [&str; 2] = ["FV_CF_API_TOKEN", "CLOUDFLARE_API_TOKEN"];
+pub const TOKEN_VARS: [&str; 2] = ["CLOUDFLARE_API_TOKEN", "FV_CF_API_TOKEN"];
 
 /// The account variables, in order.
-pub const ACCOUNT_VARS: [&str; 2] = ["FV_CF_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID"];
+pub const ACCOUNT_VARS: [&str; 2] = ["CLOUDFLARE_ACCOUNT_ID", "FV_CF_ACCOUNT_ID"];
 
 impl<'a> D1<'a> {
     /// From the environment; `None` without a token (`fv_d1_available`).

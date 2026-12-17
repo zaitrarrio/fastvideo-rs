@@ -28,7 +28,7 @@
 //! | `FV_ECHO_MODEL` (`0` \| `1`) | `engine.echo_model` (the `fv-echo` loopback duplex model: client camera/microphone in, overlaid echo out) |
 //! | `FV_FAKE_H3_1080P` (`0` \| `1`), `FV_FAKE_DEVICE` (`a100`, `h100`, `sm80:80`, …) | `engine.fake.h3_1080p`, `engine.fake.device` |
 //! | `FV_JOB_STORE` (`auto` \| `memory` \| `file` \| `d1`) | `jobs.backend` |
-//! | `FV_CF_ACCOUNT_ID`, `FV_CF_API_TOKEN`, `FV_D1_DATABASE_ID` | `jobs.d1.*` (unset `FV_CF_ACCOUNT_ID` / `FV_CF_API_TOKEN` fall back to `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN`, the Cloudflare credentials' names everywhere else) |
+//! | `FV_CF_ACCOUNT_ID`, `FV_CF_API_TOKEN`, `FV_D1_DATABASE_ID` | `jobs.d1.*` (`CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN`, the Cloudflare credentials' names everywhere, win; these are their fallbacks) |
 //! | `FV_ARTIFACTS` (`auto` \| `local` \| `s3`) | `artifacts.backend` |
 //! | `FV_R2_BUCKET`, `FV_R2_ENDPOINT`, `FV_R2_ACCESS_KEY_ID`, `FV_R2_SECRET_ACCESS_KEY` | `artifacts.s3.*` (R2: region `auto`) |
 //! | `FV_S3_ENDPOINT`, `FV_S3_REGION`, `FV_S3_BUCKET`, `FV_S3_ACCESS_KEY_ID`, `FV_S3_SECRET_ACCESS_KEY` | `artifacts.s3.*` (generic S3) |
@@ -50,7 +50,7 @@
 //! | `FV_UPSAMPLER_API_KEY` (or the variable `api_key_env` names) | `upsampler.api_key` (secret) |
 //! | `FV_CAUSAL_DEFAULT_MAX_S`, `FV_CAUSAL_HARD_MAX_S` | `streams.causal_default_max_s` / `causal_hard_max_s` (live SF-Wan session length, 120 / 300 s of video) |
 //! | `FV_SEGMENTS_MODEL`, `FV_SEGMENTS_IDLE_TTL_S`, `FV_SEGMENTS_ENCODER` | `segments.model` / `idle_ttl_s` / `encoder` (the `/v1/segments` adapter, docs/serve/segments.md) |
-//! | `FV_CF_STREAM_API_TOKEN` (secret; Account > Stream > Edit; unset: `CLOUDFLARE_API_TOKEN`), `FV_CF_ACCOUNT_ID` (shared with D1; unset: `CLOUDFLARE_ACCOUNT_ID`), `FV_CF_STREAM_API_BASE`, `FV_CF_STREAM_NAME_PREFIX`, `FV_CF_STREAM_CUSTOMER_DOMAIN` | `outputs.cloudflare.*`: the Cloudflare Stream default output of live streams (docs/serve/stream-outputs.md) |
+//! | `FV_CF_STREAM_API_TOKEN` (secret; Account > Stream > Edit; the fallback of `CLOUDFLARE_API_TOKEN`), `FV_CF_ACCOUNT_ID` (shared with D1; the fallback of `CLOUDFLARE_ACCOUNT_ID`), `FV_CF_STREAM_API_BASE`, `FV_CF_STREAM_NAME_PREFIX`, `FV_CF_STREAM_CUSTOMER_DOMAIN` | `outputs.cloudflare.*`: the Cloudflare Stream default output of live streams (docs/serve/stream-outputs.md) |
 //! | `FV_OUTPUTS_ALLOW_PRIVATE` (`1`), `FV_OUTPUTS_SRT_LATENCY_MS`, `FV_OUTPUTS_RTMPS_CA_FILE` | `outputs.allow_private` (tests / LAN relays: loopback and private destinations), `outputs.srt_latency_ms`, `outputs.rtmps_ca_file` (extra CAs for RTMPS, PEM) |
 //! | `FV_DIRECTOR_ALLOW_OUTPUT` (`1`) | `director.allow_output` (accept `configure.output`, not only `x_fv_output`) |
 //! | `FV_MODERATION_NCII` (`off` \| `keyframe` \| `all`), `FV_MODERATION_NCII_DIR`, `FV_MODERATION_NCII_THRESHOLD` | `[moderation]` (the NCII prompt guard; docs/ports/h3-turbo-loras.md) |
@@ -1585,17 +1585,18 @@ fn var2(env: &dyn Env, name: &str) -> Option<String> {
         .or_else(|| env.var(&name.to_ascii_lowercase()))
 }
 
-/// The Cloudflare account id: `FV_CF_ACCOUNT_ID` (or its Runpod-secret
-/// spelling), else `CLOUDFLARE_ACCOUNT_ID`, the name every other tool reads.
+/// The Cloudflare account id: `CLOUDFLARE_ACCOUNT_ID`, the name every tool
+/// reads, else the older `FV_CF_ACCOUNT_ID` (or its Runpod-secret spelling).
 fn cf_account(env: &dyn Env) -> Option<String> {
-    var2(env, "FV_CF_ACCOUNT_ID").or_else(|| env.var("CLOUDFLARE_ACCOUNT_ID"))
+    env.var("CLOUDFLARE_ACCOUNT_ID")
+        .or_else(|| var2(env, "FV_CF_ACCOUNT_ID"))
 }
 
-/// A Cloudflare API token: `name` (`FV_CF_API_TOKEN` or
-/// `FV_CF_STREAM_API_TOKEN`, or its Runpod-secret spelling), else
-/// `CLOUDFLARE_API_TOKEN`, the scoped token every other tool reads.
+/// A Cloudflare API token: `CLOUDFLARE_API_TOKEN`, the scoped token every
+/// tool reads, else the older `name` (`FV_CF_API_TOKEN` or
+/// `FV_CF_STREAM_API_TOKEN`, or its Runpod-secret spelling).
 fn cf_token(env: &dyn Env, name: &str) -> Option<String> {
-    var2(env, name).or_else(|| env.var("CLOUDFLARE_API_TOKEN"))
+    env.var("CLOUDFLARE_API_TOKEN").or_else(|| var2(env, name))
 }
 
 fn parse_enum<T: for<'de> Deserialize<'de>>(name: &str, v: &str) -> Result<T, ConfigError> {
@@ -2121,11 +2122,11 @@ impl Config {
                 .map_err(ConfigError::Invalid)?;
         }
         if self.auth.key_store == KeyStoreBackend::D1 && !self.d1_configured() {
-            return Err(ConfigError::Invalid("auth.key_store = d1 needs the D1 settings (FV_CF_ACCOUNT_ID or CLOUDFLARE_ACCOUNT_ID, FV_CF_API_TOKEN or CLOUDFLARE_API_TOKEN, FV_D1_DATABASE_ID)".into()));
+            return Err(ConfigError::Invalid("auth.key_store = d1 needs the D1 settings (CLOUDFLARE_ACCOUNT_ID or FV_CF_ACCOUNT_ID, CLOUDFLARE_API_TOKEN or FV_CF_API_TOKEN, FV_D1_DATABASE_ID)".into()));
         }
         if self.jobs.backend == JobBackend::D1 && !self.d1_configured() {
             return Err(ConfigError::Invalid(
-                "jobs.backend = d1 needs account id, API token and database id (FV_CF_ACCOUNT_ID or CLOUDFLARE_ACCOUNT_ID, FV_CF_API_TOKEN or CLOUDFLARE_API_TOKEN, FV_D1_DATABASE_ID)".into(),
+                "jobs.backend = d1 needs account id, API token and database id (CLOUDFLARE_ACCOUNT_ID or FV_CF_ACCOUNT_ID, CLOUDFLARE_API_TOKEN or FV_CF_API_TOKEN, FV_D1_DATABASE_ID)".into(),
             ));
         }
         if self.artifacts.backend == ArtifactBackend::S3 && !self.s3_configured() {
@@ -2654,7 +2655,7 @@ body_max_mb = 64
     }
 
     #[test]
-    fn cloudflare_names_are_fallbacks_for_the_fv_cf_ones() {
+    fn fv_cf_names_are_fallbacks_for_the_cloudflare_ones() {
         // CLOUDFLARE_* alone: the account and one token for D1 and Stream.
         let mut c = Config::default();
         c.apply_env(&env(&[
@@ -2668,27 +2669,32 @@ body_max_mb = 64
         assert_eq!(c.jobs.d1.api_token.0, "generic-token");
         assert_eq!(c.outputs.cloudflare.api_token.0, "generic-token");
         assert!(c.d1_configured());
-        // FV_CF_* (either spelling) wins over CLOUDFLARE_*, name by name.
+        // CLOUDFLARE_* wins over FV_CF_* (either spelling), name by name.
         let mut c = Config::default();
         c.apply_env(&env(&[
             ("CLOUDFLARE_ACCOUNT_ID", "acct-generic"),
             ("CLOUDFLARE_API_TOKEN", "generic-token"),
             ("FV_CF_ACCOUNT_ID", "acct-fv"),
+            ("FV_CF_API_TOKEN", "d1-token"),
             ("fv_cf_stream_api_token", "stream-token"),
+        ]))
+        .unwrap();
+        assert_eq!(c.jobs.d1.account_id.as_deref(), Some("acct-generic"));
+        assert_eq!(c.outputs.cloudflare.account_id, "acct-generic");
+        assert_eq!(c.jobs.d1.api_token.0, "generic-token");
+        assert_eq!(c.outputs.cloudflare.api_token.0, "generic-token");
+        // FV_CF_* alone: the fallbacks, D1's and Stream's tokens apart.
+        let mut c = Config::default();
+        c.apply_env(&env(&[
+            ("fv_cf_account_id", "acct-fv"),
+            ("FV_CF_API_TOKEN", "d1-token"),
+            ("FV_CF_STREAM_API_TOKEN", "stream-token"),
         ]))
         .unwrap();
         assert_eq!(c.jobs.d1.account_id.as_deref(), Some("acct-fv"));
         assert_eq!(c.outputs.cloudflare.account_id, "acct-fv");
-        assert_eq!(c.outputs.cloudflare.api_token.0, "stream-token");
-        assert_eq!(c.jobs.d1.api_token.0, "generic-token");
-        let mut c = Config::default();
-        c.apply_env(&env(&[
-            ("CLOUDFLARE_API_TOKEN", "generic-token"),
-            ("FV_CF_API_TOKEN", "d1-token"),
-        ]))
-        .unwrap();
         assert_eq!(c.jobs.d1.api_token.0, "d1-token");
-        assert_eq!(c.outputs.cloudflare.api_token.0, "generic-token");
+        assert_eq!(c.outputs.cloudflare.api_token.0, "stream-token");
         // Neither set: nothing.
         let mut c = Config::default();
         c.apply_env(&env(&[])).unwrap();
