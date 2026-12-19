@@ -1,0 +1,31 @@
+name: edge-wasm
+on:
+  pull_request:
+    paths:
+      - "crates/fastvideo-edge/**"
+      - "crates/fastvideo-dispatch-proto/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/edge-wasm.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/fastvideo-edge/**"
+      - "crates/fastvideo-dispatch-proto/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/edge-wasm.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: cargo check --locked -p fastvideo-edge --target wasm32-unknown-unknown
+      - run: cargo test --locked -p fastvideo-edge -p fastvideo-dispatch-proto --lib
