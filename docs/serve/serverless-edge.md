@@ -11,7 +11,8 @@ or attempt to proxy browser WebGPU inference.
 - Controller supports its internal serverless catalog and job routes.
 - Controller explicitly allowlists the endpoint(s) via
   `FV_EDGE_SERVERLESS_ENDPOINTS`. Empty by default.
-- Edge `FV_CONTROL_URL` is the exact HTTPS controller origin (no subpath).
+- On the same account, prefer the private `CONTROL` service binding to the controller Worker; workers.dev cross-Worker public fetch is not reliable. On external deployments, use `FV_CONTROL_URL` as the exact HTTPS origin (no subpath). The binding takes precedence and never falls back to public fetch after failure.
+- Staging deployment helper accepts the explicit `FV_EDGE_CONTROL_SERVICE=fv-control-staging` setting. Set the same independently provisioned token in both Workers; supply a private `FV_EDGE_CONTROL_TOKEN_FILE` to the edge helper. Leave endpoint allowlist unset until authorized testing.
 - Edge and controller share a dedicated `FV_CONTROL_TOKEN` secret.
 - API callers use an existing valid FV Bearer API key. An anonymous/demo
   cluster cannot start serverless paid jobs through this route.
