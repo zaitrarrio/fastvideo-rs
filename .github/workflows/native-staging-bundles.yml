@@ -1,0 +1,43 @@
+name: native-staging-bundles
+on:
+  push:
+    branches: [feature/fv-hybrid-build-artifacts]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  controller:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: control
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: control/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck && npm test
+      - run: npx wrangler deploy --env staging --dry-run --outdir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fv-control-staging-dry-run-bundle
+          path: |
+            control/dist/
+            control/public/
+  edge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: FV_EDGE_BUILD=local bash scripts/serve/cf-edge.sh build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fv-edge-staging-bundle
+          path: artifacts/edge/build/
