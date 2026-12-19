@@ -526,9 +526,7 @@ async fn route(
     }
     // Reserved serverless job ids are never sent to a pod, even if a
     // different worker now serves the same model.
-    if let Some(response) =
-        crate::serverless::transport::maybe_job(env, &method, path, &v).await?
-    {
+    if let Some(response) = crate::serverless::transport::maybe_job(env, &method, path, &v).await? {
         return Ok(response);
     }
     match &class.target {
@@ -557,7 +555,13 @@ async fn route(
         };
         if method == Method::Post && path == "/fv/v1/jobs" {
             if let Some(response) = crate::serverless::transport::maybe_submit(
-                env, h, &b, m.as_deref(), &reg, &v, q.key_in_flight,
+                env,
+                h,
+                &b,
+                m.as_deref(),
+                &reg,
+                &v,
+                q.key_in_flight,
             )
             .await?
             {
