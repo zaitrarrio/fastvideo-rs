@@ -240,6 +240,36 @@ fn keep_memory_pool(ctx: &Arc<cudarc::driver::CudaContext>) {
     }
 }
 
+/// Return the pool's freed blocks to the OS. The pool is kept hot across
+/// denoise steps (`keep_memory_pool`), but a phase change (denoise →
+/// VAE decode) has a different allocation shape: on a 48 GiB card the
+/// retained denoise blocks plus the tiled decode's peak stage OOM even
+/// though each phase fits alone (Kandinsky6 oracle run, 2026-12-19).
+/// Trimming at the boundary costs one reallocation ramp in the next
+/// phase. No-op without a device.
+pub fn trim_memory_pool() {
+    #[cfg(feature = "cuda")]
+    {
+        use cudarc::driver::sys;
+        let Some(dev) = global_device() else { return };
+        if dev.ctx.bind_to_thread().is_err() {
+            return;
+        }
+        let _ = dev.stream.synchronize();
+        unsafe {
+            let mut pool: sys::CUmemoryPool = std::ptr::null_mut();
+            if sys::cuDeviceGetDefaultMemPool(&mut pool, dev.ctx.cu_device())
+                .result()
+                .is_err()
+                || pool.is_null()
+            {
+                return;
+            }
+            let _ = sys::cuMemPoolTrimTo(pool, 0).result();
+        }
+    }
+}
+
 #[cfg(feature = "cuda")]
 static GLOBAL_DEVICE: OnceLock<Mutex<Option<Arc<DeviceContext>>>> = OnceLock::new();
 

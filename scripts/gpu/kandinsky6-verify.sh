@@ -71,7 +71,7 @@ case_env() {
   if [ "${SKIP_BUILD:-0}" != "1" ]; then
     cd "$REPO_ROOT"
     CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" cargo build --release \
-      -p fastvideo-cli --features cuda-cudarc
+      -p fastvideo-cli -p fastvideo-cudarc --features cuda-cudarc,link-dynamic
   fi
   "$FV_BIN" list-models | grep -i kandinsky6
 }

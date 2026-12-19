@@ -348,6 +348,9 @@ impl Kandinsky6Pipeline {
             audio_latents = next_audio;
         }
         drop(dit);
+        // Phase boundary: return the denoise pool before the VAE's
+        // differently-shaped peak (48 GiB cards OOM otherwise).
+        crate::rt::device::trim_memory_pool();
         crate::rt::dump::host(
             "k6_video_final",
             &[lf, lh, lw, channels],
