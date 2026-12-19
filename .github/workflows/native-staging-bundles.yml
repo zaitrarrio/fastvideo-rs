@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   controller:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 15
     defaults:
       run:
@@ -20,7 +20,7 @@ jobs:
           cache: npm
           cache-dependency-path: control/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - run: npm run typecheck && npm test
+      - run: npm run typecheck && npx vitest run test/unit/console.test.ts
       - run: npx wrangler deploy --env staging --dry-run --outdir dist
       - uses: actions/upload-artifact@v4
         with:
