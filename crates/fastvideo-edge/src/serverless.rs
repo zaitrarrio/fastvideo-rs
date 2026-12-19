@@ -64,9 +64,7 @@ impl Catalog {
         self.targets
             .iter()
             .filter(|t| {
-                valid_component(&t.id)
-                    && t.mode == "queue"
-                    && t.models.iter().any(|m| m == model)
+                valid_component(&t.id) && t.mode == "queue" && t.models.iter().any(|m| m == model)
             })
             .min_by(|a, b| a.id.cmp(&b.id))
     }
@@ -125,9 +123,9 @@ fn control_origin(s: &str) -> Option<&str> {
     let origin = s.trim_end_matches('/');
     let host = origin.strip_prefix("https://")?;
     (!host.is_empty()
-        && host.bytes().all(|b| {
-            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':')
-        })
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
         && !host.starts_with('.'))
     .then_some(origin)
 }
@@ -146,17 +144,29 @@ pub(crate) mod transport {
     struct Control {
         origin: String,
         token: String,
+        service: Option<Fetcher>,
     }
 
     impl Control {
         fn from_env(env: &Env) -> Option<Self> {
-            let url = env.var("FV_CONTROL_URL").ok()?.to_string();
-            let origin = control_origin(&url)?.to_owned();
+            // Same-account workers.dev origins cannot call each other with public fetch.
+            // A private service binding overrides the optional external origin.
+            let service = env.service("CONTROL").ok();
+            let origin = if service.is_some() {
+                "https://fv-control.internal".to_owned()
+            } else {
+                let url = env.var("FV_CONTROL_URL").ok()?.to_string();
+                control_origin(&url)?.to_owned()
+            };
             let token = env.secret("FV_CONTROL_TOKEN").ok()?.to_string();
             if token.is_empty() {
                 return None;
             }
-            Some(Self { origin, token })
+            Some(Self {
+                origin,
+                token,
+                service,
+            })
         }
 
         async fn call(
@@ -182,7 +192,11 @@ pub(crate) mod transport {
                 .with_redirect(RequestRedirect::Manual)
                 .with_body(body.map(|v| JsValue::from_str(&v.to_string())));
             let req = Request::new_with_init(&format!("{}{path}", self.origin), &init)?;
-            Fetch::Request(req).send().await
+            if let Some(service) = &self.service {
+                service.fetch_request(req).await
+            } else {
+                Fetch::Request(req).send().await
+            }
         }
 
         async fn catalog(&self) -> Option<Catalog> {
@@ -236,11 +250,7 @@ pub(crate) mod transport {
                 "rate_limited",
                 "serverless capacity or owner limit reached",
             ),
-            402 => (
-                402,
-                "budget",
-                "fv-control budget guard refused the request",
-            ),
+            402 => (402, "budget", "fv-control budget guard refused the request"),
             _ if submitting => (
                 502,
                 "submit_uncertain",
@@ -297,9 +307,7 @@ pub(crate) mod transport {
         value["id"] = json!(encoded);
         value["object"] = json!("fv.job");
         value["execution"] = json!({"provider":"runpod", "mode":"serverless", "target":target});
-        no_store(
-            Response::from_json(&value)?.with_status(if submitting { 202 } else { status }),
-        )
+        no_store(Response::from_json(&value)?.with_status(if submitting { 202 } else { status }))
     }
 
     /// Called only for native POST /fv/v1/jobs, with the body the existing
@@ -437,7 +445,9 @@ pub(crate) mod transport {
             Ok(r) => r,
             Err(_) => return failure(502, true).map(Some),
         };
-        rewrite_job(response, &target.id, None, true).await.map(Some)
+        rewrite_job(response, &target.id, None, true)
+            .await
+            .map(Some)
     }
 
     /// A reserved native job id belongs only to its controller endpoint,
@@ -459,7 +469,11 @@ pub(crate) mod transport {
             .map(|s| (s, true))
             .unwrap_or((rest, false));
         let Some(address) = JobAddress::decode(id) else {
-            return Ok(Some(json_err(404, "not_found", "invalid serverless job id")?));
+            return Ok(Some(json_err(
+                404,
+                "not_found",
+                "invalid serverless job id",
+            )?));
         };
         if !matches!(method, Method::Get | Method::Delete) || (content && *method != Method::Get) {
             return Ok(Some(json_err(
@@ -499,7 +513,11 @@ pub(crate) mod transport {
         }
         let value: Value = r.json().await?;
         if value.get("status").and_then(Value::as_str) != Some("succeeded") {
-            return Ok(Some(json_err(409, "conflict", "job has no completed output")?));
+            return Ok(Some(json_err(
+                409,
+                "conflict",
+                "job has no completed output",
+            )?));
         }
         let Some(url) = value.pointer("/output/url").and_then(Value::as_str) else {
             return Ok(Some(json_err(
