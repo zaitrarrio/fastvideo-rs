@@ -223,8 +223,10 @@ export function fvIdOf(api: Api, out: any): string | null {
 }
 const clipOut = (env: Env, v: unknown) => (v === undefined || v === null ? null : scrub(env, typeof v === "string" ? v : JSON.stringify(v)).slice(0, OUTPUT_MAX));
 
-async function loadJob(env: ConsoleEnv, row: SlsRow, id: string, refresh = true): Promise<ConsoleJob | null> {
-  let rec = await env.DB.prepare("SELECT * FROM serverless_jobs WHERE endpoint = ? AND job_id = ? AND route LIKE 'console:%' ORDER BY id DESC LIMIT 1").bind(row.id, id).first<any>();
+async function loadJob(env: ConsoleEnv, row: SlsRow, id: string, refresh = true, edgeActor?: string): Promise<ConsoleJob | null> {
+  let rec = edgeActor !== undefined
+    ? await env.DB.prepare("SELECT * FROM serverless_jobs WHERE endpoint = ? AND job_id = ? AND route = 'edge:native' AND actor = ? ORDER BY id DESC LIMIT 1").bind(row.id, id, edgeActor).first<any>()
+    : await env.DB.prepare("SELECT * FROM serverless_jobs WHERE endpoint = ? AND job_id = ? AND route LIKE 'console:%' ORDER BY id DESC LIMIT 1").bind(row.id, id).first<any>();
   if (!rec) return null;
   if (refresh && !rec.finished_at && row.endpoint_id) {
     const j = await sls.status(env, row.endpoint_id, id).catch((e) => (e instanceof HttpError && (e.status === 404 || /not exist|not found/i.test(e.message)) ? { status: "GONE" } : null));
@@ -232,13 +234,13 @@ async function loadJob(env: ConsoleEnv, row: SlsRow, id: string, refresh = true)
       const status = String(j.status || rec.status);
       const done = TERMINAL.has(status) || status === "GONE";
       const errText = j.error ? scrub(env, typeof j.error === "string" ? j.error : JSON.stringify(j.error)).slice(0, 4000) : null;
-      await env.DB.prepare("UPDATE serverless_jobs SET status = ?, delay_ms = COALESCE(?, delay_ms), exec_ms = COALESCE(?, exec_ms), worker_id = COALESCE(?, worker_id), output = COALESCE(?, output), error = COALESCE(?, error), finished_at = ?, wall_ms = ? WHERE id = ?")
+      await env.DB.prepare("UPDATE serverless_jobs SET status = ?, delay_ms = COALESCE(?, delay_ms), exec_ms = COALESCE(?, exec_ms), worker_id = COALESCE(?, worker_id), output = COALESCE(?, output), error = COALESCE(?, error), finished_at = ?, wall_ms = ? WHERE id = ? AND finished_at IS NULL")
         .bind(status, j.delayTime ?? null, j.executionTime ?? null, j.workerId ?? null, clipOut(env, j.output), errText, done ? now() : null, done ? now() - rec.submitted_at : null, rec.id)
         .run();
       rec = await env.DB.prepare("SELECT * FROM serverless_jobs WHERE id = ?").bind(rec.id).first<any>();
     }
   }
-  const api = String(rec.route).slice("console:".length) as Api;
+  const api = edgeActor !== undefined ? "native" : String(rec.route).slice("console:".length) as Api;
   const output = parseJson<any>(rec.output, null);
   const fvId = fvIdOf(api, output);
   let store: ConsoleJob["store"] = null;
@@ -298,6 +300,11 @@ function errorText(b: any): string {
     if (b.base_resp?.status_msg) return String(b.base_resp.status_msg);
   }
   return typeof b === "string" && b ? b.slice(0, 300) : "failed";
+}
+
+// Edge dispatch uses the same provider polling, but cannot see operator console jobs or other owners' jobs.
+export function loadEdgeJob(env: ConsoleEnv, row: SlsRow, id: string, edgeActor: string, refresh = true) {
+  return loadJob(env, row, id, refresh, edgeActor);
 }
 
 // ---------------------------------------------------------------- per-API views

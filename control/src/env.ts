@@ -17,6 +17,10 @@ export interface Env {
 
   // --- secrets (never logged, never returned)
   RUNPOD_API_KEY: string;
+  /** Dedicated shared secret for trusted fv-edge -> fv-control serverless dispatch. Unset disables it. */
+  FV_CONTROL_TOKEN?: string;
+  /** Comma-separated endpoint row IDs/names explicitly enabled for fv-edge queue dispatch. */
+  FV_EDGE_SERVERLESS_ENDPOINTS?: string;
   /** Scoped Cloudflare API token (Account Analytics Read): the Analytics Engine SQL API (charts). */
   CLOUDFLARE_API_TOKEN?: string;
   /** The old secret name of CLOUDFLARE_API_TOKEN, read while it is unset (wrangler reads CLOUDFLARE_API_KEY as the

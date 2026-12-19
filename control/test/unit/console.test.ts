@@ -22,6 +22,7 @@ import {
   viewOf,
   wrapSubmit,
 } from "../../src/serverless/console";
+import { edgeServerlessRequest, nativeTask } from "../../src/serverless/edge-jobs";
 import { getRow } from "../../src/serverless/ops";
 import { d1 } from "./d1shim";
 
@@ -298,6 +299,59 @@ describe("the console handler", () => {
       .run();
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it("edge queue: explicit catalog, native waiting envelope, owner isolation, atomic quota, terminal output and cancellation", async () => {
+    const serviceToken = "edge-service-test-token";
+    env.FV_CONTROL_TOKEN = serviceToken;
+    const route = "/internal/v1/serverless";
+    const headers = { authorization: `Bearer ${serviceToken}`, "x-fv-owner": "tenant-a", "x-fv-max-in-flight": "1" };
+    const request = { model: "fastwan22-ti2v-5b", prompt: "private prompt", image_url: "https://example.test/keyframe.png", seed: 123 };
+    const invoke = (method: string, path: string, body?: unknown, extra: Record<string, string> = {}) => edgeServerlessRequest(env, new Request(`${O}${route}${path}`, { method, headers: { ...headers, ...extra }, body: body === undefined ? undefined : JSON.stringify(body) }));
+    expect((await invoke("GET", "/catalog", undefined, { authorization: "Bearer wrong" })).status).toBe(401);
+    expect(await (await invoke("GET", "/catalog")).json()).toEqual({ targets: [] });
+    const spec = JSON.stringify({ name: "cons", mode: "queue", compute: "CUDA", workers_min: 0, workers_max: 1, execution_timeout_s: 600,
+      config_toml: '[engine]\nbackend="cuda"\n[[models]]\nvariant="fastwan22-ti2v-5b"' });
+    await env.DB.prepare("UPDATE serverless_endpoints SET spec = ? WHERE id = 'se_c'").bind(spec).run();
+    env.FV_EDGE_SERVERLESS_ENDPOINTS = "cons";
+    expect(await (await invoke("GET", "/catalog")).json()).toMatchObject({ targets: [{ id: "se_c", mode: "queue", models: expect.arrayContaining([request.model]) }] });
+    expect(q.m.ran).toEqual([]);
+    expect((await invoke("POST", "/se_c/jobs", { owner: "tenant-a", request: { ...request, image_url: undefined, reference_urls: ["https://example.test/ref.png"] } })).status).toBe(422);
+    expect((await invoke("POST", "/se_c/jobs", { owner: "tenant-b", request })).status).toBe(400);
+    expect((await invoke("POST", "/se_c/jobs", { owner: "tenant-a", request: { ...request, model: "not-served" } })).status).toBe(422);
+    const submit = () => invoke("POST", "/se_c/jobs", { owner: "tenant-a", request });
+    const rs = await Promise.all([submit(), submit()]);
+    expect(rs.map((r) => r.status).sort()).toEqual([202, 429]);
+    const ack: any = await rs.find((r) => r.status === 202)!.json();
+    expect(ack).toMatchObject({ id: "rp-1-e1", status: "queued", object: "fv.job", model: request.model, task: "i2v" });
+    expect(q.m.ran).toHaveLength(1);
+    expect(q.m.ran[0].input).toMatchObject({ path: "/fv/v1/jobs", wait: true, cancel_path: "/fv/v1/jobs/{id}", body: request });
+    expect(q.m.ran[0].input.body.task).toBeUndefined();
+    const path = `/se_c/jobs/${ack.id}`;
+    expect((await invoke("GET", path, undefined, { "x-fv-owner": "tenant-b" })).status).toBe(404);
+    expect((await invoke("DELETE", path, undefined, { "x-fv-owner": "tenant-b" })).status).toBe(404);
+    expect((await call("GET", `/fv/v1/jobs/${ack.id}`)).status).toBe(404);
+    const rec = await env.DB.prepare("SELECT input FROM serverless_jobs WHERE job_id = ?").bind(ack.id).first();
+    expect(rec.input).not.toContain("private prompt");
+    expect(rec.input).not.toContain("example.test");
+    q.m.jobs.get(ack.id)!.next = { status: "COMPLETED", output: { status: 200, body: { ...ack, id: "fvjob_worker", status: "succeeded", output: { url: "https://r2.example/output.mp4", mime: "video/mp4" } } } };
+    expect(await (await invoke("GET", path)).json()).toMatchObject({ id: ack.id, status: "succeeded", output: { url: "https://r2.example/output.mp4" } });
+    const next: any = await (await submit()).json();
+    expect(next.id).toBe("rp-2-e1");
+    expect(await (await invoke("DELETE", `/se_c/jobs/${next.id}`)).json()).toMatchObject({ status: "cancelled" });
+    env.FV_EDGE_SERVERLESS_ENDPOINTS = "";
+    expect(await (await invoke("GET", "/catalog")).json()).toEqual({ targets: [] });
+    expect((await invoke("GET", path)).status).toBe(200); // previously owned job remains accessible
+  });
+
+  it("edge task ack mirrors native normalization without altering the request", () => {
+    expect(nativeTask({})).toBe("t2v");
+    expect(nativeTask({ image_url: "image", last_image_url: "last" })).toBe("keyframes");
+    expect(nativeTask({ image_url: "image", audio_url: "audio" })).toBe("a2v");
+    expect(nativeTask({ reference_urls: ["ref"] })).toBe("ref2v");
+    expect(nativeTask({ video_url: "video", extend_s: 5 })).toBe("extend");
+    expect(nativeTask({ video_url: "video", audio_url: "audio" })).toBe("retake");
+    expect(nativeTask({ draft_video_url: "draft" })).toBe("regen");
+  });
 
   it("pages: the console under the prefix; live pages off with a note; assets", async () => {
     const p = await call("GET", "/console");

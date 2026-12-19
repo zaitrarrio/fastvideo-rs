@@ -705,3 +705,54 @@ Worker time in both runs was under 3 min (≈ $0.01 at the observed rates).
 Between runs, four throw-away probes (`fvc-probe*`, `workersMax` ≤ 1, no jobs,
 no workers) mapped the API quirks above. All were deleted, and their templates
 verified absent.
+
+
+## fv-edge native queue dispatch (opt-in)
+
+The edge gateway can discover and use existing **controller-owned** Runpod
+queue endpoints without holding the Runpod API key or creating its own
+provider lifecycle. This path is disabled by default. Install the dedicated
+shared `FV_CONTROL_TOKEN` as a secret on both Workers; set
+`FV_EDGE_SERVERLESS_ENDPOINTS` on fv-control to a comma-separated list of
+approved controller endpoint row IDs or names. Expose only active, unexpired
+CUDA/TPU queue endpoints with native protocol and nonzero worker maximum.
+No fake engines, arbitrary provider URLs, LB endpoints, or externally
+provisioned endpoints are inferred or attached.
+
+Use `Authorization: Bearer <FV_CONTROL_TOKEN>` on the following internal
+routes (service auth, not browser/operator auth):
+
+| Method/path | Result |
+| --- | --- |
+| GET /internal/v1/serverless/catalog | `{targets:[{id,models,mode:"queue",tasks}]}`; tasks is a map from the advertised model name to its declared task names from the existing configuration and family manifest. It is not a live capability snapshot or a guarantee of canvas/timing support. No GPU is woken. |
+| POST /internal/v1/serverless/:id/jobs | `{owner,request}`, where request is the unmodified `POST /fv/v1/jobs` native body. Returns 202 native job object. |
+| GET /internal/v1/serverless/:id/jobs/:job | Native job object, with the Runpod job ID replacing the worker job ID, including final output and metrics when available. |
+| DELETE /internal/v1/serverless/:id/jobs/:job | Cancel an owned in-flight job using the existing queue cancellation logic; return the job's native status. Terminal jobs are left intact. |
+
+On job routes the authenticated gateway supplies `x-fv-owner` from its
+verified user/key owner, not from an untrusted browser header. It supplies
+`x-fv-max-in-flight` (default 1, clamped to 8; zero rejects submissions).
+The controller verifies the body owner, hashes the owner into its job
+record, and atomically reserves an in-flight slot across opted-in serverless
+endpoints. The edge's pod quota accounting remains separate: deployments
+requiring strict combined pod/serverless concurrency must coordinate those
+counters centrally. The account balance floor and margin apply. The
+worker receives the existing waiting native HTTP envelope and cancel path,
+so queue-worker retirement cannot cut short an asynchronous render.
+The inferred task in the synthetic job acknowledgement comes from native
+conditioning fields; it is **not** an input field.
+
+The recorded request contains only model, inferred task and cancel envelope,
+not the prompt or signed reference URLs. Status and cancel remain
+owner-scoped when a target is removed from the allowlist. Ambiguous provider
+submissions retain a reservation (`SUBMIT_UNCERTAIN`, or `SUBMITTING`
+if interrupted) to avoid silently allowing duplicates; an operator must
+reconcile these rows against the provider before releasing the slot. Do not
+automatically retry an ambiguous submit. Existing Runpod retention applies;
+poll to obtain and persist the signed output URL before it expires.
+A queue endpoint with a deleted/recreated provider identity may no longer
+be able to report its old jobs.
+
+This is not an LB async router: without worker affinity, submitting to one
+LB worker and polling another is unsafe. Use fv-edge's registered pod path,
+the managed queue path here, or a future explicit LB affinity adapter.
