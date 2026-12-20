@@ -205,6 +205,16 @@ def cmd_upstream(args):
     gen_s = time.time() - t0
     pipe.transformer.forward = orig_forward
 
+    # Phase boundary: the denoise modules are dead weight during decode.
+    # On a 48 GiB card the resident bf16 pipeline (~35 GiB allocated)
+    # plus the tiled VAE decode OOMs (2026-12-19 A40 oracle run);
+    # offload everything decode does not need. Numerics unchanged.
+    for name in ("transformer", "text_encoder", "text_encoder_2"):
+        module = getattr(pipe, name, None)
+        if module is not None:
+            module.to("cpu")
+    torch.cuda.empty_cache()
+
     # output_type="latent": video [B,C,T,H,W], audio [B,C,L] (scaled).
     video_lat = result.frames
     audio_lat = result.audio

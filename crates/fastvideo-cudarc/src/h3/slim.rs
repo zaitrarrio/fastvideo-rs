@@ -173,6 +173,7 @@ mod tests {
             v_norm: false,
             layer_scalar: false,
             attn_softcap: None,
+        attn_bias: false,
         }
     }
 

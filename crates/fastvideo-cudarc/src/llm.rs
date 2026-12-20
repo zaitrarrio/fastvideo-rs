@@ -293,6 +293,11 @@ pub struct DecoderConfig {
     /// Gemma-2: attention logits become `tanh(s / cap) * cap` before the
     /// mask (`attn_logit_softcapping`). `None` everywhere else.
     pub attn_softcap: Option<f32>,
+    /// Qwen2/Qwen2.5-VL: q/k/v projections carry biases. Dropping them
+    /// decorrelates the hidden states (Kandinsky6 oracle, 2026-12-19:
+    /// text cos 0.05 without, 0.99 with). The prefetcher does not stage
+    /// biases, so it stays off for these configs.
+    pub attn_bias: bool,
 }
 
 impl DecoderConfig {
@@ -344,6 +349,7 @@ impl DecoderConfig {
             v_norm: false,
             layer_scalar: false,
             attn_softcap: None,
+        attn_bias: false,
         }
     }
 
@@ -375,6 +381,7 @@ impl DecoderConfig {
             v_norm: false,
             layer_scalar: false,
             attn_softcap: None,
+        attn_bias: false,
         }
     }
 
@@ -403,6 +410,7 @@ impl DecoderConfig {
             v_norm: false,
             layer_scalar: false,
             attn_softcap: None,
+        attn_bias: false,
         }
     }
 
@@ -435,6 +443,7 @@ impl DecoderConfig {
             v_norm: false,
             layer_scalar: false,
             attn_softcap: None,
+        attn_bias: true,
         }
     }
 
@@ -473,6 +482,7 @@ impl DecoderConfig {
             v_norm: false,
             layer_scalar: false,
             attn_softcap: None,
+        attn_bias: false,
         }
     }
 
@@ -532,6 +542,7 @@ impl DecoderConfig {
             v_norm: true,
             layer_scalar: true,
             attn_softcap: None,
+        attn_bias: false,
         }
     }
 
@@ -676,11 +687,23 @@ fn load_linear(
     in_dim: usize,
     out_dim: usize,
     precision: WeightPrecision,
+    has_bias: bool,
 ) -> Result<Linear> {
     match precision {
-        WeightPrecision::Native => Linear::load(map, prefix, in_dim, out_dim, false),
-        WeightPrecision::Fp8Rows => Linear::load_fp8_rows(map, prefix, in_dim, out_dim, false),
+        WeightPrecision::Native => Linear::load(map, prefix, in_dim, out_dim, has_bias),
+        WeightPrecision::Fp8Rows => {
+            Linear::load_fp8_rows(map, prefix, in_dim, out_dim, has_bias)
+        }
     }
+}
+
+/// Whether this projection carries a bias under `cfg` (q/k/v only).
+pub(crate) fn proj_has_bias(cfg: &DecoderConfig, name: &str) -> bool {
+    cfg.attn_bias
+        && matches!(
+            name,
+            "self_attn.q_proj" | "self_attn.k_proj" | "self_attn.v_proj"
+        )
 }
 
 impl Layer {
@@ -694,7 +717,16 @@ impl Layer {
         Self::assemble(
             cfg,
             index,
-            &mut |name, i, o| load_linear(map, &format!("{p}.{name}"), i, o, precision),
+            &mut |name, i, o| {
+                load_linear(
+                    map,
+                    &format!("{p}.{name}"),
+                    i,
+                    o,
+                    precision,
+                    proj_has_bias(cfg, name),
+                )
+            },
             &mut |name, width| {
                 layer_param(
                     map,
@@ -1817,7 +1849,12 @@ impl ResidentDecoder {
                         let base = format!("layers.{i}.{name}");
                         merge_comfy_lora_into(&mut w, ara, &base, out_dim, in_dim, scale)?;
                     }
-                    Linear::from_tensors(CudaTensor::from_vec(w, vec![out_dim, in_dim])?, None)
+                    let bias = if proj_has_bias(cfg, name) {
+                        Some(cuda_tensor_shaped(map, &format!("{key}.bias"), &[out_dim])?)
+                    } else {
+                        None
+                    };
+                    Linear::from_tensors(CudaTensor::from_vec(w, vec![out_dim, in_dim])?, bias)
                 },
                 &mut |name, width| {
                     layer_param(
@@ -2031,6 +2068,7 @@ mod tests {
             v_norm: false,
             layer_scalar: false,
             attn_softcap: None,
+        attn_bias: false,
         }
     }
 
@@ -2323,6 +2361,7 @@ mod tests {
             v_norm: true,
             layer_scalar: true,
             attn_softcap: None,
+        attn_bias: false,
         };
         let ids = [1u32, 3, 0, 2, 5];
         let pos: Vec<u32> = (7..12).collect();

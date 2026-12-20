@@ -73,7 +73,9 @@ pub(super) struct Stage<'a> {
 
 impl<'a> Stage<'a> {
     pub(super) fn new(lazy: &'a LazyStore, cfg: &DecoderConfig) -> Option<Self> {
-        if !enabled() {
+        if !enabled() || cfg.attn_bias {
+            // The staging pipeline carries weights only; q/k/v biases
+            // (Qwen2.5-VL) would be dropped. Stream plain instead.
             return None;
         }
         let dev = crate::rt::device::global_device()?;
