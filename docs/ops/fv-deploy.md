@@ -100,7 +100,7 @@ provider GPU names / machine types (Vast: any GPU with a CUDA 13 driver when non
 | `GCP_PROJECT`, `GCP_ZONE` | the project (default: the key's `project_id`); `GCP_ZONE` is not used by commands on an existing VM (they take the recorded zone or `--zone`) |
 | `FV_GCP_BUDGET_USD` | GCP's "balance": the budget of one `up`, less each created VM's price × the cap, that the $8 floor and the projection are checked on; at least $8 + price × cap (G4, 1800 s: $10.48); without it `up` creates nothing |
 | `FV_GCP_COMPUTE_API` | Compute API override (tests, fakes) |
-| `FV_CF_API_TOKEN` (or `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_API_KEY`), `FV_CF_ACCOUNT_ID`, `FV_D1_DATABASE_ID` | D1 (`fv-jobs`): the release history and the `deployments` ledger; the account and database are looked up from the token when unset |
+| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` (fv-serve's `FV_CF_API_TOKEN` / `FV_CF_ACCOUNT_ID` win when set), `FV_D1_DATABASE_ID` | D1 (`fv-jobs`): the release history and the `deployments` ledger; the account and database are looked up from the token when unset |
 | `FV_REGISTRY=0` | `up` / `down` write no `deployments` row |
 | `FV_TEMPLATE_CHANNEL`, `FV_RELEASE_CHANNEL`, `RUNPOD_REGISTRY_AUTH_ID` | the channel the templates follow (default `stable`); the channel a template sync names; a private registry's Runpod auth |
 | `FV_SERVE_REPO`, `FV_REGISTRY_API`, `FV_DOCKER` | the serve repository, the registry API (tests: a mock), the docker binary of the retag |

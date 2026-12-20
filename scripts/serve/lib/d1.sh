@@ -6,9 +6,11 @@
 #   fv_d1_query <sql> [params-json] print the result rows as one JSON array
 #   fv_d1_exec_file <file.sql>      run every statement of a file (schema)
 #
-# Credentials, first set wins (the same names fv-serve reads):
-#   token     FV_CF_API_TOKEN, CLOUDFLARE_API_TOKEN, CLOUDFLARE_API_KEY
-#   account   FV_CF_ACCOUNT_ID, else the token's first account
+# Credentials, first set wins (the same names fv-serve reads: the Cloudflare
+# pair CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID, with fv-serve's own
+# FV_CF_API_TOKEN / FV_CF_ACCOUNT_ID winning when set):
+#   token     FV_CF_API_TOKEN, CLOUDFLARE_API_TOKEN
+#   account   FV_CF_ACCOUNT_ID, CLOUDFLARE_ACCOUNT_ID, else the token's first account
 #   database  FV_D1_DATABASE_ID, else the database named $FV_D1_DATABASE_NAME
 #             (default fv-jobs)
 #   API base  FV_D1_API_BASE (default https://api.cloudflare.com/client/v4;
@@ -18,7 +20,7 @@
 
 FV_D1_API_BASE="${FV_D1_API_BASE:-https://api.cloudflare.com/client/v4}"
 
-fv_d1_token() { printf '%s' "${FV_CF_API_TOKEN:-${CLOUDFLARE_API_TOKEN:-${CLOUDFLARE_API_KEY:-}}}"; }
+fv_d1_token() { printf '%s' "${FV_CF_API_TOKEN:-${CLOUDFLARE_API_TOKEN:-}}"; }
 fv_d1_available() { [[ -n "$(fv_d1_token)" ]]; }
 
 # _fv_cf <method> <path> [body] -> the response body (the body goes on stdin).
@@ -34,8 +36,9 @@ _fv_cf() {
 
 # Looks up (once) and exports FV_CF_ACCOUNT_ID and FV_D1_DATABASE_ID.
 fv_d1_resolve() {
-  fv_d1_available || { log "D1: no API token (FV_CF_API_TOKEN / CLOUDFLARE_API_TOKEN / CLOUDFLARE_API_KEY)"; return 1; }
+  fv_d1_available || { log "D1: no API token (CLOUDFLARE_API_TOKEN / FV_CF_API_TOKEN)"; return 1; }
   local r
+  [[ -n "${FV_CF_ACCOUNT_ID:-}" || -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]] || FV_CF_ACCOUNT_ID="$CLOUDFLARE_ACCOUNT_ID"
   if [[ -z "${FV_CF_ACCOUNT_ID:-}" ]]; then
     r="$(_fv_cf GET /accounts)" || { log "D1: account lookup failed"; return 1; }
     FV_CF_ACCOUNT_ID="$(jq -r '.result[0].id // empty' <<<"$r" 2>/dev/null)"

@@ -28,7 +28,7 @@ GQL="${RUNPOD_GRAPHQL:-https://api.runpod.io/graphql}"
 CFG="${FV_CONFIG_DIR:-/root/.config/fv}"
 CAP_S="${FV_POD_CAP_S:-14400}"
 MIN_BALANCE="${FV_MIN_BALANCE:-8}"
-ACCT="${FV_CF_ACCOUNT_ID:-0cd06fd37ee4e07de370821cb3852a8a}"
+ACCT="${CLOUDFLARE_ACCOUNT_ID:-${FV_CF_ACCOUNT_ID:-0cd06fd37ee4e07de370821cb3852a8a}}"
 log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 rest() { # method path: a body (if any) comes on stdin, never on the command line
   local method="$1" path="$2"

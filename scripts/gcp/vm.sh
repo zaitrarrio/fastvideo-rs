@@ -103,19 +103,26 @@ family_machine() {
   gcp_family "$1" machine
 }
 
-# FV_GCP_SECRETS_FILE: KEY=VALUE lines (only SECRET_NAMES and HF_TOKEN),
-# exported into this process; values never echoed.
+# FV_GCP_SECRETS_FILE: KEY=VALUE lines (only SECRET_NAMES, HF_TOKEN and the
+# Cloudflare pair below), exported into this process; values never echoed.
+# The Cloudflare credentials' one pair of names, CLOUDFLARE_ACCOUNT_ID and
+# CLOUDFLARE_API_TOKEN, wins over the older FV_CF_ACCOUNT_ID /
+# FV_CF_API_TOKEN, which are their fallbacks (the VM gets the FV_CF_* names).
 load_secrets_file() {
   local f="${FV_GCP_SECRETS_FILE:-}" line k v ok n
-  [[ -n "$f" ]] || return 0
-  [[ -r "$f" ]] || die "cannot read FV_GCP_SECRETS_FILE"
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
-    k="${line%%=*}"; v="${line#*=}"; ok=0
-    for n in "${SECRET_NAMES[@]}" HF_TOKEN; do [[ "$k" == "$n" ]] && ok=1; done
-    (( ok )) || die "FV_GCP_SECRETS_FILE: $k is not a secret this script ships"
-    export "$k=$v"
-  done <"$f"
+  if [[ -n "$f" ]]; then
+    [[ -r "$f" ]] || die "cannot read FV_GCP_SECRETS_FILE"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+      k="${line%%=*}"; v="${line#*=}"; ok=0
+      for n in "${SECRET_NAMES[@]}" HF_TOKEN CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN; do [[ "$k" == "$n" ]] && ok=1; done
+      (( ok )) || die "FV_GCP_SECRETS_FILE: $k is not a secret this script ships"
+      export "$k=$v"
+    done <"$f"
+  fi
+  [[ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]] || export FV_CF_ACCOUNT_ID="$CLOUDFLARE_ACCOUNT_ID"
+  [[ -z "${CLOUDFLARE_API_TOKEN:-}" ]] || export FV_CF_API_TOKEN="$CLOUDFLARE_API_TOKEN"
+  return 0
 }
 
 secrets_mode() {
@@ -143,7 +150,7 @@ worker_check() {
   if [[ "${FV_GCP_DIRECT:-0}" == 1 ]]; then
     [[ -n "${FV_ADMIN_TOKEN:-}" ]] || die "worker FV_GCP_DIRECT=1: set FV_ADMIN_TOKEN (every worker of the cluster shares it)"
     [[ -n "${FV_CF_ACCOUNT_ID:-}" && -n "${FV_CF_API_TOKEN:-}" && -n "${FV_D1_DATABASE_ID:-}" ]] \
-      || die "worker FV_GCP_DIRECT=1: the minted API keys live in D1 (FV_CF_ACCOUNT_ID, FV_CF_API_TOKEN, FV_D1_DATABASE_ID)"
+      || die "worker FV_GCP_DIRECT=1: the minted API keys live in D1 (CLOUDFLARE_ACCOUNT_ID / FV_CF_ACCOUNT_ID, CLOUDFLARE_API_TOKEN / FV_CF_API_TOKEN, FV_D1_DATABASE_ID)"
   fi
 }
 

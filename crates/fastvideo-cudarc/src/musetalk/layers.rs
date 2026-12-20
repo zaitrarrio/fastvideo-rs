@@ -82,6 +82,7 @@ impl Conv2d {
         })
     }
 
+    #[cfg(test)]
     pub fn zeros(cin: usize, cout: usize, k: usize, stride: usize, padding: usize) -> Self {
         Self {
             weight: pinned(vec![0.0; cout * cin * k * k], vec![cout, cin, k, k]).expect("conv w"),
@@ -91,6 +92,7 @@ impl Conv2d {
         }
     }
 
+    #[cfg(test)]
     pub fn from_host(
         w: Vec<f32>,
         b: Option<Vec<f32>>,
@@ -182,7 +184,7 @@ impl GroupNorm {
         groups: usize,
         eps: f32,
     ) -> Result<Self> {
-        if channels % groups != 0 {
+        if !channels.is_multiple_of(groups) {
             return Err(msg(format!(
                 "group_norm {prefix}: {channels} channels in {groups} groups"
             )));
@@ -195,6 +197,7 @@ impl GroupNorm {
         })
     }
 
+    #[cfg(test)]
     pub fn zeros(channels: usize, groups: usize, eps: f32) -> Self {
         Self {
             weight: pinned(vec![1.0; channels], vec![channels]).expect("gn w"),
@@ -319,6 +322,7 @@ impl ResnetBlock2d {
         })
     }
 
+    #[cfg(test)]
     pub fn zeros(cin: usize, cout: usize, groups: usize, eps: f32) -> Self {
         Self {
             norm1: GroupNorm::zeros(cin, groups, eps),
@@ -472,7 +476,7 @@ pub(crate) fn max_pool3_stride2(xs: &CudaTensor) -> Result<CudaTensor> {
     let [b, c, h, w] = xs.shape[..] else {
         return Err(msg(format!("max_pool {:?}", xs.shape)));
     };
-    let (oh, ow) = ((h + 1) / 2, (w + 1) / 2);
+    let (oh, ow) = (h.div_ceil(2), w.div_ceil(2));
     let host = xs.host_cow()?;
     let mut out = vec![f32::NEG_INFINITY; b * c * oh * ow];
     for bc in 0..b * c {

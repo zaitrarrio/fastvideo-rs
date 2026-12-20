@@ -261,15 +261,15 @@ jobs:
         if: github.ref == 'refs/heads/main' && (github.event.inputs.compression || 'gzip') == 'gzip'
         env:
           FV_SERVE_REPO: ${{ steps.meta.outputs.image }}
-          FV_CF_API_TOKEN: ${{ secrets.FV_CF_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
-          FV_CF_ACCOUNT_ID: ${{ secrets.FV_CF_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.FV_CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.FV_CF_ACCOUNT_ID }}
           FV_D1_DATABASE_ID: ${{ secrets.FV_D1_DATABASE_ID }}
           FV_DEPLOYED_BY: ci:serve-image#${{ github.run_id }}
           DEBUG_REF: ${{ steps.push.outputs.digest && format('{0}@{1}', steps.meta.outputs.image, steps.push.outputs.digest) || '' }}
           SYNCED: ${{ steps.templates.outputs.synced }}
         run: |
-          if [ -z "$FV_CF_API_TOKEN" ]; then
-            echo "::warning title=Release history::no Cloudflare token secret (FV_CF_API_TOKEN); the build is not recorded (docs/serve/releases.md)"
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::warning title=Release history::no Cloudflare token secret (CLOUDFLARE_API_TOKEN); the build is not recorded (docs/serve/releases.md)"
             exit 0
           fi
           bash scripts/serve/release.sh record-build latest "$GITHUB_SHA" artifacts/ci/images.tsv $DEBUG_REF ${SYNCED:+--templates-updated} \

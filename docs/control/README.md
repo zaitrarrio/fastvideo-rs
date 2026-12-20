@@ -242,7 +242,7 @@ upstream error message, audit detail and ingested log line.
 | secret | use |
 |---|---|
 | `RUNPOD_API_KEY` | Runpod REST, GraphQL and the pod log endpoint. It is also passed to each edge worker as `FV_BACKSTOP_API_KEY` for its watchdog |
-| `CLOUDFLARE_API_KEY` | the Analytics Engine SQL API (charts) |
+| `CLOUDFLARE_API_TOKEN` | a scoped Cloudflare API token: the Analytics Engine SQL API (charts). Its old name `CLOUDFLARE_API_KEY` is read while `CLOUDFLARE_API_TOKEN` is unset (see below) |
 | `GITHUB_PAT` | `release.yml` dispatch, CI status |
 | `GITHUB_RUNNER_PAT` | optional, build pods (§8a): fine-grained, Administration read/write + Actions read on the repository; mints runner registration tokens, lists and removes runners, reads queued jobs and `scripts/dev/build-pod-server.py` / `build-pod.sh` at `main`. Unset: `GITHUB_PAT` is used |
 | `BUILD_CACHE_R2_ACCESS_KEY_ID`, `BUILD_CACHE_R2_SECRET_ACCESS_KEY` | optional, build pods (§8a): an R2 key scoped to the bucket `fv-build-cache`, put into each build pod's env for sccache and the deps seeds |
@@ -260,8 +260,25 @@ Local copies of the staging values are in `/root/.config/fv/` (mode 600):
 
 ### Cloudflare credentials
 
+The Cloudflare credentials have one pair of names everywhere (owner
+decision, 2026-12-17): `CLOUDFLARE_ACCOUNT_ID` (the account id) and
+`CLOUDFLARE_API_TOKEN` (a scoped API token, wrangler's name; wrangler reads
+`CLOUDFLARE_API_KEY` as the Global API Key, which also wants
+`CLOUDFLARE_EMAIL`, so a scoped token under that name breaks it). The
+Worker's var is `CLOUDFLARE_ACCOUNT_ID` (`wrangler.toml`) and its secret
+`CLOUDFLARE_API_TOKEN`. A Worker deployed before the secret is re-put keeps
+working: it reads the old names `CF_ACCOUNT_ID` / `CLOUDFLARE_API_KEY` while
+the new ones are unset (`cfAccountId` / `cfApiToken` in `src/env.ts`). To
+move: `wrangler secret put CLOUDFLARE_API_TOKEN --env staging` (the same
+value), then `wrangler secret delete CLOUDFLARE_API_KEY --env staging`.
+`CF_TUNNEL_API_TOKEN` is a different credential (Tunnel + DNS edit) and
+keeps its name. Pods' Runpod secrets (`fv_cf_account_id`,
+`fv_cf_api_token`, `fv_cf_stream_api_token`) and fv-serve's `FV_CF_*`
+variables are unchanged; fv-serve also reads `CLOUDFLARE_ACCOUNT_ID` /
+`CLOUDFLARE_API_TOKEN` when its `FV_CF_*` names are unset.
+
 The owner's token (`/root/.config/fv/cf_api_token`) deploys the Worker
-and is also the Worker's `CLOUDFLARE_API_KEY`. It **cannot mint tokens**:
+and is also the Worker's `CLOUDFLARE_API_TOKEN`. It **cannot mint tokens**:
 `/user/tokens` and `/accounts/<id>/tokens` answer 9109 "Unauthorized". So
 no narrower `fv-control-staging-*` token was created.
 
@@ -272,7 +289,7 @@ create:
 | name | permissions | purpose |
 |---|---|---|
 | `fv-control-staging-deploy` | Account: Workers Scripts Edit, D1 Edit, Workers R2 Storage Edit, Account Analytics Read | deploys (shareable with the fastvideo-edge DO agent: same scopes) |
-| `fv-control-staging-runtime` | Account Analytics Read | the Worker's `CLOUDFLARE_API_KEY` (read-only AE SQL) |
+| `fv-control-staging-runtime` | Account Analytics Read | the Worker's `CLOUDFLARE_API_TOKEN` (read-only AE SQL) |
 
 To enable Cloudflare Access, the token also needs **Access: Apps and
 Policies Edit**, **Access: Organizations, Identity Providers, and Groups
@@ -898,7 +915,7 @@ The collector runs every minute (`collector.ts`):
   when the secret `CF_TUNNEL_API_TOKEN` and the vars
   `FV_TUNNEL_HOST_TEMPLATE` (`{pod}-fv-pods.<zone>`: one level below the
   zone, which Universal SSL covers; deeper is warned about) and
-  `FV_TUNNEL_ZONE` are set (with `CF_ACCOUNT_ID`); else through a quick
+  `FV_TUNNEL_ZONE` are set (with `CLOUDFLARE_ACCOUNT_ID`); else through a quick
   tunnel. fv-control makes the tunnel, its ingress and a proxied CNAME
   (comment `fv-control <pod>`) before the provider's create, gives the pod
   the token in its env only, accepts only that pod's URL, deletes record and

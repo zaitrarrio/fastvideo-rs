@@ -25,14 +25,14 @@
 // alert for an fv- tunnel / fv-control record it did not record, untouched.
 //
 // Settings: FV_TUNNEL_HOST_TEMPLATE ({pod}-fv-pods.example.com), FV_TUNNEL_ZONE
-// (example.com), CF_ACCOUNT_ID and the secret CF_TUNNEL_API_TOKEN (Tunnel edit
+// (example.com), CLOUDFLARE_ACCOUNT_ID and the secret CF_TUNNEL_API_TOKEN (Tunnel edit
 // + DNS edit on the zone). Universal SSL covers one level below the zone
 // (*.example.com): a host two levels down (x.fv-pods.example.com) fails the
 // edge's TLS handshake unless the zone has an Advanced Certificate Manager
 // certificate for *.fv-pods.example.com, so such a template is warned about.
 import type { AlertIn } from "./alerts";
 import { randomToken } from "./crypto";
-import { defaults, type Env } from "./env";
+import { cfAccountId, defaults, type Env } from "./env";
 import { fetchWithTimeout, getSetting, now, parseJson, putSetting } from "./util";
 
 // ---------------------------------------------------------------- settings
@@ -50,7 +50,9 @@ export interface TunnelSettings {
   /** Loud but not fatal: a host Universal SSL does not cover, or a half-configured setup. */
   warning: string | null;
 }
-const NAMED_SETTINGS = ["FV_TUNNEL_HOST_TEMPLATE", "FV_TUNNEL_ZONE", "CF_ACCOUNT_ID", "CF_TUNNEL_API_TOKEN"] as const;
+const NAMED_SETTINGS = ["FV_TUNNEL_HOST_TEMPLATE", "FV_TUNNEL_ZONE", "CLOUDFLARE_ACCOUNT_ID", "CF_TUNNEL_API_TOKEN"] as const;
+/** A named setting's value (the account id also under its old name, `cfAccountId`). */
+const setting = (env: Env, k: (typeof NAMED_SETTINGS)[number]) => (k === "CLOUDFLARE_ACCOUNT_ID" ? cfAccountId(env) : env[k]);
 const LABEL_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 /** Characters a host label's {pod} part gets: <slug>-<6 hex>. */
 const SUFFIX_LEN = 7;
@@ -58,7 +60,7 @@ const SUFFIX_LEN = 7;
 export function tunnelSettings(env: Env): TunnelSettings {
   const tpl = (env.FV_TUNNEL_HOST_TEMPLATE || "").trim().toLowerCase();
   const zone = (env.FV_TUNNEL_ZONE || "").trim().toLowerCase().replace(/\.$/, "");
-  const missing = NAMED_SETTINGS.filter((k) => !env[k]);
+  const missing = NAMED_SETTINGS.filter((k) => !setting(env, k));
   const base: TunnelSettings = { mode: "quick", zone: zone || null, host_template: tpl || null, missing: [...missing], levels: null, error: null, warning: null };
   if (missing.length) {
     // Nothing of it set: the quick-tunnel fallback, as before. Some of it: say what is missing (not silently quick).
@@ -231,7 +233,7 @@ export async function ensureTunnel(env: Env, x: { podId: string; podName: string
   const s = tunnelSettings(env);
   if (s.mode !== "named") throw new Error(`named tunnels are off (${s.missing.join(", ")} unset)`);
   if (s.error) throw new Error(s.error);
-  const acct = env.CF_ACCOUNT_ID!;
+  const acct = cfAccountId(env)!;
   const have = await podTunnel(env, x.podId);
   if (have?.tunnel_id) {
     try {
@@ -276,9 +278,9 @@ export async function ensureTunnel(env: Env, x: { podId: string; podName: string
  * with why (the cron retries). Never touches anything the row does not name.
  */
 export async function destroyTunnel(env: Env, row: PodTunnel, why: string): Promise<string> {
-  const acct = env.CF_ACCOUNT_ID;
+  const acct = cfAccountId(env);
   try {
-    if (!env.CF_TUNNEL_API_TOKEN || !acct) throw new Error("CF_TUNNEL_API_TOKEN / CF_ACCOUNT_ID unset: cannot delete it");
+    if (!env.CF_TUNNEL_API_TOKEN || !acct) throw new Error("CF_TUNNEL_API_TOKEN / CLOUDFLARE_ACCOUNT_ID unset: cannot delete it");
     if (row.dns_record_id && row.zone_id) {
       const rec = await cf<CfRecord>(env, "GET", `/zones/${row.zone_id}/dns_records/${row.dns_record_id}`).catch((e) => (gone(e) ? null : Promise.reject(e)));
       if (rec) {
@@ -339,8 +341,9 @@ export async function tunnelSweep(env: Env, t = now(), force = false): Promise<T
   const s = tunnelSettings(env);
   const rows = await tunnelRows(env);
   if (s.mode !== "named" && !rows.length) return { ...res, kinds: [] };
-  if (!env.CF_TUNNEL_API_TOKEN || !env.CF_ACCOUNT_ID) {
-    if (rows.length) res.alerts.push({ key: "tunnel_cleanup:config", kind: "tunnel_cleanup", severity: "warn", message: `${rows.length} recorded pod tunnel(s) but CF_TUNNEL_API_TOKEN / CF_ACCOUNT_ID unset: they cannot be deleted` });
+  const acct = cfAccountId(env);
+  if (!env.CF_TUNNEL_API_TOKEN || !acct) {
+    if (rows.length) res.alerts.push({ key: "tunnel_cleanup:config", kind: "tunnel_cleanup", severity: "warn", message: `${rows.length} recorded pod tunnel(s) but CF_TUNNEL_API_TOKEN / CLOUDFLARE_ACCOUNT_ID unset: they cannot be deleted` });
     return res;
   }
   for (const r of rows) {
@@ -363,7 +366,7 @@ export async function tunnelSweep(env: Env, t = now(), force = false): Promise<T
   try {
     const listed: CfTunnel[] = [];
     for (let page = 1; page <= 10; page++) {
-      const got = await cf<CfTunnel[]>(env, "GET", `/accounts/${env.CF_ACCOUNT_ID}/cfd_tunnel?is_deleted=false&per_page=100&page=${page}`);
+      const got = await cf<CfTunnel[]>(env, "GET", `/accounts/${acct}/cfd_tunnel?is_deleted=false&per_page=100&page=${page}`);
       listed.push(...(got || []));
       if (!got || got.length < 100) break;
     }

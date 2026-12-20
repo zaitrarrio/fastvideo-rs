@@ -17,7 +17,15 @@ export interface Env {
 
   // --- secrets (never logged, never returned)
   RUNPOD_API_KEY: string;
-  CLOUDFLARE_API_KEY?: string; // Analytics Engine SQL
+  /** Dedicated shared secret for trusted fv-edge -> fv-control serverless dispatch. Unset disables it. */
+  FV_CONTROL_TOKEN?: string;
+  /** Comma-separated endpoint row IDs/names explicitly enabled for fv-edge queue dispatch. */
+  FV_EDGE_SERVERLESS_ENDPOINTS?: string;
+  /** Scoped Cloudflare API token (Account Analytics Read): the Analytics Engine SQL API (charts). */
+  CLOUDFLARE_API_TOKEN?: string;
+  /** The old secret name of CLOUDFLARE_API_TOKEN, read while it is unset (wrangler reads CLOUDFLARE_API_KEY as the
+   * Global API Key, so the token moved to CLOUDFLARE_API_TOKEN; `cfApiToken`). */
+  CLOUDFLARE_API_KEY?: string;
   GITHUB_PAT?: string;
   /** Fine-grained PAT, Administration read/write + Actions read: the build pods' GitHub runners (docs/dev/build-pods-fv-control.md). Unset: GITHUB_PAT. */
   GITHUB_RUNNER_PAT?: string;
@@ -53,6 +61,9 @@ export interface Env {
 
   // --- vars
   ENVIRONMENT?: string; // staging | production
+  /** The Cloudflare account id (`cfAccountId`). */
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  /** The old var name of CLOUDFLARE_ACCOUNT_ID, read while it is unset. */
   CF_ACCOUNT_ID?: string;
   /** Cloudflare Access: when both are set, every request needs a valid Access JWT. */
   ACCESS_TEAM_DOMAIN?: string; // https://<team>.cloudflareaccess.com
@@ -140,7 +151,7 @@ export interface Env {
   /** Seconds between the tries of a stop Brev answers with a transient error (3 tries; default 3). */
   BREV_STOP_RETRY_S?: string;
   /** The R2 weights store (r2weights.ts, docs/ops/r2-weights.md): its bucket (default fv-weights), the S3 endpoint
-   * (default https://<CF_ACCOUNT_ID>.r2.cloudflarestorage.com; tests: a mock), the presigned URLs' lifetime in s
+   * (default https://<CLOUDFLARE_ACCOUNT_ID>.r2.cloudflarestorage.com; tests: a mock), the presigned URLs' lifetime in s
    * (default 3600, 300-21600), and published trees beyond scripts/gpu/weights-r2.tsv as JSON {dest: {rev, files,
    * bytes, manifest_sha256, source}} (tests; an owner's stopgap until the next deploy). */
   WEIGHTS_R2_BUCKET?: string;
@@ -171,6 +182,15 @@ export type Vars = {
   sessionId?: string;
   scope?: "read" | "admin" | "ci";
 };
+
+/** The Cloudflare account id: CLOUDFLARE_ACCOUNT_ID, else the old name CF_ACCOUNT_ID (undefined: neither). */
+export function cfAccountId(e: Env): string | undefined {
+  return e.CLOUDFLARE_ACCOUNT_ID || e.CF_ACCOUNT_ID || undefined;
+}
+/** The scoped Cloudflare API token: CLOUDFLARE_API_TOKEN, else the old secret name CLOUDFLARE_API_KEY. */
+export function cfApiToken(e: Env): string | undefined {
+  return e.CLOUDFLARE_API_TOKEN || e.CLOUDFLARE_API_KEY || undefined;
+}
 
 export const defaults = {
   runpodRest: (e: Env) => e.RUNPOD_REST || e.RUNPOD_REST2 || "https://api.runpod.io/v2",

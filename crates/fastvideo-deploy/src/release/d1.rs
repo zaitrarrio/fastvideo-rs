@@ -3,8 +3,10 @@
 //! to fv-serve's jobs and the gateway's tables (`deploy/d1/registry.sql`).
 //!
 //! Credentials, first set wins (the names fv-serve and the scripts read):
-//! the token `FV_CF_API_TOKEN`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_API_KEY`;
-//! the account `FV_CF_ACCOUNT_ID`, else the token's first account; the
+//! the token `CLOUDFLARE_API_TOKEN`, else `FV_CF_API_TOKEN`; the account
+//! `CLOUDFLARE_ACCOUNT_ID`, else `FV_CF_ACCOUNT_ID`, else the token's first
+//! account (`CLOUDFLARE_API_KEY` is the Global API Key's name in wrangler,
+//! never read here); the
 //! database `FV_D1_DATABASE_ID`, else the one named `FV_D1_DATABASE_NAME`
 //! (default `fv-jobs`); the API base `FV_D1_API_BASE` (tests: a mock). The
 //! token is only ever a header; `Debug` never prints it and error texts are
@@ -57,11 +59,10 @@ impl std::fmt::Debug for D1<'_> {
 }
 
 /// The token variables, in order (`fv_d1_token`).
-pub const TOKEN_VARS: [&str; 3] = [
-    "FV_CF_API_TOKEN",
-    "CLOUDFLARE_API_TOKEN",
-    "CLOUDFLARE_API_KEY",
-];
+pub const TOKEN_VARS: [&str; 2] = ["CLOUDFLARE_API_TOKEN", "FV_CF_API_TOKEN"];
+
+/// The account variables, in order.
+pub const ACCOUNT_VARS: [&str; 2] = ["CLOUDFLARE_ACCOUNT_ID", "FV_CF_ACCOUNT_ID"];
 
 impl<'a> D1<'a> {
     /// From the environment; `None` without a token (`fv_d1_available`).
@@ -76,7 +77,12 @@ impl<'a> D1<'a> {
                 .trim_end_matches('/')
                 .to_owned(),
             token,
-            account: RefCell::new(env.get("FV_CF_ACCOUNT_ID").map(str::to_owned)),
+            account: RefCell::new(
+                ACCOUNT_VARS
+                    .iter()
+                    .find_map(|k| env.get(k))
+                    .map(str::to_owned),
+            ),
             database: RefCell::new(env.get("FV_D1_DATABASE_ID").map(str::to_owned)),
             name: env
                 .get("FV_D1_DATABASE_NAME")

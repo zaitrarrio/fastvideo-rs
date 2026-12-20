@@ -524,6 +524,11 @@ async fn route(
             }
         }
     }
+    // Reserved serverless job ids are never sent to a pod, even if a
+    // different worker now serves the same model.
+    if let Some(response) = crate::serverless::transport::maybe_job(env, &method, path, &v).await? {
+        return Ok(response);
+    }
     match &class.target {
         Target::Director(op) => {
             return director(req, env, ctx, &reg, *op, method, path_q, h, &v).await
@@ -548,6 +553,21 @@ async fn route(
             Scan::Found(m) => Some(m),
             _ => None,
         };
+        if method == Method::Post && path == "/fv/v1/jobs" {
+            if let Some(response) = crate::serverless::transport::maybe_submit(
+                env,
+                h,
+                &b,
+                m.as_deref(),
+                &reg,
+                &v,
+                q.key_in_flight,
+            )
+            .await?
+            {
+                return Ok(response);
+            }
+        }
         (bytes_body(&b), m)
     } else {
         (req.inner().body().map(JsValue::from), None)
@@ -693,6 +713,14 @@ async fn edge_route(
             if let Some(a) = body.get_mut("auth").and_then(Value::as_object_mut) {
                 a.insert("mode".into(), json!(if none { "none" } else { "keys" }));
             }
+            // Static endpoint declarations are separate from live model
+            // capabilities: a scaled-to-zero endpoint has not announced
+            // a worker, and its exact recipe is not verified by this edge.
+            let targets = crate::serverless::transport::targets(env, &v).await;
+            if targets.as_array().is_some_and(|t| !t.is_empty()) && body["auth"].is_null() {
+                body["auth"] = json!({"mode":"keys"});
+            }
+            body["serverless_targets"] = targets;
             Response::from_json(&body)
         }
         EdgeRoute::Models => {

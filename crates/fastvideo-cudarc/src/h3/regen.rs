@@ -29,7 +29,7 @@ pub fn load_sharp_curve(
     layers: usize,
     hidden: usize,
 ) -> Result<SharpCurve> {
-    let map = WeightMap::open_files(&[weights.sharp_branches.clone()])?;
+    let map = WeightMap::open_files(std::slice::from_ref(&weights.sharp_branches))?;
     let mut factors = Vec::with_capacity(layers);
     for l in 0..layers {
         let p = format!("transformer.transformer_blocks.{l}.adaln_proj.linear");

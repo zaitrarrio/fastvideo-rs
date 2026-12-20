@@ -60,6 +60,7 @@ import { cancelJobRow, cancelQueued, findJob, jobOf, listJobs } from "./jobs";
 import { serverlessRoutes } from "./serverless/routes";
 import { getRow, serverlessTick } from "./serverless/ops";
 import { consoleRequest, sweepUploads, uploadGet } from "./serverless/console";
+import { edgeServerlessRequest } from "./serverless/edge-jobs";
 import { cloudrift, cloudriftEnabled, CLOUDRIFT_OWNER_TAG } from "./cloudrift";
 import { legacyVariant, OTHER_PROVIDERS, type OtherProviderId } from "./enums";
 import { brevBoot, brevRow, deleteParked, parkedView, storageDph, unpark } from "./brev-park";
@@ -125,6 +126,9 @@ app.post("/ingest/v1/weights-plan", async (c) => weightsPlanRequest(c.env, c.req
 app.post("/ingest/v1/sls-report", async (c) => c.json(await slsReport(c.env, c.req.raw)));
 /** The pod-side fetcher (scripts/gpu/r2-fetch.py, generated into r2-fetch-script.ts); the boot checks R2_FETCH_SHA256. */
 app.get("/ingest/v1/r2-fetch.py", () => new Response(R2_FETCH_PY, { headers: { "content-type": "text/x-python; charset=utf-8", "x-sha256": R2_FETCH_SHA256, "cache-control": "no-store" } }));
+
+// Separate service-to-service authentication; never use operator cookies or forward a browser token here.
+app.all("/internal/v1/serverless/*", (c) => edgeServerlessRequest(c.env, c.req.raw));
 
 // ---------------- everything else under /api needs auth
 app.use("/api/v1/*", requireAuth);
