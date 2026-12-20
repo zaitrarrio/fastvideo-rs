@@ -853,6 +853,8 @@ pub fn conv3d_unfold(
     let (c_i, t_i, h_i, w_i, kt_i, st_i, ot_i) = (
         c as i64, t as i64, h as i64, wd as i64, kt as i64, st as i64, ot as i64,
     );
+    super::ops::checked_flat_launch("temporal_unfold", &format!("{unfolded_shape:?}"), total)
+        .map_err(grid_err)?;
     let total_i = total as i64;
     super::kernels::launch!(dev.stream, &dev.kernels.temporal_unfold, super::kernels::cfg_n(total);
         x, &mut unfolded, &total_i, &c_i, &t_i, &h_i, &w_i, &kt_i, &st_i, &ot_i)?;
@@ -1041,8 +1043,9 @@ impl ConvGeom {
     }
 }
 
-fn tiles32(n: usize) -> u32 {
-    n.div_ceil(32).max(1) as u32
+/// A launch-grid refusal from `ops`' validators, as this module's error.
+fn grid_err(e: String) -> DeviceError {
+    DeviceError::Message(e)
 }
 
 /// NC(D)HW f32 → N(D)HWC bf16 (one tiled transpose + cast).
@@ -1051,10 +1054,19 @@ fn route_x_nhwc(
     x: &CudaSlice<f32>,
     g: &ConvGeom,
 ) -> Result<CudaSlice<half::bf16>> {
-    let s = g.d * g.h * g.w;
-    let mut out = unsafe { dev.stream.alloc::<half::bf16>((g.b * s * g.c).max(1)) }?;
+    let s =
+        super::ops::checked_numel("conv_nchw_to_nhwc_bf16", &[g.d, g.h, g.w]).map_err(grid_err)?;
+    // Spatial tiles on grid.x, channel tiles on grid.y: grid.y caps at
+    // 65535, which a late VAE stage's spatial extent passes (Kandinsky 6
+    // chunk 2: 103680 spatial tiles); grid.x takes 2^31 - 1. Validated
+    // pre-launch so a shape past either limit refuses by name.
+    let grid_dim =
+        super::ops::conv_transpose_grid("conv_nchw_to_nhwc_bf16", g.b, g.c, s).map_err(grid_err)?;
+    let numel =
+        super::ops::checked_numel("conv_nchw_to_nhwc_bf16", &[g.b, s, g.c]).map_err(grid_err)?;
+    let mut out = unsafe { dev.stream.alloc::<half::bf16>(numel.max(1)) }?;
     let cfg = cudarc::driver::LaunchConfig {
-        grid_dim: (tiles32(s), tiles32(g.c), g.b.max(1) as u32),
+        grid_dim,
         block_dim: (32, 8, 1),
         shared_mem_bytes: 0,
     };
@@ -1071,11 +1083,20 @@ fn route_y_nchw(
     splits: usize,
     bias: Option<&CudaSlice<f32>>,
 ) -> Result<CudaSlice<f32>> {
-    let s = g.od * g.oh * g.ow;
-    let plane = g.b * s * g.n;
+    let s = super::ops::checked_numel("conv_nhwc_to_nchw_f32", &[g.od, g.oh, g.ow])
+        .map_err(grid_err)?;
+    let plane =
+        super::ops::checked_numel("conv_nhwc_to_nchw_f32", &[g.b, s, g.n]).map_err(grid_err)?;
+    // Spatial tiles on grid.x, channel tiles on grid.y, matching
+    // `route_x_nhwc` and the kernel's blockIdx.x = spatial tile. This was
+    // (channel, spatial, batch): chunk 2 of the Kandinsky 6 VAE decode
+    // (out [1, 256, 8, 480, 864]) put 103680 spatial tiles on grid.y, past
+    // CUDA's 65535 limit, and the driver returned CUDA_ERROR_INVALID_VALUE.
+    let grid_dim =
+        super::ops::conv_transpose_grid("conv_nhwc_to_nchw_f32", g.b, g.n, s).map_err(grid_err)?;
     let mut out = unsafe { dev.stream.alloc::<f32>(plane.max(1)) }?;
     let cfg = cudarc::driver::LaunchConfig {
-        grid_dim: (tiles32(g.n), tiles32(s), g.b.max(1) as u32),
+        grid_dim,
         block_dim: (32, 8, 1),
         shared_mem_bytes: 0,
     };
@@ -1401,6 +1422,12 @@ fn route_weight(
             w.len()
         )));
     }
+    super::ops::checked_flat_launch(
+        "conv_weight_bf16",
+        &format!("[{}, {}, {taps}] (oc, ic, taps)", g.n, g.c),
+        total,
+    )
+    .map_err(grid_err)?;
     let mut out = unsafe { dev.stream.alloc::<half::bf16>(total.max(1)) }?;
     let (oc_i, ic_i, taps_i, kn_i) = (g.n as i64, g.c as i64, taps as i64, i32::from(kn));
     super::kernels::launch!(dev.stream, &dev.kernels.conv_weight_bf16, super::kernels::cfg_n(total); w, &mut out, &oc_i, &ic_i, &taps_i, &kn_i)?;
@@ -1446,17 +1473,30 @@ fn igemm_launch<'a>(
         super::ops::opt_in_dynamic_shared(func, v.dyn_smem)
             .map_err(|e| DeviceError::Message(e.to_string()))?;
     }
-    let grid_dim = if v.persistent {
+    let grid = if v.persistent {
         // K1: one CTA per SM, each walking the tiles `gridDim.x` apart.
         let tiles = n.div_ceil(v.bn) * IgemmPlan::m_tiles(g, v) * plan.splits;
-        (tiles.min(super::ops::sm_count(dev)).max(1) as u32, 1, 1)
+        (tiles.min(super::ops::sm_count(dev)).max(1) as u64, 1, 1)
     } else {
+        // M tiles on grid.y: a late VAE stage's output plane is the axis
+        // that grows (chunk 2: 3317760 pixels / 128 = 25920 tiles, inside
+        // 65535; a wider or longer chunk would not be), so validate
+        // pre-launch and refuse by name past the limit.
         (
-            n.div_ceil(v.bn) as u32,
-            IgemmPlan::m_tiles(g, v) as u32,
-            plan.splits as u32,
+            super::ops::grid_tiles(n, v.bn),
+            IgemmPlan::m_tiles(g, v) as u64,
+            plan.splits as u64,
         )
     };
+    let grid_dim = super::ops::checked_launch_grid(
+        &format!("conv_igemm_bf16/{}", v.name),
+        &format!(
+            "x [{}, {}, {}, {}, {}] -> out [{}, {n}, {}, {}, {}], splits {}",
+            g.b, g.c, g.d, g.h, g.w, g.b, g.od, g.oh, g.ow, plan.splits
+        ),
+        grid,
+    )
+    .map_err(grid_err)?;
     let cfg = cudarc::driver::LaunchConfig {
         grid_dim,
         block_dim: (v.threads, 1, 1),
@@ -1984,6 +2024,12 @@ pub fn conv3d_igemm_nhwc_bf16(
             let plane = m * n;
             let mut yf = unsafe { dev.stream.alloc::<f32>(plane * plan.splits) }?;
             igemm_tma_launch(dev, &plan, &g, xp, wp, &mut yf, y, 0)?;
+            super::ops::checked_flat_launch(
+                "conv_sum_planes_bf16",
+                &format!("plane={plane} splits={}", plan.splits),
+                plane,
+            )
+            .map_err(grid_err)?;
             let (plane_i, z_i) = (plane as i64, plan.splits as i64);
             super::kernels::launch!(dev.stream, &dev.kernels.conv_sum_planes_bf16, super::kernels::cfg_n(plane);
                 &yf, &mut *y, &plane_i, &z_i)?;
@@ -2029,6 +2075,12 @@ pub fn conv3d_igemm_nhwc_bf16(
         super::kernels::launch!(dev.stream, func, cfg;
             x, w16, &mut yf, &mut *y, &out16, &b, &d, &h, &wd, &c, &od, &oh, &ow, &nn,
             &kd, &kh, &kw, &sd, &sh, &sw, &pd, &ph, &pw, &dd, &dh, &dw, &splits_i)?;
+        super::ops::checked_flat_launch(
+            "conv_sum_planes_bf16",
+            &format!("plane={plane} splits={}", plan.splits),
+            plane,
+        )
+        .map_err(grid_err)?;
         let (plane_i, z_i) = (plane as i64, plan.splits as i64);
         super::kernels::launch!(dev.stream, &dev.kernels.conv_sum_planes_bf16, super::kernels::cfg_n(plane);
             &yf, &mut *y, &plane_i, &z_i)?;
@@ -2084,6 +2136,12 @@ pub fn conv3d_unfold_lt(
             tail = unsafe { dev.stream.alloc::<half::bf16>(mcur * k) }?;
             &mut tail
         };
+        super::ops::checked_flat_launch(
+            "conv_unfold_nhwc_bf16",
+            &format!("m0={m0} mc={mcur} k={k}"),
+            super::ops::checked_numel("conv_unfold_nhwc_bf16", &[mcur, k]).map_err(grid_err)?,
+        )
+        .map_err(grid_err)?;
         let (m0_i, mc_i) = (m0 as i64, mcur as i64);
         super::kernels::launch!(dev.stream, &dev.kernels.conv_unfold_nhwc_bf16, super::kernels::cfg_n(mcur * k);
             &x16, &mut *a, &m0_i, &mc_i, &d, &h, &wd, &c, &od, &oh, &ow,

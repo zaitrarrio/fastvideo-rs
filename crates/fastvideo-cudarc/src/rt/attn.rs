@@ -25,6 +25,41 @@ pub const FLASH_MAX_HEAD_DIM: usize = 128;
 /// path; longer queries are processed in chunks that address Q/out in place.
 pub const DENSE_SCORE_BUDGET: usize = 256 * 1024 * 1024;
 
+/// Head dims above this take the dense path with a much smaller score
+/// budget ([`DENSE_LARGE_HEAD_SCORE_BUDGET`]). The fused mma kernels only
+/// exist for d=64/128 and the tiled flash kernel's shared memory already
+/// rejects d=384, so a VAE mid-block's single head (Wan d=384, Hunyuan /
+/// Kandinsky d=512) always lands here. At the full budget the first
+/// Kandinsky 6 decode call (B=1 H=1 Sq=Sk=6480 D=512) ran unchunked —
+/// a 6480x6480 score buffer, 6480-row softmax and square GEMMs — and the
+/// driver returned CUDA_ERROR_INVALID_VALUE on sm_120 (GKE, fe5741f);
+/// the same shapes at d<=128 never reach this path (mma takes them).
+/// Query-axis chunking is exact (each query row's softmax is over the
+/// full key axis either way), so bounding the chunk only changes launch
+/// shapes, never the math. Splitting D into heads would change the math
+/// (a softmax per sub-head) and is not an option.
+pub const DENSE_LARGE_HEAD_DIM: usize = 256;
+
+/// Score-buffer budget (elements) for head dims above
+/// [`DENSE_LARGE_HEAD_DIM`]: 16M f32 scores (64 MiB) per launch, so the
+/// Kandinsky 6 frame (Sq=6480, Sk up to 200,880 as K/V history grows)
+/// chunks to 2589 queries at Sk=6480 and 83 at Sk=200,880 instead of
+/// running 6480-wide unchunked / 256M-element score launches.
+pub const DENSE_LARGE_HEAD_SCORE_BUDGET: usize = 16 * 1024 * 1024;
+
+/// Query rows per dense-SDPA launch for `[bh, sq, d] x [bh, sk, d]` under
+/// a score budget of `score_budget` elements, with the large-head-dim
+/// cap above applied. Pure shape logic (host-tested); the device path
+/// addresses each chunk's Q/out rows in place.
+pub fn dense_query_chunk(bh: usize, sq: usize, sk: usize, d: usize, score_budget: usize) -> usize {
+    let budget = if d > DENSE_LARGE_HEAD_DIM {
+        score_budget.min(DENSE_LARGE_HEAD_SCORE_BUDGET)
+    } else {
+        score_budget
+    };
+    (budget / (bh * sk).max(1)).clamp(1, sq.max(1))
+}
+
 #[cfg(feature = "cuda")]
 static PROBS_BF16_CACHE: super::envflag::CachedBool = super::envflag::CachedBool::new();
 
@@ -788,12 +823,20 @@ pub fn device_dense_sdpa_with_budget(
     };
     let scale = scale.unwrap_or(1.0 / (d as f32).sqrt());
     let bh = b * h;
-    let chunk = (score_budget / (bh * sk).max(1)).clamp(1, sq.max(1));
+    let chunk = dense_query_chunk(bh, sq, sk, d, score_budget);
     static ONCE: AtomicBool = AtomicBool::new(false);
     super::log::info_once(
         &ONCE,
         format_args!("sdpa: device dense B={b} H={h} Sq={sq} Sk={sk} D={d} query_chunk={chunk}"),
     );
+    // Large-head calls are rare (VAE mid-blocks) and their Sk grows with
+    // the K/V history: log each one so a failure names the exact shape,
+    // not just the first call's.
+    if d > DENSE_LARGE_HEAD_DIM {
+        super::log::info(format_args!(
+            "sdpa: device dense large-head B={b} H={h} Sq={sq} Sk={sk} D={d} query_chunk={chunk}"
+        ));
+    }
     let err = |e: device::DeviceError| msg(e.to_string());
     let mut out = super::ops::alloc((bh * sq * d).max(1))?;
     // The probability matrix is `bh*sq*sk` — far larger than Q, K, V — so in
@@ -972,6 +1015,88 @@ mod tests {
             !mma_sdpa_supported(2, 40_000, 64, 64, 128, 12),
             "grid.y > 65535"
         );
+    }
+
+    /// The Kandinsky 6 Hunyuan VAE mid-block shape (single head, D=512,
+    /// one latent frame of queries against a growing K/V history) must
+    /// never launch unchunked or with a 256M-element score buffer: that
+    /// is the launch shape the sm_120 driver rejected with
+    /// CUDA_ERROR_INVALID_VALUE. D<=256 keeps the full budget.
+    #[test]
+    fn dense_query_chunk_bounds_large_head_dims() {
+        // First decode frame: Sq=Sk=6480 (60x108), D=512.
+        let chunk = dense_query_chunk(1, 6480, 6480, 512, DENSE_SCORE_BUDGET);
+        assert_eq!(chunk, 2589);
+        assert!(chunk < 6480, "must take the chunked branch");
+        assert!(chunk * 6480 <= DENSE_LARGE_HEAD_SCORE_BUDGET);
+        // Last frame: Sk = 31 frames of history.
+        let chunk = dense_query_chunk(1, 6480, 200_880, 512, DENSE_SCORE_BUDGET);
+        assert_eq!(chunk, 83);
+        assert!(chunk * 200_880 <= DENSE_LARGE_HEAD_SCORE_BUDGET);
+        // Wan VAE mid-block D=384 is bounded the same way.
+        assert_eq!(
+            dense_query_chunk(1, 6480, 6480, 384, DENSE_SCORE_BUDGET),
+            2589
+        );
+        // bh divides the budget; a smaller explicit budget still wins.
+        assert_eq!(
+            dense_query_chunk(4, 6480, 6480, 512, DENSE_SCORE_BUDGET),
+            647
+        );
+        assert_eq!(dense_query_chunk(1, 6480, 6480, 512, 6480 * 10), 10);
+        // D<=256 unchanged: the full 256M budget, clamped to Sq.
+        assert_eq!(
+            dense_query_chunk(1, 6480, 6480, 128, DENSE_SCORE_BUDGET),
+            6480
+        );
+        assert_eq!(
+            dense_query_chunk(1, 6480, 6480, 256, DENSE_SCORE_BUDGET),
+            6480
+        );
+        // Degenerate shapes never yield a zero chunk.
+        assert_eq!(
+            dense_query_chunk(1, 5, 20_000_000, 512, DENSE_SCORE_BUDGET),
+            1
+        );
+        assert_eq!(dense_query_chunk(1, 0, 0, 512, DENSE_SCORE_BUDGET), 1);
+    }
+
+    /// Query-axis chunking at D=512 is exact against the unchunked
+    /// reference attention: each chunk's rows softmax over the full key
+    /// axis, so concatenating chunk outputs reproduces the full call
+    /// bit for bit on the host path.
+    #[test]
+    fn dense_d512_query_chunks_match_reference_attention() {
+        let (b, h, sq, sk, d) = (1usize, 1usize, 37usize, 53usize, 512usize);
+        let v = |n: usize, k: f32| {
+            (0..n)
+                .map(|i| (i as f32 * k).sin() * 0.5)
+                .collect::<Vec<_>>()
+        };
+        let q = CudaTensor::from_vec(v(b * h * sq * d, 0.37), vec![b, h, sq, d]).unwrap();
+        let k = CudaTensor::from_vec(v(b * h * sk * d, 0.71), vec![b, h, sk, d]).unwrap();
+        let vv = CudaTensor::from_vec(v(b * h * sk * d, 1.13), vec![b, h, sk, d]).unwrap();
+        let want = crate::rt::tensor::with_bf16_act(false, || {
+            sdpa(&q, &k, &vv, &Plan::dense(None)).unwrap()
+        });
+        // Force ~10-row chunks through the same plan function the
+        // device path uses (explicit budget below the large-head cap).
+        let chunk = dense_query_chunk(b * h, sq, sk, d, sk * 10);
+        assert_eq!(chunk, 10);
+        let mut outs = Vec::new();
+        let mut start = 0;
+        while start < sq {
+            let len = chunk.min(sq - start);
+            let qf = q.narrow(2, start, len).unwrap();
+            outs.push(crate::rt::tensor::with_bf16_act(false, || {
+                sdpa(&qf, &k, &vv, &Plan::dense(None)).unwrap()
+            }));
+            start += len;
+        }
+        let refs: Vec<&CudaTensor> = outs.iter().collect();
+        let got = CudaTensor::cat(&refs, 2).unwrap();
+        assert_eq!(got.shape, want.shape);
+        assert_eq!(got.host_cow().unwrap(), want.host_cow().unwrap());
     }
 
     /// Off-device the fused path never claims a call, so CPU runs keep the

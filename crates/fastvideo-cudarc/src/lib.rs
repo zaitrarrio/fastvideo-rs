@@ -33,6 +33,7 @@ pub mod hub_keys;
 pub mod hunyuan15;
 pub mod hyworld;
 pub mod kandinsky5;
+pub mod kandinsky6;
 pub mod lingbot;
 pub mod lingbotworld;
 pub mod llm;

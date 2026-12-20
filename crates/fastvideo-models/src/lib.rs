@@ -17,6 +17,7 @@ pub mod h3;
 pub mod hunyuan15;
 pub mod hyworld;
 pub mod kandinsky5;
+pub mod kandinsky6;
 pub mod key_fixture;
 pub mod lingbot;
 pub mod lingbotworld;

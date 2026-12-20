@@ -1,0 +1,43 @@
+# Kandinsky 6 Lite pi-Flow oracle + generation cell (lane 2, 2026-12-14).
+# Mirrors scripts/gpu/kandinsky6-verify.sh for the GKE window: Diffusers
+# oracle T2VA, ours T2VA, ours I2VA at the model-card defaults
+# (480x864, 121 frames, 24 fps, 10 pi-Flow steps, guidance exactly 1.0),
+# then ffprobe/frames/audio-sync checks in the verify script.
+# Gate/tree `kandinsky6-lite-distill` is integration-owned: it must be
+# added to the weights manifest + scripts/gpu/verify-weights.sh with the
+# sha256 table in docs/ports/kandinsky6-integration.md before this cell
+# can gate. Licence: MIT DiT + Tencent Hunyuan VAE (excludes
+# EU/UK/Korea) + CC BY-NC audio VAE/vocoder (provenance unresolved).
+# Schema: crates/fastvideo-lab/schemas/cell.v1.json.
+schema = 1
+name = "oracle-kandinsky6-lite-distill"
+description = "Kandinsky 6 Lite pi-Flow distilled T2VA/I2VA vs Diffusers oracle, 480x864x121, 10 steps, guidance 1.0"
+
+[workload]
+model = "kandinskylab/Kandinsky-6.0-Lite-distill-5s-Diffusers"
+prompt = "cinematic shot: a giant stone samurai on a stormy cliff above a neon city opens glowing golden eyes and raises a katana. Blue lightning strikes the blade, creating a massive shockwave through the clouds. The camera rapidly pulls back from a low angle. Photorealistic, epic scale, dark blue and gold lighting, rain, sparks, volumetric lightning, blockbuster quality. Audio: heavy rain, deep thunder, metallic sword hum, rising brass and choir, electrical crackle, perfectly synchronized lightning impact, sub-bass shockwave. No dialogue, text, or logos."
+seed = 1024
+frames = 121
+note = "model-card default prompt/seed/canvas; I2VA arm uses the model-card dragon prompt + assets/i2va_input.jpg from the pinned revision 4c487e8b4aeeb9059e5a77905aa2ddb59ec28f81 (see scripts/gpu/kandinsky6-verify.sh)"
+
+[[arm]]
+name = "ours-t2va"
+gate = "kandinsky6-lite-distill"
+trees = ["kandinsky6-lite-distill"]
+argv = ["generate", "--model", "kandinskylab/Kandinsky-6.0-Lite-distill-5s-Diffusers",
+  "--weights", "{weights}/kandinsky6-lite-distill", "--device", "cuda",
+  "--prompt", "{prompt}", "--seed", "{seed}", "--height", "480", "--width", "864",
+  "--frames", "{frames}", "--steps", "10", "--guidance", "1.0",
+  "--output", "{runs}/{arm}", "--save-mp4"]
+
+[[arm]]
+name = "ours-i2va"
+gate = "kandinsky6-lite-distill"
+trees = ["kandinsky6-lite-distill"]
+argv = ["generate", "--model", "kandinskylab/Kandinsky-6.0-Lite-distill-5s-Diffusers",
+  "--weights", "{weights}/kandinsky6-lite-distill", "--device", "cuda",
+  "--prompt", "cinematic shot: a red dragon wakes on a mound of gold coins in a sunlit cave, slowly unfolds its wings and lowers its head toward the glowing stream below. Coins slide and clink down the pile as the dragon shifts its weight. The camera slowly pushes in toward the dragon's eyes. Photorealistic, fantasy, warm golden light, drifting dust motes, lush cave flowers. Audio: deep rumbling breath, leathery wing flaps, clinking coins, trickling water, distant echoing roar. No dialogue, text, or logos.",
+  "--seed", "{seed}", "--height", "480", "--width", "864",
+  "--frames", "{frames}", "--steps", "10", "--guidance", "1.0",
+  "--image", "{weights}/kandinsky6-lite-distill/assets/i2va_input.jpg",
+  "--output", "{runs}/{arm}", "--save-mp4"]

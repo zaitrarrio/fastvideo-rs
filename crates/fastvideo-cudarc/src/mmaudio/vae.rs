@@ -21,6 +21,9 @@ use crate::rt::weights::WeightMap;
 const MP_SILU: f32 = 1.0 / 0.596;
 
 /// `MPConv1D` with its weight normalized (and `gain` folded in).
+/// `normalize=false` is the Diffusers-layout checkpoint, whose weights
+/// are already magnitude-normalized at export and must be applied
+/// directly (re-normalizing would double-apply the 1/sqrt(fan_in)).
 fn mp_conv(
     map: &WeightMap,
     key: &str,
@@ -28,8 +31,13 @@ fn mp_conv(
     cout: usize,
     k: usize,
     gain: f32,
+    normalize: bool,
 ) -> Result<Conv1d> {
     let w = host_values(map, &format!("{key}.weight"), &[cout, cin, k])?;
+    if !normalize {
+        let out: Vec<f32> = w.iter().map(|&x| x * gain).collect();
+        return Conv1d::from_host(out, None, cout, cin, k);
+    }
     let fan = cin * k;
     let alpha = (1.0 / fan as f64).sqrt();
     let mut out = Vec::with_capacity(w.len());
@@ -68,10 +76,10 @@ struct ResBlock {
 }
 
 impl ResBlock {
-    fn load(map: &WeightMap, p: &str, cin: usize, cout: usize) -> Result<Self> {
+    fn load(map: &WeightMap, p: &str, cin: usize, cout: usize, normalize: bool) -> Result<Self> {
         Ok(Self {
-            conv1: mp_conv(map, &format!("{p}.conv1"), cin, cout, 3, 1.0)?,
-            conv2: mp_conv(map, &format!("{p}.conv2"), cout, cout, 3, 1.0)?,
+            conv1: mp_conv(map, &format!("{p}.conv1"), cin, cout, 3, 1.0, normalize)?,
+            conv2: mp_conv(map, &format!("{p}.conv2"), cout, cout, 3, 1.0, normalize)?,
             nin: if cin != cout {
                 Some(mp_conv(
                     map,
@@ -80,6 +88,7 @@ impl ResBlock {
                     cout,
                     1,
                     1.0,
+                    normalize,
                 )?)
             } else {
                 None
@@ -109,10 +118,10 @@ struct AttnBlock {
 }
 
 impl AttnBlock {
-    fn load(map: &WeightMap, p: &str, c: usize) -> Result<Self> {
+    fn load(map: &WeightMap, p: &str, c: usize, normalize: bool) -> Result<Self> {
         Ok(Self {
-            qkv: mp_conv(map, &format!("{p}.qkv"), c, 3 * c, 1, 1.0)?,
-            proj: mp_conv(map, &format!("{p}.proj_out"), c, c, 1, 1.0)?,
+            qkv: mp_conv(map, &format!("{p}.qkv"), c, 3 * c, 1, 1.0, normalize)?,
+            proj: mp_conv(map, &format!("{p}.proj_out"), c, c, 1, 1.0, normalize)?,
             ones: pinned(vec![1.0; c], vec![c])?,
             c,
         })
@@ -151,15 +160,54 @@ pub struct MmAudioVaeDecoder {
 }
 
 impl MmAudioVaeDecoder {
-    /// Reads `decoder.*` of the VAE checkpoint.
+    /// Reads `decoder.*` of the native MMAudio VAE checkpoint
+    /// (raw weights, force-normalized at load).
     pub fn load(cfg: MmAudioVaeConfig, map: &WeightMap) -> Result<Self> {
+        Self::load_inner(cfg, map, "decoder", true, None)
+    }
+
+    /// Reads the Diffusers-layout `audio_vae/` checkpoint
+    /// (`MMAudioVAE`, as bundled with Kandinsky 6): keys under
+    /// `vae.decoder.*`, weights already magnitude-normalized at
+    /// export, and the mel `data_mean`/`data_std` buffers read from
+    /// the checkpoint when present. License note: the provenance of
+    /// the Kandinsky-bundled audio weights is unresolved and they are
+    /// treated as CC BY-NC 4.0 (docs/ports/kandinsky6-integration.md);
+    /// loading them here makes no commercial-use claim.
+    pub fn load_diffusers(cfg: MmAudioVaeConfig, map: &WeightMap) -> Result<Self> {
+        let stats = if map.contains("vae.data_mean") && map.contains("vae.data_std") {
+            Some((
+                host_values(map, "vae.data_mean", &[1, cfg.data_dim, 1])?,
+                host_values(map, "vae.data_std", &[1, cfg.data_dim, 1])?,
+            ))
+        } else {
+            None
+        };
+        Self::load_inner(cfg, map, "vae.decoder", false, stats)
+    }
+
+    fn load_inner(
+        cfg: MmAudioVaeConfig,
+        map: &WeightMap,
+        prefix: &str,
+        normalize: bool,
+        stats: Option<(Vec<f32>, Vec<f32>)>,
+    ) -> Result<Self> {
         let levels = cfg.ch_mult.len();
         let dim = cfg.hidden_dim;
         let top = dim * cfg.ch_mult[levels - 1];
-        let conv_in = mp_conv(map, "decoder.conv_in", cfg.embed_dim, top, 3, 1.0)?;
-        let mid1 = ResBlock::load(map, "decoder.mid.block_1", top, top)?;
-        let mid_attn = AttnBlock::load(map, "decoder.mid.attn_1", top)?;
-        let mid2 = ResBlock::load(map, "decoder.mid.block_2", top, top)?;
+        let conv_in = mp_conv(
+            map,
+            &format!("{prefix}.conv_in"),
+            cfg.embed_dim,
+            top,
+            3,
+            1.0,
+            normalize,
+        )?;
+        let mid1 = ResBlock::load(map, &format!("{prefix}.mid.block_1"), top, top, normalize)?;
+        let mid_attn = AttnBlock::load(map, &format!("{prefix}.mid.attn_1"), top, normalize)?;
+        let mid2 = ResBlock::load(map, &format!("{prefix}.mid.block_2"), top, top, normalize)?;
         let mut up: Vec<(Vec<ResBlock>, Option<Conv1d>)> =
             (0..levels).map(|_| (Vec::new(), None)).collect();
         let mut block_in = top;
@@ -169,36 +217,46 @@ impl MmAudioVaeDecoder {
             for i in 0..=cfg.num_res_blocks {
                 blocks.push(ResBlock::load(
                     map,
-                    &format!("decoder.up.{level}.block.{i}"),
+                    &format!("{prefix}.up.{level}.block.{i}"),
                     block_in,
                     block_out,
+                    normalize,
                 )?);
                 block_in = block_out;
             }
             let upsample = if cfg.up_levels.contains(&level) {
                 Some(mp_conv(
                     map,
-                    &format!("decoder.up.{level}.upsample.conv"),
+                    &format!("{prefix}.up.{level}.upsample.conv"),
                     block_in,
                     block_in,
                     3,
                     1.0,
+                    normalize,
                 )?)
             } else {
                 None
             };
             up[level] = (blocks, upsample);
         }
-        let gain = host_values(map, "decoder.learnable_gain", &[])?
+        let gain = host_values(map, &format!("{prefix}.learnable_gain"), &[])?
             .first()
             .copied()
             .unwrap_or(0.0)
             + 1.0;
-        let conv_out = mp_conv(map, "decoder.conv_out", block_in, cfg.data_dim, 3, gain)?;
-        let (mean, std) = if cfg.data_dim == 128 {
-            (DATA_MEAN_128D.to_vec(), DATA_STD_128D.to_vec())
-        } else {
-            (vec![0.0; cfg.data_dim], vec![1.0; cfg.data_dim])
+        let conv_out = mp_conv(
+            map,
+            &format!("{prefix}.conv_out"),
+            block_in,
+            cfg.data_dim,
+            3,
+            gain,
+            normalize,
+        )?;
+        let (mean, std) = match stats {
+            Some((mean, std)) => (mean, std),
+            None if cfg.data_dim == 128 => (DATA_MEAN_128D.to_vec(), DATA_STD_128D.to_vec()),
+            None => (vec![0.0; cfg.data_dim], vec![1.0; cfg.data_dim]),
         };
         Ok(Self {
             mean: pinned(mean, vec![1, cfg.data_dim, 1])?,

@@ -17,10 +17,12 @@ mod tests {
     /// `wan/kernels/vae_fast.cu` (WO-3b-iv B2) and `rt/kernels/conv_direct.cu`
     /// (WO-3c) and `rt/kernels/ltx_step.cu` (the in-place LTX latent
     /// step) and `vsa_h3_expand_sel` in `rt/kernels/core.cu` (FastH3 Omni's
-    /// VSA-H3 segment plan). Changing a kernel changes
-    /// this on purpose; update it in the same commit.
+    /// VSA-H3 segment plan), and the `conv_nhwc_to_nchw_f32` grid swap
+    /// (spatial tiles to grid.x; Kandinsky 6 chunk 2 overflowed grid.y).
+    /// Changing a kernel changes this on purpose; update it in the same
+    /// commit.
     const KERNELS_CU_SHA256: &str =
-        "05c27189adb33dc03d0e88429f827cb1aa0870061350fbdff35f9b28f5f613c9";
+        "321b24e256e25fd773931e8970417c39c06ba1356d7c8d0009f4a120c13590d4";
 
     fn sha256_hex(bytes: &[u8]) -> String {
         Sha256::digest(bytes)

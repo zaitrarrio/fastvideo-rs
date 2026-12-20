@@ -58,6 +58,238 @@ impl BcastOp {
     }
 }
 
+// ---- launch-grid validation (host-testable, no CUDA feature needed) --------
+//
+// CUDA caps grid.x at 2^31 - 1 and grid.y / grid.z at 65535; a launch past
+// either is `CUDA_ERROR_INVALID_VALUE` with no shape in the message. The
+// Kandinsky 6 Hunyuan VAE decode hit exactly that: the conv output transpose
+// put the spatial tiles on grid.y, and chunk 2's up_block2 upsampler output
+// `[1, 256, 8, 480, 864]` needs ceil(3317760 / 32) = 103680 of them. Every
+// launch on that path (conv transpose in/out, weight repack, the implicit
+// GEMM, GroupNorm, pad, block copy, elementwise) now validates its grid
+// before launching, naming the op, the shape, the grid and the limit. The
+// pure helpers live here, outside the `cuda` gate, so host tests pin the
+// shapes without a GPU; the device wrappers below and `rt::conv` call them.
+
+/// CUDA's grid.x limit (2^31 - 1 blocks).
+pub const CUDA_GRID_X_MAX: u64 = (1 << 31) - 1;
+/// CUDA's grid.y and grid.z limit.
+pub const CUDA_GRID_YZ_MAX: u64 = 65_535;
+/// Threads per block of the flat one-thread-per-element kernels (`cfg_n`).
+pub const FLAT_BLOCK_THREADS: u64 = 1024;
+
+/// Validate a launch grid against CUDA's per-axis limits (and reject a zero
+/// axis, which is equally `CUDA_ERROR_INVALID_VALUE`), returning it as the
+/// `u32` triple `LaunchConfig` takes. `shape` is the caller's shape text
+/// (e.g. `"[1, 256, 8, 480, 864]"` or `"n=849346560"`), carried into the
+/// error so a refusal names what was being launched.
+pub fn checked_launch_grid(
+    op: &str,
+    shape: &str,
+    grid: (u64, u64, u64),
+) -> std::result::Result<(u32, u32, u32), String> {
+    let axes = [
+        ("x", grid.0, CUDA_GRID_X_MAX),
+        ("y", grid.1, CUDA_GRID_YZ_MAX),
+        ("z", grid.2, CUDA_GRID_YZ_MAX),
+    ];
+    for (axis, dim, limit) in axes {
+        if dim == 0 || dim > limit {
+            return Err(format!(
+                "{op}: launch grid ({}, {}, {}) for shape {shape} has grid.{axis}={dim}, \
+                 outside CUDA's 1..={limit} limit; refusing to launch \
+                 (the driver would return CUDA_ERROR_INVALID_VALUE)",
+                grid.0, grid.1, grid.2
+            ));
+        }
+    }
+    Ok((grid.0 as u32, grid.1 as u32, grid.2 as u32))
+}
+
+/// `ceil(n / tile)` as a grid dimension, without the `.max(1)` that would
+/// hide a zero extent from [`checked_launch_grid`]. A zero tile is a caller
+/// bug and reports as an overflowing dimension, not a divide by zero.
+pub fn grid_tiles(n: usize, tile: usize) -> u64 {
+    if tile == 0 {
+        return u64::MAX;
+    }
+    n.div_ceil(tile) as u64
+}
+
+/// The conv routes' tiled-transpose grid: spatial tiles on grid.x (the axis
+/// with the 2^31 - 1 limit), channel tiles on grid.y, batch on grid.z.
+/// `b` / `c` / `s` are the batch, channels and flattened spatial extent of
+/// the `[b, c, s]` tensor being transposed; a zero extent is refused.
+pub fn conv_transpose_grid(
+    op: &str,
+    b: usize,
+    c: usize,
+    s: usize,
+) -> std::result::Result<(u32, u32, u32), String> {
+    checked_launch_grid(
+        op,
+        &format!("[{b}, {c}, {s}] (batch, channels, spatial)"),
+        (grid_tiles(s, 32), grid_tiles(c, 32), b as u64),
+    )
+}
+
+/// Validate a flat one-thread-per-element launch (`cfg_n(n)`): the grid is
+/// `ceil(n / 1024)` blocks on grid.x (one block for `n = 0`, whose kernel
+/// returns immediately), and `n` itself must fit the `u32` `cfg_n` casts it
+/// to — past that the cast truncates and the launch would silently cover
+/// only part of the buffer.
+pub fn checked_flat_launch(
+    op: &str,
+    shape: &str,
+    n: usize,
+) -> std::result::Result<(u32, u32, u32), String> {
+    if n as u64 > u32::MAX as u64 {
+        return Err(format!(
+            "{op}: {n} elements for shape {shape} overflow the u32 element count \
+             of the flat launch config (limit {}); refusing to launch a truncated grid",
+            u32::MAX
+        ));
+    }
+    let blocks = (n as u64).div_ceil(FLAT_BLOCK_THREADS).max(1);
+    checked_launch_grid(op, shape, (blocks, 1, 1))
+}
+
+/// Checked element count of `shape` (a product that overflows `usize` is a
+/// named refusal, not a wrapped allocation size).
+pub fn checked_numel(op: &str, shape: &[usize]) -> std::result::Result<usize, String> {
+    shape
+        .iter()
+        .try_fold(1usize, |acc, &d| acc.checked_mul(d))
+        .ok_or_else(|| {
+            format!("{op}: element count of shape {shape:?} overflows usize; refusing to launch")
+        })
+}
+
+#[cfg(test)]
+mod launch_grid_tests {
+    use super::{
+        checked_flat_launch, checked_launch_grid, checked_numel, conv_transpose_grid,
+        CUDA_GRID_X_MAX, CUDA_GRID_YZ_MAX,
+    };
+
+    /// Kandinsky 6 Hunyuan VAE decode, chunk 1 (latent frame 0 alone): the
+    /// up_block2 upsampler output `[1, 256, 1, 480, 864]`, spatial
+    /// s = 414720. This one launched fine even with spatial tiles on grid.y
+    /// (12960 <= 65535), which is why the failure only appeared at chunk 2.
+    #[test]
+    fn kandinsky6_chunk1_transpose_grid_is_valid() {
+        assert_eq!(
+            conv_transpose_grid("conv_nhwc_to_nchw_f32", 1, 256, 414_720).unwrap(),
+            (12_960, 8, 1)
+        );
+    }
+
+    /// Chunk 2 (two latent frames): up_block2's upsampler output
+    /// `[1, 256, 8, 480, 864]`, s = 3317760, needs 103680 spatial tiles —
+    /// past grid.y's 65535 limit, inside grid.x's. The swapped grid is the
+    /// fix; c = 128 (up_block3) and c = 3 (conv_out) at the same spatial
+    /// extent recur on the same path and must also fit.
+    #[test]
+    fn kandinsky6_chunk2_transpose_grids_fit_on_grid_x() {
+        let s = 8 * 480 * 864;
+        assert_eq!(s, 3_317_760);
+        assert_eq!(
+            conv_transpose_grid("conv_nhwc_to_nchw_f32", 1, 256, s).unwrap(),
+            (103_680, 8, 1)
+        );
+        assert_eq!(
+            conv_transpose_grid("conv_nhwc_to_nchw_f32", 1, 128, s).unwrap(),
+            (103_680, 4, 1)
+        );
+        assert_eq!(
+            conv_transpose_grid("conv_nhwc_to_nchw_f32", 1, 3, s).unwrap(),
+            (103_680, 1, 1)
+        );
+        // The input transpose of the same convs (route_x_nhwc) shares the
+        // grid shape and stays valid at these extents.
+        assert_eq!(
+            conv_transpose_grid("conv_nchw_to_nhwc_bf16", 1, 256, s).unwrap(),
+            (103_680, 8, 1)
+        );
+    }
+
+    /// The pre-fix grid for chunk 2 — channel tiles on grid.x, spatial
+    /// tiles on grid.y — is refused before launch, naming the op, shape,
+    /// grid and the grid.y limit.
+    #[test]
+    fn old_spatial_on_grid_y_is_rejected_by_name() {
+        let e = checked_launch_grid(
+            "conv_nhwc_to_nchw_f32",
+            "[1, 256, 3317760] (batch, channels, spatial)",
+            (8, 103_680, 1),
+        )
+        .unwrap_err();
+        assert!(e.contains("conv_nhwc_to_nchw_f32"), "{e}");
+        assert!(e.contains("[1, 256, 3317760]"), "{e}");
+        assert!(e.contains("(8, 103680, 1)"), "{e}");
+        assert!(e.contains("grid.y=103680"), "{e}");
+        assert!(e.contains("65535"), "{e}");
+    }
+
+    #[test]
+    fn zero_and_overflowing_grids_are_rejected() {
+        // Zero extents: batch, channels and spatial each refuse, not a
+        // silently clamped grid of 1.
+        for (b, c, s) in [(0, 256, 414_720), (1, 0, 414_720), (1, 256, 0)] {
+            let e = conv_transpose_grid("conv_nhwc_to_nchw_f32", b, c, s).unwrap_err();
+            assert!(e.contains("outside CUDA's 1..="), "{e}");
+        }
+        // Each axis at and past its limit.
+        assert!(checked_launch_grid("op", "s", (CUDA_GRID_X_MAX, 1, 1)).is_ok());
+        assert!(checked_launch_grid("op", "s", (1, CUDA_GRID_YZ_MAX, CUDA_GRID_YZ_MAX)).is_ok());
+        for grid in [
+            (CUDA_GRID_X_MAX + 1, 1, 1),
+            (1, CUDA_GRID_YZ_MAX + 1, 1),
+            (1, 1, CUDA_GRID_YZ_MAX + 1),
+            (u64::MAX, 1, 1),
+            (0, 1, 1),
+            (1, 0, 1),
+            (1, 1, 0),
+        ] {
+            assert!(checked_launch_grid("op", "s", grid).is_err(), "{grid:?}");
+        }
+        // A channel count past grid.y * 32 still refuses after the swap:
+        // the validation is a bound, not a rubber stamp.
+        assert!(conv_transpose_grid("op", 1, 65_536 * 32, 32).is_err());
+        assert!(conv_transpose_grid("op", 65_536, 32, 32).is_err());
+    }
+
+    #[test]
+    fn flat_launch_bounds() {
+        // Chunk 2's elementwise / block-copy / pad / GroupNorm-apply size:
+        // 256 * 3317760 elements over 1024-thread blocks.
+        let n = 256 * 3_317_760;
+        assert_eq!(
+            checked_flat_launch("elem_binary", &format!("n={n}"), n).unwrap(),
+            ((n as u64).div_ceil(1024) as u32, 1, 1)
+        );
+        // Empty is a valid one-block no-op launch; past u32 the flat config
+        // would truncate, so it refuses by name instead.
+        assert_eq!(
+            checked_flat_launch("elem_binary", "n=0", 0).unwrap(),
+            (1, 1, 1)
+        );
+        let e = checked_flat_launch("elem_binary", "huge", u32::MAX as usize + 1).unwrap_err();
+        assert!(e.contains("overflow the u32 element count"), "{e}");
+    }
+
+    #[test]
+    fn checked_numel_overflow() {
+        assert_eq!(
+            checked_numel("op", &[1, 256, 8, 480, 864]).unwrap(),
+            849_346_560
+        );
+        assert_eq!(checked_numel("op", &[0, 256]).unwrap(), 0);
+        let e = checked_numel("op", &[usize::MAX, 2]).unwrap_err();
+        assert!(e.contains("overflows usize"), "{e}");
+    }
+}
+
 #[cfg(feature = "cuda")]
 fn err(e: impl std::fmt::Display) -> TensorError {
     TensorError::Message(e.to_string())
@@ -94,6 +326,7 @@ pub fn elem_binary_device(
     kind: ElemBinary,
 ) -> Result<CudaSlice<f32>> {
     check("elem_binary", a.len() == b.len())?;
+    checked_flat_launch("elem_binary", &format!("n={}", a.len()), a.len()).map_err(err)?;
     let dev = ctx()?;
     let n = a.len() as i64;
     let mut out = alloc(a.len())?;
@@ -108,6 +341,7 @@ pub fn elem_binary_device(
 
 #[cfg(feature = "cuda")]
 pub fn unary_device(a: &CudaSlice<f32>, kind: ElemUnary) -> Result<CudaSlice<f32>> {
+    checked_flat_launch("unary", &format!("n={}", a.len()), a.len()).map_err(err)?;
     let dev = ctx()?;
     let n = a.len() as i64;
     let mut out = alloc(a.len())?;
@@ -420,6 +654,12 @@ pub fn bcast_binary_device(
         "bcast_binary",
         small.len() == period && inner > 0 && period > 0 && big.len() % (inner * period) == 0,
     )?;
+    checked_flat_launch(
+        "bcast_binary",
+        &format!("n={} inner={inner} period={period}", big.len()),
+        big.len(),
+    )
+    .map_err(err)?;
     let dev = ctx()?;
     let (n, inner_i, period_i, op_i) = (big.len() as i64, inner as i64, period as i64, op as i32);
     let mut out = alloc(big.len())?;
@@ -955,6 +1195,12 @@ pub fn gather_nd_device(
         "gather_nd",
         valid && src.len() == in_shape.iter().product::<usize>(),
     )?;
+    checked_flat_launch(
+        "gather_nd",
+        &format!("{in_shape:?} perm {perm:?}"),
+        src.len(),
+    )
+    .map_err(err)?;
     let dev = ctx()?;
     let n = src.len() as i64;
     let mut cur: Option<CudaSlice<f32>> = None;
@@ -1063,6 +1309,13 @@ pub fn block_copy_device(
         (outer - 1) * in_stride + in_offset + len <= input.len()
             && (outer - 1) * out_stride + out_offset + len <= out.len(),
     )?;
+    let total = checked_numel("block_copy", &[outer, len]).map_err(err)?;
+    checked_flat_launch(
+        "block_copy",
+        &format!("outer={outer} len={len} in_stride={in_stride} out_stride={out_stride}"),
+        total,
+    )
+    .map_err(err)?;
     let dev = ctx()?;
     let a = [
         outer as i64,
@@ -1072,7 +1325,7 @@ pub fn block_copy_device(
         in_offset as i64,
         out_offset as i64,
     ];
-    launch!(dev.stream, &dev.kernels.block_copy, cfg_n(outer * len); input, out, &a[0], &a[1], &a[2], &a[3], &a[4], &a[5])
+    launch!(dev.stream, &dev.kernels.block_copy, cfg_n(total); input, out, &a[0], &a[1], &a[2], &a[3], &a[4], &a[5])
         .map_err(err)
 }
 
@@ -3268,8 +3521,24 @@ pub fn pad_axis_device(
             x.len()
         )));
     }
-    let out_len = len + left + right;
-    let total = x.len() / len * out_len;
+    let out_len = len
+        .checked_add(left)
+        .and_then(|v| v.checked_add(right))
+        .ok_or_else(|| {
+            err(format!(
+                "pad_axis: padded length overflows for len={len} left={left} right={right}"
+            ))
+        })?;
+    let total = checked_numel("pad_axis", &[x.len() / len, out_len]).map_err(err)?;
+    checked_flat_launch(
+        "pad_axis",
+        &format!(
+            "[{}, {len}, {inner}] pad ({left}, {right})",
+            x.len() / (len * inner)
+        ),
+        total,
+    )
+    .map_err(err)?;
     let (n, len, inner, left, out_len, mode) = (
         total as i64,
         len as i64,
@@ -3311,13 +3580,30 @@ pub fn group_norm_device(
         )));
     }
     let cg = c / groups;
-    let group_elems = (cg * spatial) as i64;
+    let group_elems = checked_numel("group_norm", &[cg, spatial]).map_err(err)?;
+    let shape = format!("[{n}, {c}, {spatial}] in {groups} groups");
+    let stats_grid = checked_launch_grid(
+        "group_norm_stats",
+        &shape,
+        (
+            checked_numel("group_norm_stats", &[n, groups]).map_err(err)? as u64,
+            1,
+            1,
+        ),
+    )
+    .map_err(err)?;
+    checked_flat_launch("group_norm_apply", &shape, x.len()).map_err(err)?;
+    let group_elems = group_elems as i64;
     let mut stats = dev.stream.alloc_zeros::<f64>(2 * n * groups).map_err(err)?;
     // A power-of-two block so the halving reduction is exact; small groups
     // (a late, narrow feature map) do not need 512 threads.
-    let threads = ((cg * spatial).next_power_of_two()).clamp(1, 512) as u32;
+    let threads = if cg * spatial >= 512 {
+        512
+    } else {
+        (cg * spatial).next_power_of_two().clamp(1, 512) as u32
+    };
     let cfg = LaunchConfig {
-        grid_dim: ((n * groups) as u32, 1, 1),
+        grid_dim: stats_grid,
         block_dim: (threads, 1, 1),
         shared_mem_bytes: threads * 16,
     };

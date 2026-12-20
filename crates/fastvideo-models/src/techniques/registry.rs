@@ -417,13 +417,23 @@ pub fn wan_spec() -> ModelSpec {
 /// A family with no technique seam (`capabilities` empty: nothing composes
 /// for it) whose runtime reads the shared runtime's settings and its own.
 fn small_spec(name: &'static str, families: &'static [Family]) -> ModelSpec {
+    small_spec_extra(name, families, &[])
+}
+
+/// [`small_spec`] for a family whose code reads another family's setting
+/// (the shared HunyuanVideo VAE decoder reads Wan's `FASTVIDEO_VAE_CHUNK`).
+fn small_spec_extra(
+    name: &'static str,
+    families: &'static [Family],
+    extra_settings: &'static [&'static str],
+) -> ModelSpec {
     ModelSpec {
         name,
         capabilities: Vec::new(),
         layers: 0,
         profiles: false,
         families,
-        extra_settings: &[],
+        extra_settings,
         kernels: SHARED_KERNELS,
     }
 }
@@ -433,6 +443,7 @@ fn small_spec(name: &'static str, families: &'static [Family]) -> ModelSpec {
 pub const SMALL_FAMILIES: &[&str] = &[
     "hunyuan15",
     "kandinsky5",
+    "kandinsky6",
     "cosmos",
     "longcat",
     "lingbot",
@@ -471,7 +482,16 @@ pub fn family_spec(name: &str) -> Option<ModelSpec> {
         "flux2" => small_spec("flux2", &[F::Flux2, RT, F::TextEncoder]),
         "mmaudio" => small_spec("mmaudio", &[F::MmAudio, RT]),
         "musetalk" => small_spec("musetalk", &[F::MuseTalk, RT]),
-        "kandinsky5" => small_spec("kandinsky5", &[RT, F::TextEncoder]),
+        "kandinsky5" => small_spec_extra(
+            "kandinsky5",
+            &[RT, F::TextEncoder],
+            &["FASTVIDEO_VAE_CHUNK"],
+        ),
+        "kandinsky6" => small_spec_extra(
+            "kandinsky6",
+            &[RT, F::TextEncoder],
+            &["FASTVIDEO_VAE_CHUNK"],
+        ),
         "longcat" => small_spec("longcat", &[RT, F::TextEncoder]),
         "gen3c" => small_spec("gen3c", &[RT, F::TextEncoder]),
         "matrixgame" => small_spec("matrixgame", &[RT]),

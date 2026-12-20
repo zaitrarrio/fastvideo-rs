@@ -31,6 +31,7 @@ pub mod h3;
 pub mod hunyuan15;
 pub mod hyworld;
 pub mod kandinsky5;
+pub mod kandinsky6;
 pub mod lingbot;
 pub mod lingbotworld;
 pub mod longcat;
@@ -52,6 +53,7 @@ pub static FAMILIES: &[&dyn VideoFamily] = &[
     &h3::H3,
     &hunyuan15::Hunyuan15,
     &kandinsky5::Kandinsky5,
+    &kandinsky6::Kandinsky6,
     &cosmos::Cosmos,
     &longcat::LongCat,
     &lingbot::LingBot,
@@ -477,10 +479,10 @@ mod tests {
     #[test]
     fn family_names_are_unique_and_tables_are_not_empty() {
         let mut names: Vec<&str> = FAMILIES.iter().map(|f| f.name()).collect();
-        assert_eq!(names.len(), 22);
+        assert_eq!(names.len(), 23);
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 22, "duplicate family name");
+        assert_eq!(names.len(), 23, "duplicate family name");
         for f in FAMILIES {
             assert!(!f.variants().is_empty(), "{} has no variant", f.name());
             for v in f.variants() {
@@ -490,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn eighty_four_hub_ids_resolve_to_their_family() {
+    fn eighty_five_hub_ids_resolve_to_their_family() {
         let mut n = 0;
         for (f, v) in registered() {
             for id in v.hub_ids {
@@ -499,7 +501,7 @@ mod tests {
                 assert_eq!(r.family.name(), f.name(), "{id}");
             }
         }
-        assert_eq!(n, 84);
+        assert_eq!(n, 85);
     }
 
     #[test]

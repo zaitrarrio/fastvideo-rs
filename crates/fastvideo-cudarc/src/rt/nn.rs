@@ -8,6 +8,79 @@ fn msg(s: impl Into<String>) -> TensorError {
     TensorError::Message(s.into())
 }
 
+// ---- Q4 HQQ group-64 weight-only simulation (Kandinsky6 gate) ----
+//
+// `FASTVIDEO_K6_Q4_SIM=1`: DiT block linears (attention q/k/v/out,
+// feed-forward in/out — video, audio, cross-modal and text-branch
+// blocks) are quantize-dequantized at load: asymmetric 4-bit, group
+// 64 along the input dim, per-group scale/zero fitted by HQQ-style
+// iteratively reweighted least squares (Lp, p=0.7) instead of plain
+// min-max. Modulation, norms, embeddings, timestep and output heads
+// keep the dense path. Env unset: exactly `Linear::load`.
+pub fn k6_q4_sim_enabled() -> bool {
+    super::envflag::bool_flag("FASTVIDEO_K6_Q4_SIM", false)
+}
+
+/// Quantize-dequantize one `[out, in]` row-major weight in place.
+pub fn q4_hqq_group64_sim(w: &mut [f32], out_dim: usize, in_dim: usize) {
+    const GROUP: usize = 64;
+    const QMAX: f32 = 15.0;
+    debug_assert_eq!(w.len(), out_dim * in_dim);
+    for row in w.chunks_exact_mut(in_dim) {
+        for group in row.chunks_mut(GROUP) {
+            let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+            for &x in group.iter() {
+                lo = lo.min(x);
+                hi = hi.max(x);
+            }
+            if !(hi > lo) {
+                continue; // constant group: exact at any scale
+            }
+            // w ~= scale * q + zero, q in [0, 15]. HQQ-style IRLS:
+            // alternate q assignment with weighted least-squares refit
+            // of (scale, zero), weights 1/(|err|+eps)^(1-p), p = 0.7.
+            let (mut scale, mut zero) = ((hi - lo) / QMAX, lo);
+            let mut q = [0f32; GROUP];
+            for _ in 0..20 {
+                for (i, &x) in group.iter().enumerate() {
+                    q[i] = ((x - zero) / scale).round().clamp(0.0, QMAX);
+                }
+                let (mut sw, mut sq, mut sqq, mut swx, mut sqx) = (0f64, 0f64, 0f64, 0f64, 0f64);
+                for (i, &x) in group.iter().enumerate() {
+                    let err = (x - (scale * q[i] + zero)).abs() as f64;
+                    let wt = 1.0 / (err + 1e-4).powf(0.3);
+                    let (qq, xx) = (q[i] as f64, x as f64);
+                    sw += wt;
+                    sq += wt * qq;
+                    sqq += wt * qq * qq;
+                    swx += wt * xx;
+                    sqx += wt * qq * xx;
+                }
+                let det = sqq * sw - sq * sq;
+                if det.abs() < 1e-12 {
+                    break;
+                }
+                let new_scale = ((sqx * sw - sq * swx) / det) as f32;
+                let new_zero = ((sqq * swx - sq * sqx) / det) as f32;
+                if !(new_scale > 0.0) || !new_zero.is_finite() {
+                    break;
+                }
+                let done = (new_scale - scale).abs() <= 1e-6 * scale
+                    && (new_zero - zero).abs() <= 1e-6 * scale;
+                scale = new_scale;
+                zero = new_zero;
+                if done {
+                    break;
+                }
+            }
+            for x in group.iter_mut() {
+                let qq = ((*x - zero) / scale).round().clamp(0.0, QMAX);
+                *x = scale * qq + zero;
+            }
+        }
+    }
+}
+
 /// A weight held as E4M3 codes with one dequantization scale per output row.
 #[derive(Debug)]
 pub struct Fp8Rows {
@@ -489,6 +562,43 @@ impl Linear {
         has_bias: bool,
     ) -> Result<Self> {
         Self::load_fused(map, &[prefix], in_dim, out_dim, has_bias)
+    }
+
+    /// [`Self::load`], but under `FASTVIDEO_K6_Q4_SIM=1` the weight is
+    /// Q4 HQQ group-64 quantize-dequantized at load (weight-only
+    /// simulation; activations and the GEMM are untouched). Env unset:
+    /// exactly the dense load, bf16 lazy path included.
+    pub fn load_q4_sim(
+        map: &super::weights::WeightMap,
+        prefix: &str,
+        in_dim: usize,
+        out_dim: usize,
+        has_bias: bool,
+    ) -> Result<Self> {
+        if !k6_q4_sim_enabled() {
+            return Self::load(map, prefix, in_dim, out_dim, has_bias);
+        }
+        let wt = super::weights::cuda_tensor_shaped(
+            map,
+            &super::weights::join_key(prefix, "weight"),
+            &[out_dim, in_dim],
+        )?;
+        let mut w = wt.host_cow()?.into_owned();
+        q4_hqq_group64_sim(&mut w, out_dim, in_dim);
+        let bias = if has_bias {
+            let bt = super::weights::cuda_tensor_shaped(
+                map,
+                &super::weights::join_key(prefix, "bias"),
+                &[out_dim],
+            )?;
+            Some(CudaTensor::from_vec(
+                bt.host_cow()?.into_owned(),
+                vec![out_dim],
+            )?)
+        } else {
+            None
+        };
+        Self::from_tensors(CudaTensor::from_vec(w, vec![out_dim, in_dim])?, bias)
     }
 
     /// Several same-input projections as one linear with rows stacked in
@@ -3016,5 +3126,49 @@ mod branch_tests {
                 "{g} vs {p} + {d}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod q4_sim_tests {
+    use super::q4_hqq_group64_sim;
+
+    #[test]
+    fn q4_hqq_group64_sim_error_is_4bit_scale() {
+        // Deterministic pseudo-gaussian weights with outliers.
+        let (out_dim, in_dim) = (64usize, 512usize);
+        let mut state = 0x1234_5678u32;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            (state as f32 / u32::MAX as f32) - 0.5
+        };
+        let orig: Vec<f32> = (0..out_dim * in_dim)
+            .map(|i| {
+                let g = next() + next() + next();
+                if i % 997 == 0 {
+                    g * 0.16
+                } else {
+                    g * 0.02
+                }
+            })
+            .collect();
+        let mut w = orig.clone();
+        q4_hqq_group64_sim(&mut w, out_dim, in_dim);
+        let num: f64 = w
+            .iter()
+            .zip(&orig)
+            .map(|(a, b)| (*a as f64 - *b as f64).powi(2))
+            .sum();
+        let den: f64 = orig.iter().map(|b| (*b as f64).powi(2)).sum();
+        let rel = (num / den).sqrt();
+        assert!(rel > 0.03 && rel < 0.13, "rel L2 {rel}");
+        // Every dequantized value sits on a 16-level grid per group:
+        // at most 16 distinct values in the first group.
+        let mut vals: Vec<u32> = w[..64].iter().map(|v| v.to_bits()).collect();
+        vals.sort_unstable();
+        vals.dedup();
+        assert!(vals.len() <= 16, "{} distinct", vals.len());
     }
 }

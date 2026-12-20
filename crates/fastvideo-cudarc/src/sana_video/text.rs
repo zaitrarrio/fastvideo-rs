@@ -54,6 +54,7 @@ pub fn gemma2_decoder(cfg: &Gemma2TextConfig) -> DecoderConfig {
         v_norm: false,
         layer_scalar: false,
         attn_softcap: cfg.attn_logit_softcapping,
+        attn_bias: false,
     }
 }
 

@@ -115,8 +115,9 @@ pub(crate) fn binary(
     let (Some(a), Some(b)) = (operand(big)?, operand(small)?) else {
         return Ok(None);
     };
-    let dev = ctx()?;
     let n = big.numel();
+    super::ops::checked_flat_launch("mx_binary", &format!("{shape:?}"), n).map_err(err)?;
+    let dev = ctx()?;
     let mut out = OutBuf::new(n, out16)?;
     let (op_p, o16) = (out.ptr(), out.is16());
     let (n_i, inner_i, period_i, op_i) = (
@@ -153,8 +154,9 @@ pub(crate) fn unary(
     let Some(a) = operand(x)? else {
         return Ok(None);
     };
-    let dev = ctx()?;
     let n = x.numel();
+    super::ops::checked_flat_launch("mx_unary", &format!("{:?}", x.shape), n).map_err(err)?;
+    let dev = ctx()?;
     let mut out = OutBuf::new(n, out16)?;
     let (op_p, o16) = (out.ptr(), out.is16());
     let (n_i, k_i) = (n as i64, kind as i32);
@@ -438,10 +440,17 @@ pub(crate) fn block_copy_into(
     in_offset: usize,
     out_offset: usize,
 ) -> Result<()> {
+    let total = super::ops::checked_numel("mx_block_copy", &[outer, len]).map_err(err)?;
+    super::ops::checked_flat_launch(
+        "mx_block_copy",
+        &format!("outer={outer} len={len} in_stride={in_stride} out_stride={out_stride}"),
+        total,
+    )
+    .map_err(err)?;
     let dev = ctx()?;
     let (op_p, o16) = (out.ptr(), out.is16());
     let v = [outer, len, in_stride, out_stride, in_offset, out_offset].map(|u| u as i64);
-    launch!(dev.stream, &dev.kernels.mx_block_copy, cfg_n(outer * len);
+    launch!(dev.stream, &dev.kernels.mx_block_copy, cfg_n(total);
         &x.ptr, &x.is16, &op_p, &o16, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5])
     .map_err(err)
 }
