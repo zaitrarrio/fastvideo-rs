@@ -136,10 +136,10 @@ impl Attn {
     ) -> Result<Self> {
         let key = |n: &str| weights::join_key(prefix, n);
         Ok(Self {
-            to_q: Linear::load(map, &key("to_query"), dim, dim, true)?,
-            to_k: Linear::load(map, &key("to_key"), kv_dim, dim, true)?,
-            to_v: Linear::load(map, &key("to_value"), kv_dim, dim, true)?,
-            out: Linear::load(map, &key("out_layer"), dim, dim, true)?,
+            to_q: Linear::load_q4_sim(map, &key("to_query"), dim, dim, true)?,
+            to_k: Linear::load_q4_sim(map, &key("to_key"), kv_dim, dim, true)?,
+            to_v: Linear::load_q4_sim(map, &key("to_value"), kv_dim, dim, true)?,
+            out: Linear::load_q4_sim(map, &key("out_layer"), dim, dim, true)?,
             q_norm: pinned(weights::cuda_tensor_shaped(
                 map,
                 &key("query_norm.weight"),
@@ -224,14 +224,14 @@ impl FeedForward {
 
     fn load(map: &WeightMap, prefix: &str, dim: usize, ff: usize) -> Result<Self> {
         Ok(Self {
-            inn: Linear::load(
+            inn: Linear::load_q4_sim(
                 map,
                 &weights::join_key(prefix, "net.0.proj"),
                 dim,
                 ff,
                 false,
             )?,
-            out: Linear::load(map, &weights::join_key(prefix, "net.2"), ff, dim, false)?,
+            out: Linear::load_q4_sim(map, &weights::join_key(prefix, "net.2"), ff, dim, false)?,
         })
     }
 
