@@ -45,8 +45,7 @@ pub fn q4_hqq_group64_sim(w: &mut [f32], out_dim: usize, in_dim: usize) {
                 for (i, &x) in group.iter().enumerate() {
                     q[i] = ((x - zero) / scale).round().clamp(0.0, QMAX);
                 }
-                let (mut sw, mut sq, mut sqq, mut swx, mut sqx) =
-                    (0f64, 0f64, 0f64, 0f64, 0f64);
+                let (mut sw, mut sq, mut sqq, mut swx, mut sqx) = (0f64, 0f64, 0f64, 0f64, 0f64);
                 for (i, &x) in group.iter().enumerate() {
                     let err = (x - (scale * q[i] + zero)).abs() as f64;
                     let wt = 1.0 / (err + 1e-4).powf(0.3);
@@ -592,7 +591,10 @@ impl Linear {
                 &super::weights::join_key(prefix, "bias"),
                 &[out_dim],
             )?;
-            Some(CudaTensor::from_vec(bt.host_cow()?.into_owned(), vec![out_dim])?)
+            Some(CudaTensor::from_vec(
+                bt.host_cow()?.into_owned(),
+                vec![out_dim],
+            )?)
         } else {
             None
         };
@@ -3145,7 +3147,11 @@ mod q4_sim_tests {
         let orig: Vec<f32> = (0..out_dim * in_dim)
             .map(|i| {
                 let g = next() + next() + next();
-                if i % 997 == 0 { g * 0.16 } else { g * 0.02 }
+                if i % 997 == 0 {
+                    g * 0.16
+                } else {
+                    g * 0.02
+                }
             })
             .collect();
         let mut w = orig.clone();

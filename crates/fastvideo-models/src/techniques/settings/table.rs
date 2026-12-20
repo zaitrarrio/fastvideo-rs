@@ -381,6 +381,8 @@ mod rows {
             "With `FASTVIDEO_INJECT_DIR`: inject the reference's stage-2 entry latents."),
         row("FASTVIDEO_INJECT_TEXT", Env, Text, "on unless `0` (not trimmed)", Value("1"), Runtime, "debug", Call,
             "With `FASTVIDEO_INJECT_DIR`: inject the reference's text embeddings."),
+        row("FASTVIDEO_K6_Q4_SIM", Layered, Flag, "", Value("0"), Runtime, "ffn_precision", Load,
+            "Kandinsky 6 DiT linears load through weight-only Q4 HQQ group-64 quantize-dequantize simulation (docs/ports/kandinsky6.md)."),
         row("FASTVIDEO_KERNELS", Layered, Keyword, "", Value("auto"), Runtime, "kernel_choice", Load,
             "`nvrtc` compiles the kernels with NVRTC instead of the embedded cubins."),
         row("FASTVIDEO_LINGBOT_MOE_CHUNK", Layered, Usize, "at least 1", Value("32768"), Lingbot, "memory", Call,

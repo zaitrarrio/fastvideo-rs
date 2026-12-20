@@ -406,6 +406,7 @@ process: the first read is cached).
 | `FASTVIDEO_INJECT_PIXELS` | env | text: on unless `0` (not trimmed) | `1` | per call | LTX-2 | `debug` | With `FASTVIDEO_INJECT_DIR`: inject the reference's conditioning pixels. |
 | `FASTVIDEO_INJECT_STAGE2` | env | text: on unless `0` (not trimmed) | `1` | per call | LTX-2 | `debug` | With `FASTVIDEO_INJECT_DIR`: inject the reference's stage-2 entry latents. |
 | `FASTVIDEO_INJECT_TEXT` | env | text: on unless `0` (not trimmed) | `1` | per call | runtime | `debug` | With `FASTVIDEO_INJECT_DIR`: inject the reference's text embeddings. |
+| `FASTVIDEO_K6_Q4_SIM` | env, then profile | flag | `0` | per load | runtime | `ffn_precision` | Kandinsky 6 DiT linears load through weight-only Q4 HQQ group-64 quantize-dequantize simulation (docs/ports/kandinsky6.md). |
 | `FASTVIDEO_KERNELS` | env, then profile | keyword | `auto` | per load | runtime | `kernel_choice` | `nvrtc` compiles the kernels with NVRTC instead of the embedded cubins. |
 | `FASTVIDEO_LINGBOT_MOE_CHUNK` | env, then profile | usize: at least 1 | `32768` | per call | LingBot | `memory` | LingBot MoE tokens per chunk. |
 | `FASTVIDEO_LINGBOT_OFFICIAL` | env | text: `1` or `official` (trimmed, any case) | `0` | per generate | LingBot | `canvas` | 832×480 / 121f / 40-step canvas. |

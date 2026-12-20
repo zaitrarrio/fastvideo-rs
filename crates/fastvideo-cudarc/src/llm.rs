@@ -349,7 +349,7 @@ impl DecoderConfig {
             v_norm: false,
             layer_scalar: false,
             attn_softcap: None,
-        attn_bias: false,
+            attn_bias: false,
         }
     }
 
@@ -381,7 +381,7 @@ impl DecoderConfig {
             v_norm: false,
             layer_scalar: false,
             attn_softcap: None,
-        attn_bias: false,
+            attn_bias: false,
         }
     }
 
@@ -410,7 +410,7 @@ impl DecoderConfig {
             v_norm: false,
             layer_scalar: false,
             attn_softcap: None,
-        attn_bias: false,
+            attn_bias: false,
         }
     }
 
@@ -443,7 +443,7 @@ impl DecoderConfig {
             v_norm: false,
             layer_scalar: false,
             attn_softcap: None,
-        attn_bias: true,
+            attn_bias: true,
         }
     }
 
@@ -482,7 +482,7 @@ impl DecoderConfig {
             v_norm: false,
             layer_scalar: false,
             attn_softcap: None,
-        attn_bias: false,
+            attn_bias: false,
         }
     }
 
@@ -542,7 +542,7 @@ impl DecoderConfig {
             v_norm: true,
             layer_scalar: true,
             attn_softcap: None,
-        attn_bias: false,
+            attn_bias: false,
         }
     }
 
@@ -691,9 +691,7 @@ fn load_linear(
 ) -> Result<Linear> {
     match precision {
         WeightPrecision::Native => Linear::load(map, prefix, in_dim, out_dim, has_bias),
-        WeightPrecision::Fp8Rows => {
-            Linear::load_fp8_rows(map, prefix, in_dim, out_dim, has_bias)
-        }
+        WeightPrecision::Fp8Rows => Linear::load_fp8_rows(map, prefix, in_dim, out_dim, has_bias),
     }
 }
 
@@ -2068,7 +2066,7 @@ mod tests {
             v_norm: false,
             layer_scalar: false,
             attn_softcap: None,
-        attn_bias: false,
+            attn_bias: false,
         }
     }
 
@@ -2361,7 +2359,7 @@ mod tests {
             v_norm: true,
             layer_scalar: true,
             attn_softcap: None,
-        attn_bias: false,
+            attn_bias: false,
         };
         let ids = [1u32, 3, 0, 2, 5];
         let pos: Vec<u32> = (7..12).collect();

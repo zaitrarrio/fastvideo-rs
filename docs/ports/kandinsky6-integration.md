@@ -33,9 +33,11 @@ Port spec: [kandinsky6.md](kandinsky6.md).
   unchanged), and `crates/fastvideo-core/src/family/kandinsky6.rs`
   now reports frame paths + wav in `Output` for mp4 muxing.
 - `docs/ports/kandinsky6.md`, this manifest.
-- `lab/gold/kandinsky6-lite-distill-5s.toml`,
-  `lab/cells/oracle-kandinsky6-lite-distill.toml` — honest pending
-  gaps, no measured numbers.
+- `lab/cells/oracle-kandinsky6-lite-distill.toml` — honest pending
+  gaps, no measured numbers. (The lane's gold file was removed before
+  merge: goldcheck requires the variant to resolve against
+  `families/*.toml`, and the served-catalog entry is integration
+  step 2 below, gated on licensing. Restore the gold file with it.)
 - `scripts/gpu/kandinsky6-verify.sh` — GKE job script (below).
 - `scripts/gpu/kandinsky6-oracle.py` + `docs/ports/kandinsky6-oracle.md`
   — Diffusers oracle (injected identical latents/tail; first-step
@@ -73,8 +75,9 @@ regenerate everything downstream once, for all lanes:
    section below), then regenerate catalog/variant counts,
    families-gen output, serve configs and control-plane projections.
    Do not serve before the license gate below is resolved.
-3. **Gold/cells/tiers**: `lab/gold/kandinsky6-lite-distill-5s.toml`
-   needs the families entry to resolve in goldcheck; regenerate
+3. **Gold/cells/tiers**: restore `lab/gold/kandinsky6-lite-distill-5s.toml`
+   once the families entry exists for goldcheck to resolve against;
+   regenerate
    `lab/cells/gold-kandinsky6-lite-distill-5s.toml` via
    `fv-lab gold cells --write`, update tier control counts,
    `EMBEDDED_GOLD`, and `docs/perf/tiers.md` from measured numbers

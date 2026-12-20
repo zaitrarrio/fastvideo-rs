@@ -872,7 +872,7 @@ impl HunyuanVideo16Vae {
     /// GroupNorm); clips of at most 4 latent frames decode in one
     /// pass, as upstream.
     pub fn decode(&self, latents: &CudaTensor) -> Result<CudaTensor> {
-        let env_chunk_set = std::env::var_os("FASTVIDEO_VAE_CHUNK").is_some();
+        let env_chunk_set = fastvideo_models::settings::is_set("FASTVIDEO_VAE_CHUNK");
         if !env_chunk_set {
             if let [b, _c, t, h, w] = latents.shape[..] {
                 if self.tile_fits(b, t, h, w) {
