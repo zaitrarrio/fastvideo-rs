@@ -267,6 +267,14 @@ impl H3LoadPlan {
         {
             options.reference_image_resize = ReferenceImageResize::Match;
         }
+        // pi-H3 OrbitQuant W4A8: the checkpoint layout and 2-step ladder are
+        // unverified (docs/ports/h3-pi-orbitquant-w4a8.md); refuse by name
+        // before any resolution can mistake the bundle for a bf16 snapshot.
+        if let Some(recipe) = options.recipe.as_deref() {
+            if crate::h3::orbitquant::recipe_refused_at_load(Some(recipe)) {
+                crate::h3::orbitquant::refuse_load(root, recipe, None)?;
+            }
+        }
         let contract = resolve_contract(root, options.recipe.as_deref())?;
         let vdn_ckpt = vdn_checkpoint(&options, settings)?;
         // VDN-H3 defaults to bf16 linears (owner decision 2026-10-14; MXFP8
