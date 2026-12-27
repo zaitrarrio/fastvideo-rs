@@ -1343,3 +1343,29 @@ and quality as gaps until the GPU pilot measures the exact cell
 audio check. Tree `ltx25-nvfp4` is PENDING_R2 (recorded in
 `scripts/gpu/weights-manifest.tsv`; R2 publication not approved), so the
 gold arm skips until the tree is published.
+
+### GPU pilot + re-benchmark (2026-12-27)
+
+Measured on one RTX PRO 6000 Blackwell Server Edition, EU-RO-1 SECURE,
+$2.69/hr (catalog price, 2026-12-27), fv-serve resident, text cache
+cleared per request, fastvideo-ots prompts/seeds (voice 42, motion 43,
+impact 44; warmup fountain 1042). Load audit: 1176 quantized linears
+(8.49 GiB codes+scales, all with static input_scale), 484 dense
+linears; keyframes_abs_pos_embedding from the bf16 transformer
+fallback. Graph capture: 4 steps captured on first clip per geometry
+(41390 nodes, 9280 kernels, escaped 0), replayed 4/4 launched on the
+next clip; eager opt-out (FASTVIDEO_LTX2_GRAPHS=0) produced a
+bit-identical MP4 (same sha256) at the same wall time, so graphs are
+correct but not yet a speed lever at this size. Peak 35241.9 MB
+header (34.42 GiB decode peak in the memory ledger; text encoder
+16.07 GiB FP8 resident). Load 74.4 s plus 71.4 s resident text load
+on the first request.
+
+Median-of-3 warm wall (submit to MP4): 768x480x121@24 = 3.336 s
+(3.348/3.336/3.303; text 0.223, denoise 1.826, video_decode 0.593,
+audio_decode 0.571, encode 0.104) against the Python 3.811 s;
+512x288x121@24 = 2.095 s against Python 1.776 s;
+384x288x81@16 = 1.789 s against Python 1.244 s. The small cells lose
+on fixed costs (audio_decode ~0.575 s, encode ~0.11 s, text ~0.22 s),
+not denoise (0.811 s / 0.522 s). Frame strips viewed coherent at all
+three geometries; audio present (voice-768 mean -19.4 dBFS).

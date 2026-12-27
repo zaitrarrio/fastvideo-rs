@@ -28,12 +28,32 @@ prompt_set = "scripts/gpu/prompts-eval.json (the five gate prompts)"
 note = "The winner cell from the fastvideo-ots Python receipts (768x480x121@24, 4 steps, 3.811 s wall, peak 32.3 GiB, NF4-resident text + CUDA graphs + NVENC in that stack): the target this variant contests, not a Rust measurement. No Rust gold run exists yet and the Rust text path is resident FP8, not NF4, so every number below stays a gap; the Python 3.811 s is never copied as a Rust latency."
 
 [latency]
+measures = "serve_job"
+p50_s = 3.336
+min_s = 3.303
+max_s = 3.348
+denoise_s = 1.826
+decode_s = 0.697
+load_s = 74.4
+peak_gib = 34.4
+note = "Median-of-3 warm serve jobs of the 768x480x121@24 cell (2026-12-27, fastvideo-ots voice/motion/impact prompts, seeds 42/43/44, text cache cleared per request): p50_s is submit to MP4 (text 0.223, denoise 1.826, video_decode 0.593, audio_decode 0.571, encode 0.104); decode_s is video_decode + encode. load_s excludes the 71.4 s resident FP8 text load on the first request. peak_gib is the decode peak from the memory ledger (header peak_memory_mb 35241.9)."
 
 [quality]
 
 [cost]
+usd_per_hr = 2.69
+usd_per_clip = 0.00249
 
 [last_validated]
+commit = "7e2ed95"
+date = "2026-12-27"
+
+[[source]]
+fields = ["latency.measures", "latency.p50_s", "latency.min_s", "latency.max_s", "latency.denoise_s", "latency.decode_s", "latency.load_s", "latency.peak_gib", "cost.usd_per_hr", "cost.usd_per_clip"]
+path = "docs/ports/ltx2.md"
+heading = "GPU pilot + re-benchmark (2026-12-27)"
+date = "2026-12-27"
+note = "RTX PRO 6000 Blackwell Server Edition EU-RO-1 SECURE at the 2026-12-27 catalog price $2.69/hr; usd_per_clip = usd_per_hr x latency.p50_s / 3600, derived."
 
 [[source]]
 fields = ["workload"]
@@ -41,34 +61,6 @@ path = "docs/ports/ltx2.md"
 heading = "Single-stage graph variant (ltx25-distill-graph-nvfp4, 2026-12-27)"
 date = "2026-12-27"
 note = "The variant recipe, its caps, the target cell and the gaps. Not a measurement source: no Rust run of this variant is recorded there."
-
-[[gap]]
-field = "latency.p50_s"
-why = "no gold run of this variant yet"
-
-[[gap]]
-field = "latency.min_s"
-why = "no gold run of this variant yet"
-
-[[gap]]
-field = "latency.max_s"
-why = "no gold run of this variant yet"
-
-[[gap]]
-field = "latency.denoise_s"
-why = "no gold run of this variant yet"
-
-[[gap]]
-field = "latency.decode_s"
-why = "no gold run of this variant yet"
-
-[[gap]]
-field = "latency.load_s"
-why = "no gold run of this variant yet"
-
-[[gap]]
-field = "latency.peak_gib"
-why = "no gold run of this variant yet; the Python peak (32.3 GiB) and the families/ltx2.toml min_vram_gib = 48 estimate are not Rust measurements"
 
 [[gap]]
 field = "latency.fps"
@@ -94,10 +86,3 @@ why = "no gold run of this variant yet"
 field = "quality.jitter_ratio"
 why = "no gold run of this variant yet"
 
-[[gap]]
-field = "cost.usd_per_hr"
-why = "no dated price copied; derived once a gold run measures latency"
-
-[[gap]]
-field = "cost.usd_per_clip"
-why = "derived from latency.p50_s, which has no gold run yet"
