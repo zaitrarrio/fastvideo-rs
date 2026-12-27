@@ -23,7 +23,9 @@ use fastvideo_protocol::{
     ApiError, AudioRole, GapId, JobMetrics, ResolvedEditOp, ResolvedJob, Task,
 };
 
-use super::caps::{load_profile, ltx_config, Ltx2Recipe, LtxA2v, LtxStage2, LtxVersion};
+use super::caps::{
+    load_profile, ltx_config, Ltx2Recipe, LtxA2v, LtxDitFormat, LtxSchedule, LtxStage2, LtxVersion,
+};
 use super::output::{api_err, bytes_mb, stages, wants_audio};
 use fastvideo_cudarc::Hooks;
 
@@ -211,6 +213,12 @@ impl Ltx2Model {
             // distilled LoRA (stage 2) per request: one device copy.
             lora_base_host: recipe.a2v == LtxA2v::Guided,
             in_place: recipe.in_place,
+            dit_format: match recipe.dit_format {
+                LtxDitFormat::Dense => fastvideo_cudarc::ltx2::DitFormat::Dense,
+                LtxDitFormat::ComfyNvfp4 => fastvideo_cudarc::ltx2::DitFormat::ComfyNvfp4,
+            },
+            text_fp8: recipe.text_fp8,
+            cuda_graphs: recipe.cuda_graphs,
         };
         obs("ltx2_pipeline");
         let pipe = Ltx2Pipeline::load(&paths, &cfg, &options)
@@ -255,6 +263,16 @@ impl Ltx2Model {
         req.seed = job.seed;
         req.mp4 = false;
         req.two_stage = self.recipe.two_stage;
+        req.distilled_schedule = match self.recipe.schedule {
+            LtxSchedule::DistilledSubset => fastvideo_cudarc::ltx2::DistilledSchedule::Subset,
+            LtxSchedule::DistilledGraph => fastvideo_cudarc::ltx2::DistilledSchedule::Graph,
+        };
+        // The recipe's stage-1 step count, distilled included: the
+        // graph variant's 4 (the existing distilled variants' 8 was
+        // previously the request default by coincidence).
+        if self.recipe.a2v != LtxA2v::Guided {
+            req.num_inference_steps = Some(self.recipe.stage1_steps as usize);
+        }
         if self.recipe.ots_preview {
             req.ots_preview = true;
             req.num_inference_steps = Some(4);

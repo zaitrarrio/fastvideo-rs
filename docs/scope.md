@@ -420,6 +420,7 @@ process: the first read is cached).
 | `FASTVIDEO_LTX2_AUDIO_VAE` | env | text: a file or directory | `audio_vae/` or `ltx-2.5-audio-vae-bf16.safetensors` | per load | LTX-2 | `weights` | Audio encoder file or directory. |
 | `FASTVIDEO_LTX2_DIT` | env | text: a path | `$FASTVIDEO_LTX2_WEIGHTS/transformer` | per generate | H3 | `weights` | Override the Spark refiner's DiT path. |
 | `FASTVIDEO_LTX2_FBCACHE` | env | text: `1` or `fbcache` (trimmed, any case) | `0` | per generate | LTX-2 | `step_output` | LTX-2.5 stage-1 first-block cache. |
+| `FASTVIDEO_LTX2_GRAPHS` | env | text: `0`/`off`/`false` or `1`/`on`/`true` (trimmed, any case; empty = the recipe); anything else is an error | the recipe's cuda_graphs | per load | LTX-2 | `denoise` | CUDA graphs of the graph-schedule denoise steps; `0` is the explicit eager opt-out. |
 | `FASTVIDEO_LTX2_HOST_ROPE` | env, then profile | flag | `0` | per call | LTX-2 | `debug` | Compute the LTX-2 RoPE tables on the host. |
 | `FASTVIDEO_LTX2_HQ` | env | text: `1`, `hq` or `official` (trimmed, any case) | `0` | per generate | LTX-2 | `canvas` | 2.3-base 15+3 HQ contract (`fv-gpucheck ltx2 gen --model-version 2.3 --hq` runs it on the dev DiT). |
 | `FASTVIDEO_LTX2_IC_LORA` | env | text: a file (empty = unset) | unset | per load | LTX-2 | `lora` | IC-LoRA file when the request names none. |

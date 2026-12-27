@@ -17,8 +17,10 @@ pub mod i2v_encode;
 pub mod keys;
 pub mod latent_upsampler;
 pub mod lora;
+pub mod nvfp4;
 pub mod pipeline;
 pub mod slim;
+pub mod step_graph;
 pub mod text;
 pub mod text_cache;
 pub mod transformer;
@@ -26,6 +28,9 @@ pub mod v2v;
 pub mod vae;
 pub mod vae_encoder;
 pub mod vocoder;
+
+pub use nvfp4::DitFormat;
+pub use pipeline::DistilledSchedule;
 
 #[cfg(test)]
 mod manifest_tests;

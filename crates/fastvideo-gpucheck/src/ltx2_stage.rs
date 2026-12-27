@@ -806,6 +806,7 @@ pub fn run(report: &mut Report, stage: &Stage) -> StageResult<()> {
                     // device copy of the DiT.
                     lora_base_host: *guided || *hq,
                     in_place: false,
+                    ..PipelineOptions::default()
                 },
                 &match prompts {
                     Some(file) => (crate::benchmark::load_prompts(file, *seed)?, true),
@@ -2170,6 +2171,7 @@ fn gen(
         reference: extras.reference.clone(),
         audio: extras.audio.clone(),
         edit: extras.edit.clone(),
+        distilled_schedule: Default::default(),
     };
     if let Some(a) = &extras.audio {
         report.set("audio_in", json!({"path": a.path.display().to_string()}));

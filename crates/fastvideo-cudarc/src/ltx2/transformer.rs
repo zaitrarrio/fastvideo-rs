@@ -37,6 +37,7 @@ use crate::rt::weights::{cuda_tensor_shaped, WeightMap};
 use super::attention::{Attention, AttentionDims, DeviceRope, FeedForward, VideoAttnKernel};
 use super::fuse;
 use super::keys::Keys;
+use super::nvfp4::{load_linear, resolve_key, DitFormat};
 use super::{msg, ones};
 
 /// `LTX2AdaLayerNormSingle`: sinusoid → MLP → (`embedded`, `rows` modulation
@@ -51,16 +52,17 @@ struct AdaLnSingle {
 }
 
 impl AdaLnSingle {
-    fn load(
+    fn load_with_format(
         map: &WeightMap,
         keys: &Keys,
         name: &str,
         dim: usize,
         rows: usize,
         sinusoid: usize,
+        format: DitFormat,
     ) -> Result<Self> {
         let lin = |suffix: &str, i: usize, o: usize| {
-            Linear::load(map, &keys.key(&format!("{name}.{suffix}")), i, o, true)
+            load_linear(map, keys, &format!("{name}.{suffix}"), i, o, true, format)
         };
         Ok(Self {
             linear_1: lin("emb.timestep_embedder.linear_1", sinusoid, dim)?,
@@ -109,16 +111,33 @@ struct CaptionProjection {
 }
 
 impl CaptionProjection {
-    fn load(map: &WeightMap, keys: &Keys, name: &str, caption: usize, dim: usize) -> Result<Self> {
+    fn load_with_format(
+        map: &WeightMap,
+        keys: &Keys,
+        name: &str,
+        caption: usize,
+        dim: usize,
+        format: DitFormat,
+    ) -> Result<Self> {
         Ok(Self {
-            linear_1: Linear::load(
+            linear_1: load_linear(
                 map,
-                &keys.key(&format!("{name}.linear_1")),
+                keys,
+                &format!("{name}.linear_1"),
                 caption,
                 dim,
                 true,
+                format,
             )?,
-            linear_2: Linear::load(map, &keys.key(&format!("{name}.linear_2")), dim, dim, true)?,
+            linear_2: load_linear(
+                map,
+                keys,
+                &format!("{name}.linear_2"),
+                dim,
+                dim,
+                true,
+                format,
+            )?,
         })
     }
 
@@ -414,6 +433,9 @@ fn relative_l1(cur: &CudaTensor, prev: &CudaTensor) -> Result<f64> {
 }
 
 /// The four rotary tables of one request geometry, on the device.
+/// Cloning shares the device buffers (the graph cache keeps the first
+/// request's tables alive for replay).
+#[derive(Clone)]
 pub struct Ropes {
     pub video: DeviceRope,
     pub audio: DeviceRope,
@@ -564,9 +586,13 @@ pub struct Ltx2Transformer {
     fbcache: Arc<Mutex<Option<LtxFbRuntime>>>,
     prune: Arc<Mutex<Option<LtxPruneRuntime>>>,
     stage1: Arc<Mutex<Option<LtxStage1Runtime>>>,
-    /// The last timestep's [`ForwardMods`], keyed by the timestep's bits and
-    /// whether the audio and the video streams were frozen.
-    mods: Mutex<Option<(u32, bool, bool, ForwardMods)>>,
+    /// [`ForwardMods`] by (timestep bits, audio frozen, video frozen).
+    /// A small map, not one slot: the graph variant pins every step's
+    /// modulations before capture ([`Self::pin_modulations`]), and a
+    /// captured forward must find its mods already computed — computing
+    /// them inside the capture would allocate buffers that outlive the
+    /// graph. Bounded by the distinct timesteps a pipeline runs.
+    mods: Mutex<std::collections::HashMap<(u32, bool, bool), ForwardMods>>,
     /// Audio-to-video: the audio stream is clean conditioning
     /// ([`Self::set_audio_frozen`]).
     audio_frozen: std::sync::atomic::AtomicBool,
@@ -786,16 +812,50 @@ impl OffloadBlock for Block {
     }
 }
 
+#[cfg(test)]
 fn load_keyframes_abs_pos(
     map: &WeightMap,
     keys: &Keys,
     cfg: &Ltx2TransformerConfig,
     dv: usize,
 ) -> Result<Option<CudaTensor>> {
+    load_keyframes_abs_pos_with(map, None, keys, cfg, dv, DitFormat::Dense)
+}
+
+/// [`load_keyframes_abs_pos`] with the comfy NVFP4 file's named fallback:
+/// that file omits `keyframes_abs_pos_embedding` (the Python recipe reads
+/// it from the bf16 transformer's folder), so `fallback` is that folder's
+/// map. Missing from both is an explicit error naming both sources.
+fn load_keyframes_abs_pos_with(
+    map: &WeightMap,
+    fallback: Option<&WeightMap>,
+    keys: &Keys,
+    cfg: &Ltx2TransformerConfig,
+    dv: usize,
+    format: DitFormat,
+) -> Result<Option<CudaTensor>> {
     if !cfg.use_keyframes_abs_pos_embedding {
         return Ok(None);
     }
-    let mut t = cuda_tensor_shaped(map, &keys.key("keyframes_abs_pos_embedding"), &[1, dv])?;
+    let name = "keyframes_abs_pos_embedding";
+    let mut t = match resolve_key(map, keys, name, format) {
+        Ok(key) => cuda_tensor_shaped(map, &key, &[1, dv])?,
+        Err(e) => match fallback {
+            Some(fb) => {
+                let key = resolve_key(fb, keys, name, DitFormat::Dense)?;
+                if !fb.has_tensor(&key) {
+                    return Err(msg(format!(
+                        "ltx2 nvfp4: {name} is in neither the NVFP4 file nor the bf16 transformer fallback ({key})"
+                    )));
+                }
+                crate::rt::log::info(format_args!(
+                    "ltx2 nvfp4: {name} from the bf16 transformer fallback"
+                ));
+                cuda_tensor_shaped(fb, &key, &[1, dv])?
+            }
+            None => return Err(e),
+        },
+    };
     t.pin_device()?;
     Ok(Some(t))
 }
@@ -804,7 +864,7 @@ impl Ltx2Transformer {
     /// Re-fuse attached LoRA linears at `s`. No disk, no DiT reload.
     pub fn set_lora_strength(&mut self, s: f32) -> Result<()> {
         // The AdaLN linears may carry the adapter: drop the cached modulations.
-        *self.mods.get_mut().expect("ltx2 mods") = None;
+        self.mods.get_mut().expect("ltx2 mods").clear();
         self.for_each_linear_mut(&mut |lin| {
             if lin.has_lora() {
                 lin.set_lora_strength(s)?;
@@ -866,6 +926,44 @@ impl Ltx2Transformer {
             cfg,
             &(0..cfg.num_layers).collect::<Vec<_>>(),
             residency,
+            DitFormat::Dense,
+            None,
+        )
+    }
+
+    /// [`Self::load_with_residency`] under a DiT format. The comfy NVFP4
+    /// single file is audited first (every linear classified, the split
+    /// logged), its quantized linears placed on NVFP4 tensor cores, and
+    /// `keyframes_abs_pos_embedding` taken from `fallback` (the bf16
+    /// transformer folder) when the file omits it. Resident only: a
+    /// streamed block ring cannot hold published-NVFP4 linears, and the
+    /// graph capture needs stable weight addresses.
+    pub fn load_with_format(
+        map: &WeightMap,
+        fallback: Option<&WeightMap>,
+        keys: &Keys,
+        cfg: &Ltx2TransformerConfig,
+        residency: Residency,
+        format: DitFormat,
+    ) -> Result<Self> {
+        if format.is_comfy_nvfp4() {
+            if residency.is_streamed() {
+                return Err(msg(
+                    "ltx2 nvfp4: the comfy NVFP4 DiT loads resident only (dit offload 'resident'); streamed blocks cannot hold published-NVFP4 linears",
+                ));
+            }
+            super::nvfp4::require_tensor_cores()?;
+            let audit = super::nvfp4::audit(map, cfg)?;
+            crate::rt::log::info(format_args!("{}", audit.describe()));
+        }
+        Self::load_blocks_with(
+            map,
+            keys,
+            cfg,
+            &(0..cfg.num_layers).collect::<Vec<_>>(),
+            residency,
+            format,
+            fallback,
         )
     }
 
@@ -880,7 +978,15 @@ impl Ltx2Transformer {
         cfg: &Ltx2TransformerConfig,
         which: &[usize],
     ) -> Result<Self> {
-        Self::load_blocks_with(map, keys, cfg, which, Residency::Resident)
+        Self::load_blocks_with(
+            map,
+            keys,
+            cfg,
+            which,
+            Residency::Resident,
+            DitFormat::Dense,
+            None,
+        )
     }
 
     fn load_blocks_with(
@@ -889,6 +995,8 @@ impl Ltx2Transformer {
         cfg: &Ltx2TransformerConfig,
         which: &[usize],
         residency: Residency,
+        format: DitFormat,
+        fallback: Option<&WeightMap>,
     ) -> Result<Self> {
         // FASTVIDEO_NVFP4 on LTX-2 is sol-engine's video-FFN scope only.
         crate::rt::nvfp4::enter_ltx_video_ffn_scope();
@@ -946,7 +1054,15 @@ impl Ltx2Transformer {
             }
             let p = format!("transformer_blocks.{i}");
             let attn = |name: &str, dims: AttentionDims, gated: bool| {
-                Attention::load(map, keys, &format!("{p}.{name}"), dims, eps, gated)
+                Attention::load_with_format(
+                    map,
+                    keys,
+                    &format!("{p}.{name}"),
+                    dims,
+                    eps,
+                    gated,
+                    format,
+                )
             };
             let video_gated = cfg.gated_attn;
             let audio_gated = cfg.audio_gated_attn;
@@ -954,31 +1070,48 @@ impl Ltx2Transformer {
                 video: StreamBlock {
                     attn1: attn("attn1", video_dims, video_gated)?,
                     attn2: attn("attn2", video_dims, video_gated)?,
-                    ff: FeedForward::load_scoped(
+                    ff: FeedForward::load_scoped_with_format(
                         map,
                         keys,
                         &format!("{p}.ff"),
                         dv,
                         cfg.ff_inner_dim(),
                         cfg.ff_bias,
-                        crate::rt::nvfp4::ltx_video_ffn_rule(),
+                        // The comfy file is already quantized; the
+                        // quantize-at-load rule is the dense DiT's.
+                        if format.is_comfy_nvfp4() {
+                            None
+                        } else {
+                            crate::rt::nvfp4::ltx_video_ffn_rule()
+                        },
+                        format,
                     )?,
                     scale_shift_table: table(
                         map,
-                        &keys.key(&format!("{p}.scale_shift_table")),
+                        &resolve_key(map, keys, &format!("{p}.scale_shift_table"), format)?,
                         video_mod_rows,
                         dv,
                     )?,
                     cross_table: table(
                         map,
-                        &keys.key(&format!("{p}.video_a2v_cross_attn_scale_shift_table")),
+                        &resolve_key(
+                            map,
+                            keys,
+                            &format!("{p}.video_a2v_cross_attn_scale_shift_table"),
+                            format,
+                        )?,
                         5,
                         dv,
                     )?,
                     prompt_table: if prompt_mod {
                         Some(table(
                             map,
-                            &keys.key(&format!("{p}.prompt_scale_shift_table")),
+                            &resolve_key(
+                                map,
+                                keys,
+                                &format!("{p}.prompt_scale_shift_table"),
+                                format,
+                            )?,
                             2,
                             dv,
                         )?)
@@ -990,30 +1123,41 @@ impl Ltx2Transformer {
                 audio: StreamBlock {
                     attn1: attn("audio_attn1", audio_dims, audio_gated)?,
                     attn2: attn("audio_attn2", audio_dims, audio_gated)?,
-                    ff: FeedForward::load(
+                    ff: FeedForward::load_with_format(
                         map,
                         keys,
                         &format!("{p}.audio_ff"),
                         da,
                         cfg.audio_ff_inner_dim(),
                         cfg.audio_ff_bias,
+                        format,
                     )?,
                     scale_shift_table: table(
                         map,
-                        &keys.key(&format!("{p}.audio_scale_shift_table")),
+                        &resolve_key(map, keys, &format!("{p}.audio_scale_shift_table"), format)?,
                         audio_mod_rows,
                         da,
                     )?,
                     cross_table: table(
                         map,
-                        &keys.key(&format!("{p}.audio_a2v_cross_attn_scale_shift_table")),
+                        &resolve_key(
+                            map,
+                            keys,
+                            &format!("{p}.audio_a2v_cross_attn_scale_shift_table"),
+                            format,
+                        )?,
                         5,
                         da,
                     )?,
                     prompt_table: if prompt_mod {
                         Some(table(
                             map,
-                            &keys.key(&format!("{p}.audio_prompt_scale_shift_table")),
+                            &resolve_key(
+                                map,
+                                keys,
+                                &format!("{p}.audio_prompt_scale_shift_table"),
+                                format,
+                            )?,
                             2,
                             da,
                         )?)
@@ -1036,13 +1180,13 @@ impl Ltx2Transformer {
             }
         }
         let ada = |name: &str, dim: usize, rows: usize| {
-            AdaLnSingle::load(map, keys, name, dim, rows, cfg.timestep_proj_dim)
+            AdaLnSingle::load_with_format(map, keys, name, dim, rows, cfg.timestep_proj_dim, format)
         };
         let caption =
             |name: &str, caption: usize, dim: usize| -> Result<Option<CaptionProjection>> {
                 if cfg.use_prompt_embeddings {
-                    Ok(Some(CaptionProjection::load(
-                        map, keys, name, caption, dim,
+                    Ok(Some(CaptionProjection::load_with_format(
+                        map, keys, name, caption, dim, format,
                     )?))
                 } else {
                     Ok(None)
@@ -1055,16 +1199,18 @@ impl Ltx2Transformer {
                 Ok(None)
             }
         };
-        let keyframes = load_keyframes_abs_pos(map, keys, cfg, dv)?;
+        let keyframes = load_keyframes_abs_pos_with(map, fallback, keys, cfg, dv, format)?;
         crate::rt::log::info(format_args!("{}", blocks.describe()));
         Ok(Self {
-            proj_in: Linear::load(map, &keys.key("proj_in"), cfg.in_channels, dv, true)?,
-            audio_proj_in: Linear::load(
+            proj_in: load_linear(map, keys, "proj_in", cfg.in_channels, dv, true, format)?,
+            audio_proj_in: load_linear(
                 map,
-                &keys.key("audio_proj_in"),
+                keys,
+                "audio_proj_in",
                 cfg.audio_in_channels,
                 da,
                 true,
+                format,
             )?,
             caption_projection: caption("caption_projection", cfg.caption_channels, dv)?,
             audio_caption_projection: caption(
@@ -1080,15 +1226,27 @@ impl Ltx2Transformer {
             cross_audio_scale_shift: ada("av_cross_attn_audio_scale_shift", da, 4)?,
             cross_video_gate: ada("av_cross_attn_video_a2v_gate", dv, 1)?,
             cross_audio_gate: ada("av_cross_attn_audio_v2a_gate", da, 1)?,
-            scale_shift_table: table(map, &keys.key("scale_shift_table"), 2, dv)?,
-            audio_scale_shift_table: table(map, &keys.key("audio_scale_shift_table"), 2, da)?,
-            proj_out: Linear::load(map, &keys.key("proj_out"), dv, cfg.out_channels, true)?,
-            audio_proj_out: Linear::load(
+            scale_shift_table: table(
                 map,
-                &keys.key("audio_proj_out"),
+                &resolve_key(map, keys, "scale_shift_table", format)?,
+                2,
+                dv,
+            )?,
+            audio_scale_shift_table: table(
+                map,
+                &resolve_key(map, keys, "audio_scale_shift_table", format)?,
+                2,
+                da,
+            )?,
+            proj_out: load_linear(map, keys, "proj_out", dv, cfg.out_channels, true, format)?,
+            audio_proj_out: load_linear(
+                map,
+                keys,
+                "audio_proj_out",
                 da,
                 cfg.audio_out_channels,
                 true,
+                format,
             )?,
             keyframes_abs_pos_embedding: keyframes,
             blocks,
@@ -1097,7 +1255,7 @@ impl Ltx2Transformer {
             fbcache: Default::default(),
             prune: Default::default(),
             stage1: Default::default(),
-            mods: Mutex::new(None),
+            mods: Mutex::new(std::collections::HashMap::new()),
             audio_frozen: std::sync::atomic::AtomicBool::new(false),
             perturbation: Mutex::new(Ltx2Perturbation::default()),
             kernel_fusion: None,
@@ -1531,10 +1689,13 @@ impl Ltx2Transformer {
         let key = timestep.to_bits();
         let frozen = self.audio_frozen();
         let vfrozen = self.video_frozen();
-        if let Some((k, f, vf, m)) = self.mods.lock().expect("ltx2 mods").as_ref() {
-            if *k == key && *f == frozen && *vf == vfrozen {
-                return Ok(m.clone());
-            }
+        if let Some(m) = self
+            .mods
+            .lock()
+            .expect("ltx2 mods")
+            .get(&(key, frozen, vfrozen))
+        {
+            return Ok(m.clone());
         }
         // The a↔v gate embedders see the timestep rescaled by
         // cross_attn_timestep_scale_multiplier / timestep_scale_multiplier (= 1).
@@ -1590,8 +1751,63 @@ impl Ltx2Transformer {
             v_embedded,
             a_embedded,
         };
-        *self.mods.lock().expect("ltx2 mods") = Some((key, frozen, vfrozen, mods.clone()));
+        self.mods
+            .lock()
+            .expect("ltx2 mods")
+            .insert((key, frozen, vfrozen), mods.clone());
         Ok(mods)
+    }
+
+    /// Compute (and keep) the modulations of every timestep in
+    /// `timesteps`, outside any CUDA graph capture: a captured forward
+    /// then only reads them. See the `mods` field.
+    pub fn pin_modulations(&self, timesteps: &[f32]) -> Result<()> {
+        for &t in timesteps {
+            self.modulations(t)?;
+        }
+        Ok(())
+    }
+
+    /// Why a CUDA graph capture of [`Self::forward`] would not replay
+    /// faithfully right now, or `None` when it would: streamed blocks
+    /// (ring copies, cloned skeletons), the step caches (FBCache,
+    /// prune, stage-1 reuse — host state and host reads inside the
+    /// forward), per-token conditioning segments, frozen streams and
+    /// guided perturbations. The graph denoise refuses with this
+    /// reason rather than capturing a different computation.
+    pub fn graph_capture_blocker(&self) -> Option<String> {
+        if self.residency().is_streamed() {
+            return Some("the DiT blocks are streamed (resident only)".into());
+        }
+        if self.fbcache.lock().expect("ltx2 fbcache").is_some() {
+            return Some("FBCache is armed".into());
+        }
+        if self.prune.lock().expect("ltx2 prune").is_some() {
+            return Some("the midpoint prune is armed".into());
+        }
+        if self.stage1.lock().expect("ltx2 stage1").is_some() {
+            return Some("stage-1 velocity reuse is armed".into());
+        }
+        if self
+            .video_segments
+            .lock()
+            .expect("ltx2 video segments")
+            .is_some()
+            || self
+                .audio_segments
+                .lock()
+                .expect("ltx2 audio segments")
+                .is_some()
+        {
+            return Some("per-token conditioning segments are set".into());
+        }
+        if self.audio_frozen() || self.video_frozen() {
+            return Some("a stream is frozen (a2v / retake)".into());
+        }
+        if !self.perturbation().is_none() {
+            return Some("a guided perturbation is set".into());
+        }
+        None
     }
 
     /// Where the blocks live for this run.

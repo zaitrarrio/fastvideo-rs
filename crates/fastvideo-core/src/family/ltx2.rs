@@ -277,6 +277,7 @@ fn run(
             audio: None,
             images: Vec::new(),
             edit: None,
+            distilled_schedule: Default::default(),
         };
         request.validate().map_err(msg)?;
         let pipeline_options = PipelineOptions {

@@ -409,6 +409,8 @@ mod rows {
             "Override the Spark refiner's DiT path."),
         row("FASTVIDEO_LTX2_FBCACHE", Env, Text, "`1` or `fbcache` (trimmed, any case)", Value("0"), Ltx2, "step_output", Request,
             "LTX-2.5 stage-1 first-block cache."),
+        row("FASTVIDEO_LTX2_GRAPHS", Env, Text, "`0`/`off`/`false` or `1`/`on`/`true` (trimmed, any case; empty = the recipe); anything else is an error", Computed("the recipe's cuda_graphs"), Ltx2, "denoise", Load,
+            "CUDA graphs of the graph-schedule denoise steps; `0` is the explicit eager opt-out."),
         row("FASTVIDEO_LTX2_HOST_ROPE", Layered, Flag, "", Value("0"), Ltx2, "debug", Call,
             "Compute the LTX-2 RoPE tables on the host."),
         row("FASTVIDEO_LTX2_HQ", Env, Text, "`1`, `hq` or `official` (trimmed, any case)", Value("0"), Ltx2, "canvas", Request,

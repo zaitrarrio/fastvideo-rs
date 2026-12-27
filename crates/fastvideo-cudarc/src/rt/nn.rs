@@ -1118,6 +1118,34 @@ impl Linear {
         })
     }
 
+    /// [`Self::from_nvfp4`] with the checkpoint's bias beside it (the LTX
+    /// comfy NVFP4 file keeps attention / audio-FFN biases in bf16 next to
+    /// the quantized weights). The bias runs in the quantized epilogue
+    /// ([`Self::quant_epilogue`]), so it must be device-resident; a host
+    /// bias is refused rather than silently dropped or copied per call.
+    #[cfg(feature = "cuda")]
+    pub fn from_nvfp4_with_bias(
+        stack: super::nvfp4_linear::Nvfp4Stack,
+        bias: Option<CudaTensor>,
+    ) -> Result<Self> {
+        let mut l = Self::from_nvfp4(stack)?;
+        if let Some(b) = &bias {
+            if b.shape != [l.out_dim] {
+                return Err(msg(format!(
+                    "nvfp4 linear bias {:?}, expected [{}]",
+                    b.shape, l.out_dim
+                )));
+            }
+            if b.dev()?.is_none() {
+                return Err(msg(
+                    "nvfp4 linear bias is not device-resident (pin it at load)",
+                ));
+            }
+        }
+        l.bias = bias;
+        Ok(l)
+    }
+
     /// The published NVFP4 weight, when this linear runs one.
     #[cfg(feature = "cuda")]
     pub fn nvfp4_stack(&self) -> Option<&super::nvfp4_linear::Nvfp4Stack> {

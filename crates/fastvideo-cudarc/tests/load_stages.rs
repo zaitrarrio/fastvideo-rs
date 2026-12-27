@@ -30,7 +30,7 @@ use fastvideo_cudarc::h3::pipeline::{
     H3LoadPlan, H3PipelineOptions, I2vEncoderChoice, TextEncoderChoice,
 };
 use fastvideo_cudarc::ltx2::pipeline::{
-    Ltx2LoadPlan, Ltx2Paths, LtxOffload, PipelineOptions, TextResidency,
+    DitFormat, Ltx2LoadPlan, Ltx2Paths, LtxOffload, PipelineOptions, TextResidency,
 };
 use fastvideo_cudarc::rt::load_stages::DeviceFacts;
 use fastvideo_models::settings::{Settings, Snapshot};
@@ -666,6 +666,21 @@ fn ltx2_plans_are_the_golden_decisions() {
             },
             env: &[],
             facts: rtx_pro_6000(),
+        },
+        LtxCase {
+            // The graph variant on a card the two-stage plan would
+            // stream on: the comfy NVFP4 DiT is resident regardless
+            // (graphs off here: a non-cuda build refuses them).
+            name: "ltx25-distill-graph-nvfp4 single-stage on a 32 GiB card",
+            dev: false,
+            options: PipelineOptions {
+                text_residency: TextResidency::Resident,
+                dit_format: DitFormat::ComfyNvfp4,
+                text_fp8: true,
+                ..Default::default()
+            },
+            env: &[],
+            facts: card_32g(),
         },
         LtxCase {
             name: "ltx25-distill on the CPU",

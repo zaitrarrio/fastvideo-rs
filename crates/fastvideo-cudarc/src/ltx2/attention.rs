@@ -25,6 +25,7 @@ use crate::rt::tensor::{CudaTensor, Result};
 use crate::rt::weights::{cuda_tensor_shaped, WeightMap};
 
 use super::keys::Keys;
+use super::nvfp4::{load_linear, DitFormat};
 use super::{msg, pinned};
 
 /// A [`SplitRope`] on the device, in `rope_half`'s layout: `[H·S, D]` cos and
@@ -220,13 +221,38 @@ impl Attention {
         eps: f32,
         gated: bool,
     ) -> Result<Self> {
+        Self::load_with_format(map, keys, prefix, dims, eps, gated, DitFormat::Dense)
+    }
+
+    /// [`Self::load`] under a DiT format: the comfy NVFP4 single file's
+    /// projections classify per linear ([`load_linear`]); the q/k norms
+    /// stay bf16 in the file under either spelling.
+    pub fn load_with_format(
+        map: &WeightMap,
+        keys: &Keys,
+        prefix: &str,
+        dims: AttentionDims,
+        eps: f32,
+        gated: bool,
+        format: DitFormat,
+    ) -> Result<Self> {
         let inner = dims.inner();
         let lin = |name: &str, i: usize, o: usize| {
-            Linear::load(map, &keys.key(&format!("{prefix}.{name}")), i, o, true)
+            load_linear(map, keys, &format!("{prefix}.{name}"), i, o, true, format)
         };
         let norm = |name: &str| -> Result<CudaTensor> {
-            let mut w =
-                cuda_tensor_shaped(map, &keys.key(&format!("{prefix}.{name}.weight")), &[inner])?;
+            let key = if format.is_comfy_nvfp4() {
+                let diffusers = format!("{prefix}.{name}.weight");
+                super::nvfp4::candidate_prefixes(&diffusers)
+                    .into_iter()
+                    .find(|c| map.has_tensor(c))
+                    .ok_or_else(|| {
+                        msg(format!("ltx2 nvfp4: {diffusers} is not in the checkpoint"))
+                    })?
+            } else {
+                keys.key(&format!("{prefix}.{name}.weight"))
+            };
+            let mut w = cuda_tensor_shaped(map, &key, &[inner])?;
             w.pin_device()?;
             Ok(w)
         };
@@ -544,6 +570,19 @@ impl FeedForward {
         Self::load_scoped(map, keys, prefix, dim, inner, has_bias, None)
     }
 
+    /// [`Self::load`] under a DiT format ([`Self::load_scoped_with_format`]).
+    pub fn load_with_format(
+        map: &WeightMap,
+        keys: &Keys,
+        prefix: &str,
+        dim: usize,
+        inner: usize,
+        has_bias: bool,
+        format: DitFormat,
+    ) -> Result<Self> {
+        Self::load_scoped_with_format(map, keys, prefix, dim, inner, has_bias, None, format)
+    }
+
     /// [`Self::load`], with `nvfp4` the rule for NVFP4 W4A4 on both
     /// projections (the LTX video FFN under `FASTVIDEO_NVFP4`).
     pub fn load_scoped(
@@ -555,21 +594,57 @@ impl FeedForward {
         has_bias: bool,
         nvfp4: Option<fastvideo_models::nvfp4::ScaleRule>,
     ) -> Result<Self> {
-        #[allow(unused_mut)]
-        let mut up = Linear::load(
+        Self::load_scoped_with_format(
             map,
-            &keys.key(&format!("{prefix}.net.0.proj")),
+            keys,
+            prefix,
             dim,
             inner,
             has_bias,
+            nvfp4,
+            DitFormat::Dense,
+        )
+    }
+
+    /// [`Self::load_scoped`] under a DiT format. The comfy NVFP4 file's
+    /// projections are already quantized ([`load_linear`]), so the
+    /// quantize-from-bf16 rule must be `None` there — asking for both
+    /// is an explicit error, not a double quantization.
+    #[allow(clippy::too_many_arguments)]
+    pub fn load_scoped_with_format(
+        map: &WeightMap,
+        keys: &Keys,
+        prefix: &str,
+        dim: usize,
+        inner: usize,
+        has_bias: bool,
+        nvfp4: Option<fastvideo_models::nvfp4::ScaleRule>,
+        format: DitFormat,
+    ) -> Result<Self> {
+        if format.is_comfy_nvfp4() && nvfp4.is_some() {
+            return Err(msg(
+                "ltx2 nvfp4: the comfy NVFP4 DiT is already quantized; the video-FFN quantize-at-load rule (FASTVIDEO_NVFP4) does not apply to it",
+            ));
+        }
+        #[allow(unused_mut)]
+        let mut up = load_linear(
+            map,
+            keys,
+            &format!("{prefix}.net.0.proj"),
+            dim,
+            inner,
+            has_bias,
+            format,
         )?;
         #[allow(unused_mut)]
-        let mut down = Linear::load(
+        let mut down = load_linear(
             map,
-            &keys.key(&format!("{prefix}.net.2")),
+            keys,
+            &format!("{prefix}.net.2"),
             inner,
             dim,
             has_bias,
+            format,
         )?;
         #[cfg(feature = "cuda")]
         let nvfp4 = match nvfp4 {

@@ -57,6 +57,7 @@ use super::diffusion_decoder::DiffusionDecoder;
 use super::i2v_encode::{ConditioningImage, ReferenceTokens, StageConditioning};
 use super::keys::Keys;
 use super::latent_upsampler::LatentUpsampler;
+pub use super::nvfp4::DitFormat;
 use super::text::{HiddenStack, PaddedPrompt, TextConnectors};
 use super::text_cache::{
     cache_key, weights_identity, CachedContexts, EncodeSettings, TextCache, TextMode, WeightsRead,
@@ -195,10 +196,36 @@ pub struct Ltx2Request {
     /// output carries the input waveform instead of a vocoded one. See
     /// [`super::a2v`].
     pub audio: Option<DrivingAudio>,
+    /// Which distilled sigma subset a single stage runs
+    /// ([`DistilledSchedule`]). Two-stage stage 1 always uses the
+    /// FastVideo subset; the graph schedule is single-stage only.
+    pub distilled_schedule: DistilledSchedule,
     /// Retake / extend of a source video (`ltx_pipelines/retake.py`,
     /// LTX-Desktop's extend): one stage at the source size, the kept tokens
     /// pinned. See [`super::v2v`].
     pub edit: Option<super::v2v::VideoEdit>,
+}
+
+/// The distilled sigma subset of a single-stage run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DistilledSchedule {
+    /// FastVideo's gap-minimizing subset
+    /// ([`Ltx2Schedule::distilled_subset`]), the ancestral sampler on
+    /// LTX-2.5. Every existing variant.
+    #[default]
+    Subset,
+    /// The Python graph recipe's endpoint subset
+    /// ([`Ltx2Schedule::distilled_graph_subset`]: 4 steps are indices
+    /// `[0, 2, 5, 7]`), deterministic Euler on a bf16 state — what the
+    /// diffusers pipeline of `ltx25-distill-graph-nvfp4` runs. Not the
+    /// ancestral sampler.
+    Graph,
+}
+
+impl DistilledSchedule {
+    pub fn is_graph(self) -> bool {
+        self == Self::Graph
+    }
 }
 
 /// One IC-LoRA reference: a still (the Ingredients LoRA's reference sheet)
@@ -288,6 +315,7 @@ impl Ltx2Request {
             reference: None,
             audio: None,
             edit: None,
+            distilled_schedule: DistilledSchedule::Subset,
         }
     }
 
@@ -369,6 +397,39 @@ impl Ltx2Request {
             }
             if !r.lora_strength.is_finite() {
                 return Err(err("ltx2 reference LoRA strength must be finite"));
+            }
+        }
+        if self.distilled_schedule.is_graph() {
+            // The graph recipe is one unguided stage of text-to-video:
+            // no second stage, no conditioning rows, no frozen stream.
+            // Anything else is a different (unported) cell, refused by
+            // name rather than silently run on another schedule.
+            if self.two_stage {
+                return Err(err(
+                    "ltx2 graph schedule is single-stage (two_stage = false)",
+                ));
+            }
+            if self.sol_stage2 || self.pisa_stage2 {
+                return Err(err("ltx2 graph schedule has no stage-2 route"));
+            }
+            if !self.conditioning_images().is_empty()
+                || self.reference.is_some()
+                || self.audio.is_some()
+                || self.edit.is_some()
+                || self.diff_vae
+            {
+                return Err(err(
+                    "ltx2 graph schedule serves text-to-video only (no keyframes, reference, driving audio, edit or diffusion VAE)",
+                ));
+            }
+            if self.guidance_scale != 1.0 || self.audio_guidance_scale != 1.0 {
+                return Err(err("ltx2 graph schedule is unguided (guidance scales 1)"));
+            }
+            let steps = self.stage1_steps();
+            if !(1..=8).contains(&steps) {
+                return Err(err(format!(
+                    "ltx2 graph schedule supports 1-8 steps, got {steps}"
+                )));
             }
         }
         if self.sol_stage2 || self.pisa_stage2 {
@@ -2261,6 +2322,40 @@ pub fn open_distilled(path: &Path, component: &str) -> Result<WeightMap> {
     )))
 }
 
+/// The DiT's map: the dense component, or the comfy NVFP4 single file
+/// (never the whole `ltx25-nvfp4` tree — it also holds a VAE).
+pub fn open_dit_map(path: &Path, format: DitFormat) -> Result<WeightMap> {
+    match format {
+        DitFormat::Dense => open_distilled(path, "transformer"),
+        DitFormat::ComfyNvfp4 => Ok(super::nvfp4::open_map(path)?),
+    }
+}
+
+/// The bf16 bundle's transformer folder, for the one tensor the comfy
+/// NVFP4 file omits (`keyframes_abs_pos_embedding`, as in the Python
+/// loader). `None` for a dense DiT or a bundle without the folder; the
+/// transformer load then refuses by name if the tensor is needed.
+pub fn dit_fallback_map(weights: &Path, format: DitFormat) -> Option<WeightMap> {
+    if !format.is_comfy_nvfp4() {
+        return None;
+    }
+    let dir = weights.join("transformer");
+    if dir.is_dir() {
+        match WeightMap::open(&dir) {
+            Ok(map) => Some(map),
+            Err(e) => {
+                crate::rt::log::info(format_args!(
+                    "ltx2 nvfp4: bf16 fallback {} unreadable ({e}); keyframes_abs_pos_embedding must be in the NVFP4 file",
+                    dir.display()
+                ));
+                None
+            }
+        }
+    } else {
+        None
+    }
+}
+
 /// Whether the conditioning cache answered (`off`, `hit`, `miss`; the shared
 /// [`crate::rt::prompt_cache::Outcome`]).
 pub use super::text_cache::CacheOutcome;
@@ -2431,8 +2526,10 @@ impl TextEncoder {
             booking: crate::rt::ledger::Booking::default(),
             identity: None,
             gemma_tree: None,
-            fp8: fastvideo_models::settings::env_var("FASTVIDEO_LTX2_TEXT_FP8")
-                .is_ok_and(|v| v.trim() == "1"),
+            // The recipe's `text_fp8`, or the environment's opt-in.
+            fp8: options.text_fp8
+                || fastvideo_models::settings::env_var("FASTVIDEO_LTX2_TEXT_FP8")
+                    .is_ok_and(|v| v.trim() == "1"),
             warm: None,
         }
     }
@@ -2929,6 +3026,27 @@ pub struct PipelineOptions {
     /// refuse it rather than fall back. Off: the allocating updates,
     /// byte for byte as before.
     pub in_place: bool,
+    /// How the DiT checkpoint is read ([`DitFormat`]): dense bf16, or
+    /// the comfyicu NVFP4 single file (`ltx25-distill-graph-nvfp4`,
+    /// `dit` = the `ltx25-nvfp4` tree or the file; `weights` stays the
+    /// bf16 bundle for text, connectors, VAEs and the keyframe
+    /// embedding fallback). Comfy NVFP4 loads resident only and
+    /// refuses an IC-LoRA / distilled-LoRA fuse.
+    pub dit_format: DitFormat,
+    /// Gemma resident with weight-only FP8 rows (the
+    /// `FASTVIDEO_LTX2_TEXT_FP8=1` route, as a recipe choice instead
+    /// of an environment variable). Needs resident text: streamed
+    /// residency with it is refused at load. This is the graph
+    /// variant's stand-in for the Python recipe's NF4 Gemma — NF4
+    /// weight-only Gemma is not implemented (named gap, not a stub).
+    pub text_fp8: bool,
+    /// Capture each denoise step of a graph-schedule request as a CUDA
+    /// graph and replay it for the same shape
+    /// ([`super::step_graph`]). `FASTVIDEO_LTX2_GRAPHS=0` is the
+    /// explicit opt-out (eager Euler, logged); `=1` enables it where
+    /// the recipe did not. A capture failure is an error naming the
+    /// opt-out, never a silent eager fallback.
+    pub cuda_graphs: bool,
 }
 
 /// [`PipelineOptions::ic_lora`], else `FASTVIDEO_LTX2_IC_LORA`.
@@ -2951,6 +3069,31 @@ fn resolve_tae(explicit: Option<&Path>, settings: &dyn Source) -> Option<PathBuf
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
     })
+}
+
+/// [`PipelineOptions::cuda_graphs`] under `FASTVIDEO_LTX2_GRAPHS`
+/// (`0` = explicit opt-out, `1` = enable; anything else is refused).
+pub fn resolve_cuda_graphs(options: &PipelineOptions, settings: &dyn Source) -> Result<bool> {
+    match settings
+        .env_var("FASTVIDEO_LTX2_GRAPHS")
+        .ok()
+        .as_deref()
+        .map(str::trim)
+    {
+        None | Some("") => Ok(options.cuda_graphs),
+        Some("0" | "off" | "false") => {
+            if options.cuda_graphs {
+                crate::rt::log::info(format_args!(
+                    "ltx2 graphs: FASTVIDEO_LTX2_GRAPHS=0 opt-out; graph-schedule steps run eager"
+                ));
+            }
+            Ok(false)
+        }
+        Some("1" | "on" | "true") => Ok(true),
+        Some(other) => Err(err(format!(
+            "FASTVIDEO_LTX2_GRAPHS={other}: expected 0 or 1"
+        ))),
+    }
 }
 
 /// What [`Ltx2Pipeline::generate`] can reproduce. LTX-2.5 generates through
@@ -3079,19 +3222,28 @@ fn release_dit_for_decode(model: &mut Option<Ltx2Transformer>, loaded_strength: 
 /// weights are the base, the base is kept for later re-fuses) when `ic` is set.
 fn load_transformer_ic(
     map: &WeightMap,
+    fallback: Option<&WeightMap>,
     cfg: &Ltx2Config,
     residency: Residency,
     ic: Option<&Path>,
+    format: DitFormat,
 ) -> Result<Ltx2Transformer> {
     let keys = Keys::transformer(Keys::detect(map));
     let Some(path) = ic else {
-        return Ok(Ltx2Transformer::load_with_residency(
+        return Ok(Ltx2Transformer::load_with_format(
             map,
+            fallback,
             &keys,
             &cfg.transformer,
             residency,
+            format,
         )?);
     };
+    if format.is_comfy_nvfp4() {
+        return Err(err(
+            "ltx2 nvfp4: the comfy NVFP4 DiT takes no IC-LoRA (reference-to-video is the dense two-stage variant)",
+        ));
+    }
     let guard = super::lora::install(path, 0.0)?;
     let model = Ltx2Transformer::load_with_residency(map, &keys, &cfg.transformer, residency)?;
     let hits = super::lora::hits();
@@ -3149,6 +3301,14 @@ pub struct Ltx2Pipeline {
     lora_base_host: bool,
     /// [`PipelineOptions::in_place`].
     in_place: bool,
+    /// [`PipelineOptions::dit_format`], resolved.
+    dit_format: DitFormat,
+    /// [`PipelineOptions::cuda_graphs`], resolved against the
+    /// environment at load ([`resolve_cuda_graphs`]).
+    cuda_graphs: bool,
+    /// The step-graph cache, built on the first graph-schedule request.
+    #[cfg(feature = "cuda")]
+    graphs: Option<super::step_graph::LtxGraphs>,
 }
 
 impl Ltx2Pipeline {
@@ -3283,23 +3443,25 @@ impl Ltx2Pipeline {
         let map = match warm {
             Some(m) => m,
             None => {
-                let m = open_distilled(&self.dit, "transformer")?;
+                let m = open_dit_map(&self.dit, self.dit_format)?;
                 m.prefetch_all();
                 m
             }
         };
         let keys = Keys::transformer(Keys::detect(&map));
         if self.lora.is_none() {
-            if let Some((ic, _)) = &self.ic_lora {
-                let model = load_transformer_ic(&map, &self.cfg, self.residency, Some(ic))?;
-                sync()?;
-                crate::rt::weights::log_load_io(
-                    "ltx2 dit",
-                    &io_base,
-                    timer.elapsed().as_secs_f64(),
-                );
-                return Ok(model);
-            }
+            let fallback = dit_fallback_map(&self.weights, self.dit_format);
+            let model = load_transformer_ic(
+                &map,
+                fallback.as_ref(),
+                &self.cfg,
+                self.residency,
+                self.ic_lora.as_ref().map(|(ic, _)| ic.as_path()),
+                self.dit_format,
+            )?;
+            sync()?;
+            crate::rt::weights::log_load_io("ltx2 dit", &io_base, timer.elapsed().as_secs_f64());
+            return Ok(model);
         }
         let model = if let Some(path) = self.lora.clone() {
             // Strength 0 so `apply_bf16` is a no-op and `attach_linear` snapshots
@@ -3673,6 +3835,30 @@ impl Ltx2Pipeline {
         hooks: Hooks<'_>,
     ) -> Result<Ltx2Output> {
         req.validate()?;
+        let graph_schedule = req.distilled_schedule.is_graph();
+        if graph_schedule {
+            if self.cfg.version != Ltx2ModelVersion::V25 || self.cfg.scheduler.use_dynamic_shifting
+            {
+                return Err(err(
+                    "ltx2 graph schedule runs on the LTX-2.5 distilled checkpoint only",
+                ));
+            }
+            if self.in_place {
+                return Err(err(
+                    "ltx2 graph schedule does not combine with in-place latent updates",
+                ));
+            }
+        }
+        if self.cuda_graphs && !graph_schedule {
+            return Err(err(
+                "ltx2 graphs: CUDA graphs capture the graph schedule only (schedule = distilled_graph); FASTVIDEO_LTX2_GRAPHS=0 disables them",
+            ));
+        }
+        if self.cuda_graphs && (crate::rt::dump::enabled() || crate::rt::inject::enabled()) {
+            return Err(err(
+                "ltx2 graphs: dump/inject hooks read host state inside the step; disable them or FASTVIDEO_LTX2_GRAPHS=0",
+            ));
+        }
         // FASTVIDEO_GPU_TRACE: one step of this generate (stage 1 and 2
         // count as one sequence; FASTVIDEO_GPU_TRACE_STEP picks it).
         crate::rt::gpu_trace::pass_begin("ltx2");
@@ -4165,16 +4351,23 @@ impl Ltx2Pipeline {
         } else if cfg.scheduler.use_dynamic_shifting {
             let steps = req.num_inference_steps.unwrap_or(default_dev_steps);
             Ltx2Schedule::dev(&cfg.scheduler, steps, video_seq_len)
+        } else if graph_schedule {
+            // The Python graph recipe's endpoint subset (4 steps:
+            // indices [0, 2, 5, 7]), not FastVideo's gap-minimizing one.
+            Ltx2Schedule::distilled_graph_subset(req.stage1_steps()).map_err(err)?
         } else {
             Ltx2Schedule::distilled_subset(req.stage1_steps()).map_err(err)?
         };
         // `DistilledPipeline` samples stage 1 ancestrally from 2.5 on
         // (`distilled.py:62-85`); the dev line never does, nor does
         // `ICLoraPipeline` (its stage 1 is `DiffusionStage`'s default Euler).
+        // The graph recipe and the OTS preview are diffusers' FlowMatch
+        // Euler, deterministic: never the ancestral sampler.
         let ancestral = cfg.version == Ltx2ModelVersion::V25
             && distilled
             && req.reference.is_none()
-            && !req.ots_preview;
+            && !req.ots_preview
+            && !graph_schedule;
         let res2s = cfg.version == Ltx2ModelVersion::V23;
         // An edit's one stage is the reference's first (and only)
         // `DiffusionStage`: its dumps are `s1_` as well.
@@ -4192,6 +4385,9 @@ impl Ltx2Pipeline {
         }
         hooks.stage(Stage::Denoise, stage1_total)?;
         let (mut video, mut audio) = {
+            // Taken out so the graph cache and the DiT borrow together.
+            #[cfg(feature = "cuda")]
+            let mut graphs = self.graphs.take();
             let model = self.model.as_ref().expect("ensure_dit");
             let mut record = |i: usize, v: &CudaTensor, a: &CudaTensor, s: f64| -> Result<()> {
                 step_s.push(s);
@@ -4203,7 +4399,51 @@ impl Ltx2Pipeline {
                 }?;
                 hooks.step(Stage::Denoise, i + 1, stage1_total, None)
             };
-            if let Some((vg, ag)) = &guiders {
+            let out = if graph_schedule && self.cuda_graphs {
+                #[cfg(feature = "cuda")]
+                {
+                    let cache = graphs.get_or_insert_with(super::step_graph::LtxGraphs::new);
+                    let key = super::step_graph::GraphKey::new(
+                        grid1,
+                        audio_tokens,
+                        &text,
+                        req.frame_rate as f32,
+                        &schedule,
+                    );
+                    cache.denoise(
+                        model,
+                        &text,
+                        &ropes,
+                        &schedule,
+                        key,
+                        video,
+                        audio,
+                        Some(&mut record),
+                    )?
+                }
+                #[cfg(not(feature = "cuda"))]
+                {
+                    return Err(err(
+                        "ltx2 graphs: CUDA graphs need a cuda build (FASTVIDEO_LTX2_GRAPHS=0 runs the graph schedule eager)",
+                    ));
+                }
+            } else if graph_schedule {
+                // The explicit opt-out: the same sigmas and Euler update,
+                // eager. Logged at load; never a capture-failure fallback.
+                denoise_with_cond(
+                    model,
+                    &text,
+                    &ropes,
+                    &schedule,
+                    video,
+                    audio,
+                    Some(&mut record),
+                    Ltx2Stage2Attn::Off,
+                    state,
+                    None,
+                    false,
+                )?
+            } else if let Some((vg, ag)) = &guiders {
                 denoise_guided_cond(
                     model,
                     &text,
@@ -4286,7 +4526,12 @@ impl Ltx2Pipeline {
                     cond1.as_ref(),
                     self.in_place,
                 )?
+            };
+            #[cfg(feature = "cuda")]
+            {
+                self.graphs = graphs;
             }
+            out
         };
         // `clear_conditioning`: the appended keyframe tokens go.
         if let Some(c) = &cond1 {
@@ -5820,6 +6065,81 @@ mod tests {
         .validate()
         .is_err());
     }
+    #[test]
+    fn graph_schedule_requests_are_single_stage_t2v_only() {
+        let cfg = ltx2_19b_distilled();
+        let graph = Ltx2Request {
+            height: 480,
+            width: 768,
+            num_frames: 121,
+            two_stage: false,
+            num_inference_steps: Some(4),
+            distilled_schedule: DistilledSchedule::Graph,
+            ..Ltx2Request::new(&cfg, "a cat", "/tmp/x")
+        };
+        assert!(graph.validate().is_ok(), "{:?}", graph.validate());
+        assert_eq!(graph.stage1_steps(), 4);
+        // 512x288 and 384x288x81 are exact single-stage canvases.
+        for (h, w, f) in [(288, 512, 121), (288, 384, 81)] {
+            assert!(Ltx2Request {
+                height: h,
+                width: w,
+                num_frames: f,
+                ..graph.clone()
+            }
+            .validate()
+            .is_ok());
+        }
+        for bad in [
+            Ltx2Request {
+                two_stage: true,
+                ..graph.clone()
+            },
+            Ltx2Request {
+                num_inference_steps: Some(9),
+                ..graph.clone()
+            },
+            Ltx2Request {
+                guidance_scale: 3.0,
+                ..graph.clone()
+            },
+            Ltx2Request {
+                image_path: Some("/tmp/i.png".into()),
+                ..graph.clone()
+            },
+            Ltx2Request {
+                sol_stage2: true,
+                ..graph.clone()
+            },
+        ] {
+            assert!(bad.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn cuda_graphs_resolve_with_an_explicit_opt_out() {
+        let on = PipelineOptions {
+            cuda_graphs: true,
+            ..Default::default()
+        };
+        let off = PipelineOptions::default();
+        let snap = |v: Option<&str>| {
+            Snapshot::from_parts(
+                &|name| {
+                    (name == "FASTVIDEO_LTX2_GRAPHS")
+                        .then(|| v.map(std::ffi::OsString::from))
+                        .flatten()
+                },
+                &fastvideo_models::settings::Settings::default(),
+            )
+        };
+        assert!(resolve_cuda_graphs(&on, &snap(None)).unwrap());
+        assert!(!resolve_cuda_graphs(&off, &snap(None)).unwrap());
+        assert!(!resolve_cuda_graphs(&on, &snap(Some("0"))).unwrap());
+        assert!(resolve_cuda_graphs(&off, &snap(Some("1"))).unwrap());
+        assert!(resolve_cuda_graphs(&on, &snap(Some("maybe"))).is_err());
+    }
+
     /// Hit, miss and bypass, with the expensive part replaced by a counter.
     #[test]
     fn the_cache_computes_once_per_prompt_and_a_bypass_neither_reads_nor_writes() {

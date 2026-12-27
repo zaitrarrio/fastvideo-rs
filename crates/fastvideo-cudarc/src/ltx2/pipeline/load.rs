@@ -66,6 +66,12 @@ pub struct Ltx2LoadPlan {
     /// it on the pipeline, which installs it on every DiT it holds
     /// (`crate::rt::fuse::installed`, ADR-0022).
     pub kernel_fusions: crate::rt::fuse::BlockFusion,
+    /// [`PipelineOptions::dit_format`]: dense bf16, or the comfyicu
+    /// NVFP4 single file (resident only, no LoRA fuse).
+    pub dit_format: DitFormat,
+    /// [`PipelineOptions::cuda_graphs`] under the environment
+    /// ([`resolve_cuda_graphs`]).
+    pub cuda_graphs: bool,
 }
 
 /// The DiT's map, opened ([`Ltx2LoadPlan::open`]).
@@ -122,6 +128,32 @@ impl Ltx2LoadPlan {
         // A distilled checkpoint already carries the adapter: the RTX5090
         // distilled two-stage (`run_ltx25_gpu.sh`) passes no LoRA. Only a dev
         // transformer fuses one (two-stage stage 2, the refiners).
+        let dit_format = options.dit_format;
+        if dit_format.is_comfy_nvfp4() {
+            // The graph variant's checkpoint is the distilled single
+            // file; a dev config or a LoRA fuse over published NVFP4
+            // rows is a different, unported cell.
+            if cfg.scheduler.use_dynamic_shifting {
+                return Err(err(
+                    "ltx2 nvfp4: the comfy NVFP4 DiT is the distilled checkpoint (no dynamic shifting)",
+                ));
+            }
+            if options.ic_lora.is_some() || resolve_ic_lora(None, settings).is_some() {
+                return Err(err("ltx2 nvfp4: the comfy NVFP4 DiT takes no IC-LoRA"));
+            }
+        }
+        if options.text_fp8 && options.text_residency == TextResidency::Streamed {
+            return Err(err(
+                "ltx2 text: FP8 Gemma is resident only (text = resident); streamed FP8 text is not implemented",
+            ));
+        }
+        let cuda_graphs = resolve_cuda_graphs(options, settings)?;
+        #[cfg(not(feature = "cuda"))]
+        if cuda_graphs {
+            return Err(err(
+                "ltx2 graphs: CUDA graphs need a cuda build (FASTVIDEO_LTX2_GRAPHS=0 runs the graph schedule eager)",
+            ));
+        }
         let lora = if cfg.scheduler.use_dynamic_shifting {
             super::super::lora::resolve(&paths.weights, &paths.dit, cfg.version)?
         } else {
@@ -209,7 +241,29 @@ impl Ltx2LoadPlan {
         )
         .peak();
         let free = facts.free;
-        let residency = dit_policy.resolve(need, free);
+        let residency = if dit_format.is_comfy_nvfp4() {
+            // Published NVFP4 linears have no streamed-ring form, and a
+            // captured graph needs stable addresses: resident, or an
+            // explicit refusal when streaming was asked for.
+            if offload.is_cpu() || dit_policy == DitOffload::Streamed {
+                return Err(err(
+                    "ltx2 nvfp4: the comfy NVFP4 DiT loads resident only (no cpu offload / streamed DiT)",
+                ));
+            }
+            crate::rt::log::info(format_args!(
+                "ltx2 nvfp4: comfy NVFP4 DiT resident ({}), text {}, graphs {}",
+                paths.dit.display(),
+                if options.text_fp8 {
+                    "resident fp8"
+                } else {
+                    "as configured"
+                },
+                if cuda_graphs { "on" } else { "off" },
+            ));
+            Residency::Resident
+        } else {
+            dit_policy.resolve(need, free)
+        };
         crate::rt::log::info(format_args!(
             "ltx2 dit offload: {} -> {} (resident {} plan {:.1} GiB, {} free before load)",
             dit_policy.as_str(),
@@ -272,6 +326,8 @@ impl Ltx2LoadPlan {
             lora_base_host,
             video_ffn_nvfp4: fastvideo_models::nvfp4::from_settings(settings),
             kernel_fusions: crate::rt::fuse::BlockFusion::ltx(settings),
+            dit_format,
+            cuda_graphs,
         })
     }
 
@@ -319,6 +375,10 @@ impl Ltx2LoadPlan {
                 }
             ),
             format!("text: {:?}", self.text_residency),
+            format!(
+                "dit format: {:?} graphs: {}",
+                self.dit_format, self.cuda_graphs
+            ),
             format!(
                 "precision: video ffn nvfp4={}",
                 self.video_ffn_nvfp4
@@ -370,7 +430,7 @@ impl Ltx2LoadPlan {
     pub fn open(&self) -> Result<Ltx2Opened> {
         let io_base = fastvideo_loader::PrefetchStats::now();
         let dit = if self.lora.is_none() {
-            let map = open_distilled(&self.paths.dit, "transformer")?;
+            let map = open_dit_map(&self.paths.dit, self.dit_format)?;
             map.prefetch_all();
             Some(map)
         } else {
@@ -392,11 +452,14 @@ impl Ltx2LoadPlan {
             Some(map) => Some(booking.track(
                 crate::rt::ledger::DIT_NONLINEAR,
                 || {
+                    let fallback = dit_fallback_map(&paths.weights, self.dit_format);
                     load_transformer_ic(
                         &map,
+                        fallback.as_ref(),
                         cfg,
                         residency,
                         self.ic_lora.as_ref().map(|(p, _)| p.as_path()),
+                        self.dit_format,
                     )
                 },
                 |_| None,
@@ -440,7 +503,7 @@ impl Ltx2LoadPlan {
         // loads its DiT: queue both reads now, in that order.
         text.warm()?;
         let dit_warm = if model.is_none() {
-            let map = open_distilled(&paths.dit, "transformer")?;
+            let map = open_dit_map(&paths.dit, self.dit_format)?;
             map.prefetch_all();
             Some(map)
         } else {
@@ -496,6 +559,10 @@ impl Ltx2LoadPlan {
             load_s: self.started.elapsed().as_secs_f64(),
             booking,
             tae,
+            dit_format: self.dit_format,
+            cuda_graphs: self.cuda_graphs,
+            #[cfg(feature = "cuda")]
+            graphs: None,
         })
     }
 }
