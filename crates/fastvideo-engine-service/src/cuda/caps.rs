@@ -3548,6 +3548,14 @@ mod tests {
         let cat = catalog(&WeightLayout::default()).unwrap();
         for m in &cat {
             if let CudaRecipe::Ltx2(r) = &m.recipe {
+                if m.id.as_str() == LTX_GRAPH_NVFP4_ID {
+                    // The catalog row (families/ltx2.toml) carries the
+                    // graph table parsed above.
+                    assert!(!r.two_stage && r.stage1_steps == 4 && r.refine_steps == 0);
+                    assert!(r.dit_format.is_comfy_nvfp4() && r.schedule.is_graph());
+                    assert!(r.text_fp8 && r.cuda_graphs && r.profile.is_none());
+                    continue;
+                }
                 assert!(r.dit_format.is_dense(), "{}", m.id);
                 assert!(r.schedule.is_subset(), "{}", m.id);
                 assert!(!r.text_fp8 && !r.cuda_graphs, "{}", m.id);

@@ -249,6 +249,19 @@ const PENDING_R2: &[(&str, usize, &str)] = &[
         1,
         "Open-H3-Regenerate-2K LoRA/Sharp/upscaler; R2 publication pending approval",
     ),
+    // Winning-variant trees (2026-12-27): recorded in
+    // weights-manifest.tsv, on the shared volume under fastvideo-ots/,
+    // R2 publication not approved yet.
+    (
+        "ltx25-nvfp4",
+        1,
+        "comfyicu LTX-2.5 NVFP4 single file; R2 publication pending approval",
+    ),
+    (
+        "h3-pi-orbitquant-w4a8",
+        2,
+        "pi-H3 OrbitQuant W4A8 bundle (layout-gated loader); R2 publication pending approval",
+    ),
 ];
 
 #[test]
@@ -291,7 +304,7 @@ fn every_gold_arm_reads_trees_on_the_volume_or_in_r2() {
         PENDING_R2.iter().map(|(_, n, _)| n).sum::<usize>(),
         "{pending:?}"
     );
-    assert_eq!(plan.arms.len(), 44, "every gold variant runs");
+    assert_eq!(plan.arms.len(), 47, "every gold variant runs");
     // The R2-only arms the volume tier skipped now fetch (ADR-0023 §3). Since
     // the 2026-11-24 fill (docs/ops/runpod-volumes.md §0b) the H3 arms
     // (fasth3-8step-dense, vdn-h3, h3-larry-turbo, fasth3-trim-nvfp4) read

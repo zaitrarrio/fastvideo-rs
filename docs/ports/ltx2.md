@@ -1312,3 +1312,34 @@ resident = true
 ```
 
 This entry serves text-to-video on a 32-pixel grid up to 768×512 pixels in area and 121 frames. It takes distilled sigma indices 0, 2, 5 and 7, appends zero and runs four Euler updates with the convolutional VAE. Confirm the response recipe is `ltx25-ots4-euler`. This changes sampling and image detail. The normal Sol and Dense recipes keep their two stages.
+
+## Single-stage graph variant (ltx25-distill-graph-nvfp4, 2026-12-27)
+
+The `ltx25-distill-graph-nvfp4` variant (turbo tier, listed after
+`ltx25-distill-sol` so the `ltx-turbo` alias still resolves to sol until a
+gold run earns the alias) is the single-stage form of the distilled model:
+4 denoise steps on the distilled sigma subset (`schedule =
+"distilled_graph"`, `two_stage = false`, `refine_steps = 0`), the comfyicu
+NVFP4 transformer single file (`dit_format = "comfy_nvfp4"`, tree
+`ltx25-nvfp4`, `diffusion_models/ltx-2.5-22b-distilled-transformer-nvfp4.safetensors`,
+18.7 GB) over the `ltx25` bundle for text/VAE/audio, resident FP8 text
+(`text = "resident"`, `text_fp8 = true`), CUDA-graph capture of each
+denoise step (`cuda_graphs = true`; `FASTVIDEO_LTX2_GRAPHS=0` is the eager
+opt-out), and no technique profile (the sol/NVFP4-FFN profile would
+quantize at load). Canvas multiple 32 (the 512x288 and 384x288 cells are
+pad-and-crop), fps 16 allowed alongside 24/25/48/50, t2v only, audio
+48 kHz stereo. NVFP4 tensor cores required (sm_100 / sm_120);
+`min_vram_gib = 48` in `families/ltx2.toml` is an estimate, not a
+measurement.
+
+Target cell (fastvideo-ots Python receipts, 2026-12-26, RTX PRO 6000):
+768x480x121@24, 4 steps, 3.811 s wall, peak 32.3 GiB, with NF4-resident
+text and NVENC export in that stack. That is the cell this variant is
+built to contest, not a Rust number: no Rust gold run of this variant
+exists yet, the Rust text path is resident FP8 (not NF4), and the gold
+file (`lab/gold/ltx25-distill-graph-nvfp4.toml`) records latency, cost
+and quality as gaps until the GPU pilot measures the exact cell
+(768x480x121@24, plus 512x288 and 384x288x81@16) with a frame strip and
+audio check. Tree `ltx25-nvfp4` is PENDING_R2 (recorded in
+`scripts/gpu/weights-manifest.tsv`; R2 publication not approved), so the
+gold arm skips until the tree is published.

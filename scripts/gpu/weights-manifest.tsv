@@ -246,3 +246,25 @@ pika-h3-flex	Pika-Labs/Pika-H3-Flex	fl2va/adapter.safetensors fl2va/manifest.jso
 # US/EU/UK/South Korea. PENDING_R2: R2 publication not approved yet
 # (2026-12-15); no weights-r2.tsv row until publish + verify.
 open-h3-regenerate-2k	Efficient-Large-Model/Open-H3-Regenerate-2K	config.json lora/open_h3_regenerate_2k_lora.safetensors lora/sharp_curve_branches.safetensors lora/lora_config.json lora/module_ranks.json lora/MERGE_VERIFY.json latent_upsampler/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors
+
+# ltx25-nvfp4 (docs/ports/ltx2.md "Single-stage graph variant"): the
+# comfyicu LTX-2.5 distilled NVFP4 transformer single file only
+# (18.7 GB, rev 1026e00f... per the fastvideo-ots receipts); the source
+# repo's vae/ltx-2.5-video-vae-bf16.safetensors is not copied, the
+# ltx25 bundle supplies VAE/audio/text. On the shared volume under
+# fastvideo-ots/ (flat taxonomy name ltx25-nvfp4). PENDING_R2: R2
+# publication not approved yet (2026-12-27); no weights-r2.tsv row
+# until publish + verify, the gold arm skips meanwhile.
+ltx25-nvfp4	comfyicu/LTX-2.5	diffusion_models/ltx-2.5-22b-distilled-transformer-nvfp4.safetensors
+
+# h3-pi-orbitquant-w4a8 (docs/ports/h3-pi-orbitquant-w4a8.md): the
+# WaveCut pi-H3 OrbitQuant W4A8 2-step bundle only (transformer_2step +
+# transformer_ref_2step, 11,356,372,632 B each; quantized text_encoder
+# 14,951,591,216 B; vae_encoder 360,689,424 B; manifest.json); the
+# 4-step checkpoints and the opaque h3video_runtime.py / wheel are NOT
+# copied (never executed here). On the shared volume under
+# fastvideo-ots/ (flat taxonomy name h3-pi-orbitquant-w4a8).
+# PENDING_R2: R2 publication not approved yet (2026-12-27); no
+# weights-r2.tsv row until publish + verify, the gold arms skip
+# meanwhile. Licence: MiniMax H3 Community License.
+h3-pi-orbitquant-w4a8	WaveCut/pi-H3-OrbitQuant-W4A8	transformer_2step/* transformer_ref_2step/* text_encoder/* vae_encoder/* manifest.json

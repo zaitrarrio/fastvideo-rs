@@ -1,0 +1,103 @@
+# Gold standard of `ltx25-distill-graph-nvfp4` (ltx2, turbo): docs/adr/0009-gold-standard-files.md.
+# Every number is copied from the [[source]] that cites it; absent numbers are listed under [[gap]].
+# `fv-lab run gold` (plan D1/D3) fills [last_validated] and replaces these with its own run record.
+# Single-stage 4-step distilled graph variant: comfyicu NVFP4 transformer single file, resident FP8
+# text, CUDA-graph denoise steps, no technique profile. Listed after ltx25-distill-sol in
+# families/ltx2.toml, so the ltx-turbo alias still resolves to sol until a gold run earns it.
+
+schema = 1
+
+[model]
+variant = "ltx25-distill-graph-nvfp4"
+family = "ltx2"
+
+[tier]
+name = "turbo"
+gpu = "RTX PRO 6000 Blackwell"
+sm = 120
+vram_gib = 96
+offer = "runpod: NVIDIA RTX PRO 6000 Blackwell Server Edition, EU-RO-1 (plan §1: the gold-standard GPU)"
+
+[workload]
+width = 768
+height = 480
+frames = 121
+fps = 24
+steps = 4
+prompt_set = "scripts/gpu/prompts-eval.json (the five gate prompts)"
+note = "The winner cell from the fastvideo-ots Python receipts (768x480x121@24, 4 steps, 3.811 s wall, peak 32.3 GiB, NF4-resident text + CUDA graphs + NVENC in that stack): the target this variant contests, not a Rust measurement. No Rust gold run exists yet and the Rust text path is resident FP8, not NF4, so every number below stays a gap; the Python 3.811 s is never copied as a Rust latency."
+
+[latency]
+
+[quality]
+
+[cost]
+
+[last_validated]
+
+[[source]]
+fields = ["workload"]
+path = "docs/ports/ltx2.md"
+heading = "Single-stage graph variant (ltx25-distill-graph-nvfp4, 2026-12-27)"
+date = "2026-12-27"
+note = "The variant recipe, its caps, the target cell and the gaps. Not a measurement source: no Rust run of this variant is recorded there."
+
+[[gap]]
+field = "latency.p50_s"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "latency.min_s"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "latency.max_s"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "latency.denoise_s"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "latency.decode_s"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "latency.load_s"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "latency.peak_gib"
+why = "no gold run of this variant yet; the Python peak (32.3 GiB) and the families/ltx2.toml min_vram_gib = 48 estimate are not Rust measurements"
+
+[[gap]]
+field = "latency.fps"
+why = "a clip, not a stream"
+
+[[gap]]
+field = "latency.ttff_s"
+why = "a clip, not a stream"
+
+[[gap]]
+field = "quality.psnr_vs_upstream_min_db"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "quality.lpips_vs_upstream_max"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "quality.sharpness_ratio"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "quality.jitter_ratio"
+why = "no gold run of this variant yet"
+
+[[gap]]
+field = "cost.usd_per_hr"
+why = "no dated price copied; derived once a gold run measures latency"
+
+[[gap]]
+field = "cost.usd_per_clip"
+why = "derived from latency.p50_s, which has no gold run yet"

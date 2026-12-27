@@ -65,7 +65,9 @@ export const MANIFEST_FAMILIES: ManifestFamily[] = [
       "fasth3-omni-8step-taeh3",
       "pika-h3-flex",
       "pika-h3-flex-ref2va",
-      "h3-regen-2k"
+      "h3-regen-2k",
+      "h3-pi-orbitquant-w4a8-2step",
+      "h3-pi-orbitquant-w4a8-ref2step"
     ]
   },
   {
@@ -79,7 +81,8 @@ export const MANIFEST_FAMILIES: ManifestFamily[] = [
       "ltx25-distill-sol",
       "ltx25-distill-sol-nvfp4-taehv",
       "ltx25-ref2v",
-      "ltx25-a2v-guided"
+      "ltx25-a2v-guided",
+      "ltx25-distill-graph-nvfp4"
     ]
   },
   {
@@ -914,6 +917,56 @@ export const MANIFEST_VARIANTS: Record<string, ManifestVariant> = {
       ]
     }
   },
+  "h3-pi-orbitquant-w4a8-2step": {
+    "family": "h3",
+    "tier": null,
+    "served_names": [],
+    "public_names": [],
+    "tasks": [
+      "t2v"
+    ],
+    "resident_default": false,
+    "recipe_name": "h3-pi-orbitquant-w4a8-2step",
+    "trees": [
+      "h3-base",
+      "h3-pi-orbitquant-w4a8"
+    ],
+    "weight_trees": [
+      "h3-base",
+      "h3-pi-orbitquant-w4a8"
+    ],
+    "main_tree": "h3-base",
+    "gpu": {
+      "min_vram_gib": 32,
+      "min_sm": 80,
+      "needs": []
+    }
+  },
+  "h3-pi-orbitquant-w4a8-ref2step": {
+    "family": "h3",
+    "tier": null,
+    "served_names": [],
+    "public_names": [],
+    "tasks": [
+      "ref2v"
+    ],
+    "resident_default": false,
+    "recipe_name": "h3-pi-orbitquant-w4a8-ref2step",
+    "trees": [
+      "h3-base",
+      "h3-pi-orbitquant-w4a8"
+    ],
+    "weight_trees": [
+      "h3-base",
+      "h3-pi-orbitquant-w4a8"
+    ],
+    "main_tree": "h3-base",
+    "gpu": {
+      "min_vram_gib": 32,
+      "min_sm": 80,
+      "needs": []
+    }
+  },
   "ltx25-distill-dense": {
     "family": "ltx2",
     "tier": "max",
@@ -1076,6 +1129,34 @@ export const MANIFEST_VARIANTS: Record<string, ManifestVariant> = {
       "min_vram_gib": 80,
       "min_sm": 80,
       "needs": []
+    }
+  },
+  "ltx25-distill-graph-nvfp4": {
+    "family": "ltx2",
+    "tier": "turbo",
+    "served_names": [],
+    "public_names": [],
+    "tasks": [
+      "t2v"
+    ],
+    "resident_default": true,
+    "recipe_name": "ltx25-distill-single-stage-graph-nvfp4",
+    "trees": [
+      "ltx25",
+      "ltx25-nvfp4"
+    ],
+    "weight_trees": [
+      "ltx25",
+      "ltx25-nvfp4"
+    ],
+    "main_tree": "ltx25",
+    "gpu": {
+      "min_vram_gib": 48,
+      "min_sm": 100,
+      "needs": [
+        "fp8",
+        "nvfp4"
+      ]
     }
   },
   "wan22-ti2v-5b": {
@@ -1540,6 +1621,14 @@ export const MODEL_NAMES: Record<string, { variant: string; kind: "tier" | "id" 
     "variant": "fasth3-omni-8step-taeh3",
     "kind": "served"
   },
+  "h3-pi-orbitquant-w4a8-2step": {
+    "variant": "h3-pi-orbitquant-w4a8-2step",
+    "kind": "id"
+  },
+  "h3-pi-orbitquant-w4a8-ref2step": {
+    "variant": "h3-pi-orbitquant-w4a8-ref2step",
+    "kind": "id"
+  },
   "h3-plug": {
     "variant": "h3-plug-4step",
     "kind": "served"
@@ -1634,6 +1723,10 @@ export const MODEL_NAMES: Record<string, { variant: string; kind: "tier" | "id" 
   },
   "ltx25-distill-dense": {
     "variant": "ltx25-distill-dense",
+    "kind": "id"
+  },
+  "ltx25-distill-graph-nvfp4": {
+    "variant": "ltx25-distill-graph-nvfp4",
     "kind": "id"
   },
   "ltx25-distill-inplace": {

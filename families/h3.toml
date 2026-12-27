@@ -1788,3 +1788,141 @@ text_weights = "${weights}/h3-base"
 warmup = false
 warmup_blocking = false
 weights = "${weights}/h3-base"
+
+# pi-H3 OrbitQuant W4A8 2-step (docs/ports/h3-pi-orbitquant-w4a8.md):
+# WaveCut/pi-H3-OrbitQuant-W4A8 transformer_2step / transformer_ref_2step
+# checkpoints (tree h3-pi-orbitquant-w4a8 beside h3-base), dense
+# attention, 832x480 / 1024x576 canvases, 124-243 frames. Untiered and
+# not resident by default: the loader is layout-gated and refuses both
+# recipes by name until the volume layout JSONs are inspected; nothing
+# here serves a clip yet. min_vram_gib = 32 is a floor estimate (Python
+# peak alloc 24.4 / 25.9 GiB); min_sm = 80 is the family floor, no fp8
+# need is claimed (W4A8 numerics unverified). Tree
+# h3-pi-orbitquant-w4a8 is PENDING_R2: recorded in
+# weights-manifest.tsv, R2 publication not approved; the gold arms skip
+# meanwhile. Licence: MiniMax H3 Community License (family.licence).
+[[variants]]
+id = "h3-pi-orbitquant-w4a8-2step"
+resident_default = false
+recipe_name = "h3-pi-orbitquant-w4a8-2step"
+trees = ["h3-base", "h3-pi-orbitquant-w4a8"]
+
+[variants.gpu]
+min_vram_gib = 32
+min_sm = 80
+
+[variants.caps.frames]
+step = 17
+offset = 5
+min = 124
+max = 243
+
+[variants.caps.canvas]
+multiple = 32
+max_area = 589824
+aspect = [0.25, 4.0]
+short_edges = [480, 576]
+
+[variants.caps.fps]
+allowed = [24]
+default = 24
+
+[variants.caps.refs]
+images = 0
+videos = 0
+audios = 0
+total = 0
+
+[variants.caps.knobs]
+seed = true
+negative = false
+steps = false
+guidance = false
+guidance_2 = false
+flow_shift = false
+
+[variants.serving]
+tasks = ["t2v"]
+frames_default = 124
+
+[variants.serving.audio]
+native_rate = 32000
+channels = 2
+
+[variants.engine]
+dense = true
+family = "h3"
+hd_1080p = false
+i2v_encoder = "auto"
+recipe = "h3-pi-orbitquant-w4a8-2step"
+ref2va = false
+short_edge = 480
+steps = 2
+text_encoder = "auto"
+text_weights = "${weights}/h3-base"
+warmup = false
+warmup_blocking = false
+weights = "${weights}/h3-base"
+
+[[variants]]
+id = "h3-pi-orbitquant-w4a8-ref2step"
+resident_default = false
+recipe_name = "h3-pi-orbitquant-w4a8-ref2step"
+trees = ["h3-base", "h3-pi-orbitquant-w4a8"]
+
+[variants.gpu]
+min_vram_gib = 32
+min_sm = 80
+
+[variants.caps.frames]
+step = 17
+offset = 5
+min = 124
+max = 243
+
+[variants.caps.canvas]
+multiple = 32
+max_area = 589824
+aspect = [0.25, 4.0]
+short_edges = [480, 576]
+
+[variants.caps.fps]
+allowed = [24]
+default = 24
+
+[variants.caps.refs]
+images = 1
+videos = 0
+audios = 0
+total = 1
+
+[variants.caps.knobs]
+seed = true
+negative = false
+steps = false
+guidance = false
+guidance_2 = false
+flow_shift = false
+
+[variants.serving]
+tasks = ["ref2v"]
+frames_default = 124
+
+[variants.serving.audio]
+native_rate = 32000
+channels = 2
+
+[variants.engine]
+dense = true
+family = "h3"
+hd_1080p = false
+i2v_encoder = "auto"
+recipe = "h3-pi-orbitquant-w4a8-ref2step"
+ref2va = true
+short_edge = 480
+steps = 2
+text_encoder = "auto"
+text_weights = "${weights}/h3-base"
+warmup = false
+warmup_blocking = false
+weights = "${weights}/h3-base"
