@@ -842,7 +842,11 @@ fn load_keyframes_abs_pos_with(
         Ok(key) => cuda_tensor_shaped(map, &key, &[1, dv])?,
         Err(e) => match fallback {
             Some(fb) => {
-                let key = resolve_key(fb, keys, name, DitFormat::Dense)?;
+                // The fallback folder spells keys its own way (diffusers
+                // bare names), not the NVFP4 file's single-file spelling
+                // `keys` carries — detect from the fallback map itself.
+                let fb_keys = Keys::transformer(Keys::detect(fb));
+                let key = resolve_key(fb, &fb_keys, name, DitFormat::Dense)?;
                 if !fb.has_tensor(&key) {
                     return Err(msg(format!(
                         "ltx2 nvfp4: {name} is in neither the NVFP4 file nor the bf16 transformer fallback ({key})"
