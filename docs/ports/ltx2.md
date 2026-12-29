@@ -1300,3 +1300,15 @@ The native Sol, Dense and Draft recipes accept 16 fps in addition to the origina
 Sol defaults to automatic text placement. On a resident LTX-2.5 distilled DiT, short two-stage text-only requests can keep Gemma across calls. The padded canvas must fit 768×512 in either orientation, with at most 121 frames and at least 16 fps. The gate leaves 16 GiB free after estimating the encoder allocation. It excludes diffusion decoding, LoRA and offloaded transformers. The pipeline checks decode memory again and can evict Gemma before the DiT.
 
 Use `text = "streamed"` in the model entry for the control run. With the prompt cache cleared, compare `text_resident` and `text_streamed` in `X-Stage-Durations`. Each measures the positive prompt within `text`. A cache hit reports `text_cache`. Do not sum these overlapping timers. Warm up once to pay the resident weight load before measuring distinct prompts.
+
+For a single-stage comparison with OTS Graph and `ltx serve --sigmas distilled:4`, use a separate model entry.
+
+```toml
+[[models]]
+id = "ltx25-preview-4"
+variant = "ltx25-distill-dense"
+ltx_preview = "ots4"
+resident = true
+```
+
+This entry serves text-to-video on a 32-pixel grid up to 768×512 pixels in area and 121 frames. It takes distilled sigma indices 0, 2, 5 and 7, appends zero and runs four Euler updates with the convolutional VAE. Confirm the response recipe is `ltx25-ots4-euler`. This changes sampling and image detail. The normal Sol and Dense recipes keep their two stages.
