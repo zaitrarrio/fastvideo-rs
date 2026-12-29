@@ -177,6 +177,9 @@ pub struct Ltx2Recipe {
     /// Default canvas `(width, height)`.
     pub canvas: (u32, u32),
     pub stage1_steps: u32,
+    /// Opt-in single-stage Euler preview matching the OTS sigma ladder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ots_preview: bool,
     pub refine_steps: u32,
     /// Reference-to-video: the IC-LoRA (the Ingredients reference-sheet LoRA)
     /// fused into stage 1 (`PipelineOptions::ic_lora`). The model then serves
@@ -805,7 +808,9 @@ impl CudaModel {
                 }
                 .to_owned(),
                 if r.tae.is_some() { "taehv" } else { "full" }.to_owned(),
-                if r.a2v == LtxA2v::Guided {
+                if r.ots_preview {
+                    "LTX-2.5 distilled single-stage, four OTS Euler steps, conv VAE".to_owned()
+                } else if r.a2v == LtxA2v::Guided {
                     format!(
                         "Audio-to-video, guided (A2VidPipelineTwoStage): the LTX-2.5 dev DiT, stage 1 {} steps \
                          with CFG 3 (guidance_scale), STG on block 28, modality guidance 3 and rescale 0.7, stage 2 \
@@ -1149,6 +1154,24 @@ pub fn model_from_catalog(cat: &[CudaModel], e: &ModelEntryCfg) -> Result<CudaMo
     m.served_names.dedup();
     m.resident = e.resident;
     let x = |k: &str| e.extra.get(k).cloned();
+    if let Some(mode) = x("ltx_preview") {
+        if m.variant != "ltx25-distill-dense"
+            || mode != "ots4"
+            || e.id.is_empty()
+            || e.id == m.variant
+        {
+            return Err("ltx_preview requires ots4, ltx25-distill-dense and a distinct id".into());
+        }
+        m.tier = None;
+        m.served_names = vec![m.id.as_str().to_owned()];
+        m.public_names.clear();
+        m.recipe_name = "ltx25-ots4-euler".into();
+        m.base_caps.tasks = [fastvideo_protocol::Task::T2V].into_iter().collect();
+        m.base_caps.canvas.multiple = 32;
+        m.base_caps.canvas.max_area = 768 * 512;
+        m.base_caps.canvas.short_edges = vec![480, 288, 512];
+        m.base_caps.frames.max = 121;
+    }
     match &mut m.recipe {
         CudaRecipe::H3(r) => {
             if let Some(w) = &e.weights {
@@ -1254,6 +1277,15 @@ pub fn model_from_catalog(cat: &[CudaModel], e: &ModelEntryCfg) -> Result<CudaMo
             if let Some(w) = &e.weights {
                 r.weights = w.clone();
                 r.dit = w.clone();
+            }
+            if x("ltx_preview").is_some() {
+                r.ots_preview = true;
+                r.two_stage = false;
+                r.stage1_steps = 4;
+                r.refine_steps = 0;
+                r.sage_attention = false;
+                r.canvas = (768, 480);
+                r.text = "auto".into();
             }
             if let Some(t) = x("text") {
                 r.text = t;
@@ -2611,6 +2643,29 @@ mod tests {
             model_from_config(&l, &entry("h3-larry-turbo", &[("lora_strength", "nan")])).is_err()
         );
         assert!(model_from_config(&l, &entry("h3-turbo", &[("steps", "4")])).is_err());
+    }
+
+    #[test]
+    fn ots_preview_has_a_distinct_recipe_and_canvas() {
+        let mut entry = ModelEntryCfg {
+            id: "ltx25-preview-4".into(),
+            variant: "ltx25-distill-dense".into(),
+            weights: None,
+            resident: true,
+            served_names: vec![],
+            extra: [("ltx_preview".into(), "ots4".into())]
+                .into_iter()
+                .collect(),
+        };
+        let l = WeightLayout::default();
+        let m = model_from_config(&l, &entry).unwrap();
+        let caps = m.caps();
+        assert_eq!(m.recipe_name, "ltx25-ots4-euler");
+        assert_eq!(caps.canvas.multiple, 32);
+        assert_eq!(caps.tasks.len(), 1);
+        assert_eq!(m.progress_steps(121), Some(4));
+        entry.variant = "h3-turbo".into();
+        assert!(model_from_config(&l, &entry).is_err());
     }
 
     #[test]

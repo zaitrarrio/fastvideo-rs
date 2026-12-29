@@ -162,6 +162,8 @@ pub struct Ltx2Request {
     /// Base/dev step count (`None` → 40 for 2.0, 30 for 2.3). Distilled: subset
     /// size (`None` → 8); with `--two-stage`, stage-1 steps (5 → implies refine 2).
     pub num_inference_steps: Option<usize>,
+    /// Single-stage LTX-2.5 distilled Euler preview on OTS's four sigmas.
+    pub ots_preview: bool,
     /// Two-stage refine steps (`None` → 3, or 2 when stage-1 is 5). Only 2 or 3.
     pub refine_steps: Option<usize>,
     /// Stage-2 Sol route: layer 0 dense, layers 1..=47 at tau 1.0 / 1.25 / 1.5.
@@ -276,6 +278,7 @@ impl Ltx2Request {
                 1.0
             },
             num_inference_steps: None,
+            ots_preview: false,
             refine_steps: None,
             sol_stage2: false,
             pisa_stage2: false,
@@ -3674,6 +3677,21 @@ impl Ltx2Pipeline {
         // count as one sequence; FASTVIDEO_GPU_TRACE_STEP picks it).
         crate::rt::gpu_trace::pass_begin("ltx2");
         let cfg = self.cfg.clone();
+        if req.ots_preview
+            && (cfg.version != Ltx2ModelVersion::V25
+                || cfg.scheduler.use_dynamic_shifting
+                || req.stage1_steps() != 4
+                || req.two_stage
+                || req.edit.is_some()
+                || req.audio.is_some()
+                || req.reference.is_some()
+                || req.image_path.is_some()
+                || !req.images.is_empty()
+                || req.guidance_scale != 1.0
+                || req.audio_guidance_scale != 1.0)
+        {
+            return Err(err("OTS preview requires single-stage, four-step distilled LTX-2.5 T2V without guidance"));
+        }
         // Audio-to-video on the LTX-2.5 dev transformer: `A2VidPipelineTwoStage`
         // proper, a guided stage 1 ([`denoise_guided_cond`]).
         let a2v_guided = req.audio.is_some()
@@ -4137,7 +4155,11 @@ impl Ltx2Pipeline {
         } else {
             40
         };
-        let schedule = if a2v_guided {
+        let schedule = if req.ots_preview {
+            // OTS _sigmas and ltx-rs distilled:4 take indices 0, 2, 5, 7.
+            let full = Ltx2Schedule::distilled();
+            Ltx2Schedule::from_sigmas(&[0, 2, 5, 7].map(|i| full.sigmas[i]), 1000)
+        } else if a2v_guided {
             // `LTX2Scheduler().execute(steps)` (`a2vid_two_stage.py`).
             Ltx2Schedule::ltx_core(req.num_inference_steps.unwrap_or(guidance::LTX25_DEV_STEPS))
         } else if cfg.scheduler.use_dynamic_shifting {
@@ -4149,8 +4171,10 @@ impl Ltx2Pipeline {
         // `DistilledPipeline` samples stage 1 ancestrally from 2.5 on
         // (`distilled.py:62-85`); the dev line never does, nor does
         // `ICLoraPipeline` (its stage 1 is `DiffusionStage`'s default Euler).
-        let ancestral =
-            cfg.version == Ltx2ModelVersion::V25 && distilled && req.reference.is_none();
+        let ancestral = cfg.version == Ltx2ModelVersion::V25
+            && distilled
+            && req.reference.is_none()
+            && !req.ots_preview;
         let res2s = cfg.version == Ltx2ModelVersion::V23;
         // An edit's one stage is the reference's first (and only)
         // `DiffusionStage`: its dumps are `s1_` as well.

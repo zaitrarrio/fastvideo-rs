@@ -2155,6 +2155,7 @@ fn gen(
         } else {
             1.0
         },
+        ots_preview: false,
         num_inference_steps: knobs.and_then(|g| g.steps),
         refine_steps: extras.hq.as_ref().map(|_| 3),
         sol_stage2,

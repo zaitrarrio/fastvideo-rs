@@ -202,7 +202,8 @@ refine_steps = 3
 sage_attention = false
 stage1_steps = 8
 stage2 = "sol"
-text = "streamed"
+# Retain Gemma on short previews when the loaded pipeline has room.
+text = "auto"
 two_stage = true
 version = "2.5"
 weights = "${weights}/ltx25"
