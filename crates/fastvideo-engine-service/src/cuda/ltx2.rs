@@ -255,6 +255,10 @@ impl Ltx2Model {
         req.seed = job.seed;
         req.mp4 = false;
         req.two_stage = self.recipe.two_stage;
+        if self.recipe.ots_preview {
+            req.ots_preview = true;
+            req.num_inference_steps = Some(4);
+        }
         req.guidance_scale = 1.0;
         req.audio_guidance_scale = 1.0;
         if self.recipe.a2v == LtxA2v::Guided {
@@ -331,6 +335,9 @@ impl Ltx2Model {
             inference_s: Some(t.denoise_s),
             stage_durations: stages(&[
                 ("text", t.text_s),
+                // The positive prompt is a substage of text (which can also
+                // include the negative prompt). Expose the actual auto decision.
+                (&format!("text_{}", out.text.mode), out.text.seconds),
                 ("image_encode", t.image_s),
                 ("audio_encode", t.audio_encode_s),
                 ("stage1", t.stage1_s),

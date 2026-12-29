@@ -259,6 +259,7 @@ fn run(
             } else {
                 1.0
             }),
+            ots_preview: false,
             num_inference_steps: req.sampler.steps.map(|n| n as usize).or(if hq {
                 Some(fastvideo_models::ltx2::hq::STAGE1_STEPS)
             } else {

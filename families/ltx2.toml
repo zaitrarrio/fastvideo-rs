@@ -36,7 +36,7 @@ aspect = [0.25, 4.0]
 short_edges = [1080, 480, 720, 768, 1440, 2160]
 
 [variants.caps.fps]
-allowed = [24, 25, 48, 50]
+allowed = [16, 24, 25, 48, 50]
 default = 24
 
 [variants.caps.refs]
@@ -166,7 +166,7 @@ aspect = [0.25, 4.0]
 short_edges = [1080, 480, 720, 768, 1440, 2160]
 
 [variants.caps.fps]
-allowed = [24, 25, 48, 50]
+allowed = [16, 24, 25, 48, 50]
 default = 24
 
 [variants.caps.refs]
@@ -202,7 +202,8 @@ refine_steps = 3
 sage_attention = false
 stage1_steps = 8
 stage2 = "sol"
-text = "streamed"
+# Retain Gemma on short previews when the loaded pipeline has room.
+text = "auto"
 two_stage = true
 version = "2.5"
 weights = "${weights}/ltx25"
@@ -232,7 +233,7 @@ aspect = [0.25, 4.0]
 short_edges = [1080, 480, 720, 768, 1440, 2160]
 
 [variants.caps.fps]
-allowed = [24, 25, 48, 50]
+allowed = [16, 24, 25, 48, 50]
 default = 24
 
 [variants.caps.refs]
