@@ -2394,6 +2394,7 @@ pub struct TextEncoder {
     paths: Ltx2Paths,
     cfg: Ltx2Config,
     cache: Option<TextCache>,
+    requested: TextResidency,
     residency: TextResidency,
     /// Built on the first cache miss: a run of hits never loads Gemma at all.
     resident: Option<ResidentText>,
@@ -2421,6 +2422,7 @@ impl TextEncoder {
             paths: paths.clone(),
             cfg: cfg.clone(),
             cache: options.text_cache.clone().map(TextCache::new),
+            requested: options.text_residency,
             residency: options.text_residency,
             resident: None,
             booking: crate::rt::ledger::Booking::default(),
@@ -3017,6 +3019,24 @@ fn resolve_text_for_offload(
         ));
     }
     Ok(TextResidency::Streamed)
+}
+
+// A short distilled T2V reuses one transformer across both stages. Keep
+// Gemma only when that DiT is already accounted for, with room for the
+// upsampler, activations and decode. Recheck before each request.
+fn preview_fits(req: &Ltx2Request, free: Option<u64>, additional: u64) -> bool {
+    req.two_stage
+        && !req.diff_vae
+        && req.edit.is_none()
+        && req.audio.is_none()
+        && req.reference.is_none()
+        && req.image_path.is_none()
+        && req.images.is_empty()
+        && req.width.max(req.height) <= 768
+        && req.width.min(req.height) <= 512
+        && req.num_frames <= 121
+        && req.frame_rate >= 16.0
+        && free.is_some_and(|n| n >= additional.saturating_add(16 << 30))
 }
 
 /// Whether the DiT can stay loaded while the VAE decodes. A streamed DiT
@@ -3720,6 +3740,22 @@ impl Ltx2Pipeline {
                 "ltx2 audio-to-video runs on LTX-2.5: the distilled pipeline (unguided) or the dev transformer (guided)",
             ));
         }
+        let keep_preview_text = self.text.requested != TextResidency::Streamed
+            && cfg.version == Ltx2ModelVersion::V25
+            && !cfg.scheduler.use_dynamic_shifting
+            && self.model.is_some()
+            && self.lora.is_none()
+            && self.ic_lora.is_none()
+            && !self.residency.is_streamed()
+            && preview_fits(
+                req,
+                crate::rt::device::free_memory().map(|(free, _)| free),
+                if self.text.resident.is_some() {
+                    0
+                } else {
+                    self.text.resident_bytes()
+                },
+            );
         if req.two_stage {
             if !matches!(cfg.version, Ltx2ModelVersion::V23 | Ltx2ModelVersion::V25) {
                 return Err(err("ltx2: --two-stage requires model version 2.3 or 2.5"));
@@ -3729,7 +3765,11 @@ impl Ltx2Pipeline {
                     "ltx2: two-stage needs weights/latent_upsampler|spatial_upscaler (missing beside --weights)",
                 ));
             }
-            self.text.prefer_streamed_for_two_stage();
+            self.text.residency = self.text.requested;
+            if !keep_preview_text {
+                self.text.unload_resident();
+                self.text.prefer_streamed_for_two_stage();
+            }
         }
         if req.diff_vae {
             if cfg.version != Ltx2ModelVersion::V25 {
@@ -3834,7 +3874,7 @@ impl Ltx2Pipeline {
         } else {
             None
         };
-        if req.two_stage {
+        if req.two_stage && !keep_preview_text {
             self.text.unload_resident();
         }
         // The streamed Gemma and the connectors are gone; hand their pool
@@ -4471,6 +4511,10 @@ impl Ltx2Pipeline {
         // reload 48 blocks from disk.
         // Single-stage runs end their only stage here.
         self.end_stage();
+        if keep_preview_text && !keep_dit_through_decode(self.residency, &self.cfg, req) {
+            self.text.unload_resident();
+            trim()?;
+        }
         if !keep_dit_through_decode(self.residency, &self.cfg, req) {
             release_dit_for_decode(&mut self.model, &mut self.loaded_strength);
             self.booking.release(crate::rt::ledger::DIT_NONLINEAR);
@@ -5876,6 +5920,27 @@ mod tests {
             "an empty variable is unset"
         );
         assert!(auto.resolve(Some("maybe"), None, 0).is_err());
+    }
+
+    #[test]
+    fn preview_text_reserves_decode_space_and_excludes_conditioning() {
+        let mut req = Ltx2Request::new(&ltx2_19b_distilled(), "a cat", "/tmp/x");
+        req.two_stage = true;
+        req.width = 768;
+        req.height = 512;
+        req.frame_rate = 24.0;
+        req.num_frames = 121;
+        let need = 25 << 30;
+        assert!(preview_fits(&req, Some(41 << 30), need));
+        assert!(!preview_fits(&req, Some(40 << 30), need));
+        assert!(!preview_fits(&req, None, 0));
+        req.num_frames = 241;
+        assert!(!preview_fits(&req, Some(80 << 30), 0));
+        req.num_frames = 81;
+        req.frame_rate = 16.0;
+        assert!(preview_fits(&req, Some(17 << 30), 0));
+        req.image_path = Some("image.png".into());
+        assert!(!preview_fits(&req, Some(80 << 30), 0));
     }
 
     #[test]

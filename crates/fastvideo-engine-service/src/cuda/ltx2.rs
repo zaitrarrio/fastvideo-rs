@@ -331,6 +331,9 @@ impl Ltx2Model {
             inference_s: Some(t.denoise_s),
             stage_durations: stages(&[
                 ("text", t.text_s),
+                // The positive prompt is a substage of text (which can also
+                // include the negative prompt). Expose the actual auto decision.
+                (&format!("text_{}", out.text.mode), out.text.seconds),
                 ("image_encode", t.image_s),
                 ("audio_encode", t.audio_encode_s),
                 ("stage1", t.stage1_s),

@@ -1699,7 +1699,33 @@ mod tests {
             ltx.audio.as_ref().unwrap().channels as usize,
             cfg.vocoder.out_channels
         );
-        assert_eq!(ltx.fps.default, 24);
+        for name in [
+            "ltx25-distill-dense",
+            "ltx25-distill-sol",
+            "ltx25-distill-sol-nvfp4-taehv",
+        ] {
+            let caps = get(name);
+            assert!(caps.fps.allows(16) && caps.frames.contains(81));
+            assert_eq!(caps.fps.default, 24);
+            assert!(!caps.fps.container_only);
+            use fastvideo_protocol::{CanvasSpec, GenerationRequest, Length, ProtocolId, Snap};
+            let mut req = GenerationRequest::text(ProtocolId::OpenAiVideos, name, "a cat");
+            req.canvas = CanvasSpec::Exact {
+                width: 384,
+                height: 288,
+            };
+            req.timing.length = Length::Frames {
+                value: 81,
+                snap: Snap::Exact,
+            };
+            req.timing.fps = Some(16);
+            let job = fastvideo_protocol::negotiate(&req, &caps, &Default::default()).unwrap();
+            assert_eq!((job.num_frames, job.fps), (81, 16));
+            assert_eq!(job.post.crop, Some((384, 288)));
+            let model = cat.iter().find(|m| m.id.as_str() == name).unwrap();
+            crate::cuda::validate::check_job(&model.recipe, &job).unwrap();
+        }
+        assert!(!get("ltx25-a2v-guided").fps.allows(16));
         assert_eq!(ltx.canvas.multiple, 64);
         assert!(ltx.canvas.pad_and_crop);
         assert!(ltx.frames.contains(121) && !ltx.frames.contains(120));
