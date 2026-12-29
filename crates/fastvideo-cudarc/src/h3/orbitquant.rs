@@ -115,7 +115,7 @@ pub fn refuse_load(root: &Path, recipe: &str, explicit: Option<&Path>) -> Result
     if ORBITQUANT_LAYOUT_VERIFIED && ORBITQUANT_SCHEDULE_VERIFIED {
         return Ok(());
     }
-    let env_root = std::env::var_os(ORBITQUANT_ROOT_ENV).map(PathBuf::from);
+    let env_root = fastvideo_models::settings::env_var_os(ORBITQUANT_ROOT_ENV).map(PathBuf::from);
     let candidates = tree_candidates(root, env_root.as_deref(), explicit);
     for cand in &candidates {
         if cand.is_dir() {

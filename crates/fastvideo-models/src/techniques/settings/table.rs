@@ -323,6 +323,8 @@ mod rows {
             "ModelOpt NVFP4 DiT: activation scales from the checkpoint or measured per call."),
         row("FASTVIDEO_H3_NVFP4_ATTN", Layered, Text, "`1` / `on` / `true` / `nvfp4`, or `0` / `off` / `false` / `bf16` / empty (trimmed); anything else is an error", Value("0"), H3, "ffn_precision", Load,
             "ModelOpt NVFP4 DiT: attention linears in NVFP4 too."),
+        row("FASTVIDEO_H3_PI_ORBITQUANT_ROOT", Env, Text, "a directory", Computed("`h3-pi-orbitquant-w4a8` beside or under the base checkpoint root"), H3, "weights", Load,
+            "pi-H3 OrbitQuant W4A8 tree root (layout-gated; load refuses until the layout is verified)."),
         row("FASTVIDEO_H3_QUANT", Layered, Text, "`mxfp8`, `w8a8` or `off` (an unknown value is an error)", Computed("`mxfp8` on sm_100+ GPUs, the recipe's scoped default (VDN-H3: bf16)"), H3, "ffn_precision", Load,
             "H3 FP8 linear recipe: `mxfp8` (Sol-H3, the default on sm_100+ GPUs), `w8a8` (FastVideo) or `off` (bf16)."),
         row("FASTVIDEO_H3_REGEN_ROOT", Env, Text, "a directory", Computed("`<base_root>/../open-h3-regenerate-2k`"), H3, "weights", Load,
