@@ -45,7 +45,7 @@ usd_per_hr = 2.69
 usd_per_clip = 0.00249
 
 [last_validated]
-commit = "7e2ed95"
+commit = "f31f4f1f202270ccbd8dc34e83779df54e25a3a7"
 date = "2026-12-27"
 
 [[source]]
