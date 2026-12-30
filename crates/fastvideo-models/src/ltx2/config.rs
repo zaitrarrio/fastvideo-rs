@@ -1313,6 +1313,28 @@ mod tests {
     }
 
     #[test]
+    fn single_stage_geometry_admits_the_graph_cells() {
+        // The ltx25-distill-graph-nvfp4 cells: single-stage canvas
+        // multiple 32, so 512x288 and 384x288 are exact canvases (no
+        // pad_and_crop); two-stage (multiple 64) refuses both heights.
+        assert_eq!(canvas_multiple(false), 32);
+        assert_eq!(canvas_multiple(true), 64);
+        for (h, w, frames) in [(480, 768, 121), (288, 512, 121), (288, 384, 81)] {
+            assert!(check_geometry(h, w, frames, false).is_ok(), "{w}x{h}");
+        }
+        assert!(check_geometry(288, 512, 121, true).is_err());
+        assert!(check_geometry(288, 384, 81, true).is_err());
+        // Even 768x480 is not a two-stage canvas (480 is no multiple
+        // of 64): the served two-stage variants reach it through
+        // pad_and_crop, the graph variant runs it exactly.
+        assert!(check_geometry(480, 768, 121, true).is_err());
+        // 16 fps is a caps (families/ltx2.toml) value, not geometry: the
+        // audio token count it drives is exact at 81 frames.
+        let c = Ltx2TransformerConfig::ltx2_5_22b();
+        assert_eq!(c.audio_tokens(81, 16.0), 127);
+    }
+
+    #[test]
     fn python_round_is_half_even() {
         assert_eq!(round_half_even(0.5), 0.0);
         assert_eq!(round_half_even(1.5), 2.0);

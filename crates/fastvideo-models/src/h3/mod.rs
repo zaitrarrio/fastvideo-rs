@@ -7,6 +7,7 @@ pub mod config;
 pub mod lora;
 pub mod memory;
 pub mod mrope;
+pub mod orbitquant;
 pub mod packing;
 pub mod pika;
 pub mod presentation;

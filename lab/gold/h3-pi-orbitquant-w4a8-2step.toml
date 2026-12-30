@@ -1,0 +1,102 @@
+# Gold standard of `h3-pi-orbitquant-w4a8-2step` (h3, untiered): docs/adr/0009-gold-standard-files.md.
+# Every number is copied from the [[source]] that cites it; absent numbers are listed under [[gap]].
+# `fv-lab run gold` (plan D1/D3) fills [last_validated] and replaces these with its own run record.
+# pi-H3 OrbitQuant W4A8 2-step, T2V: layout-gated, the loader refuses the recipe by name
+# until the volume layout JSONs are inspected (docs/ports/h3-pi-orbitquant-w4a8.md). Nothing serves
+# a clip yet; untiered and not resident by default. Licence: MiniMax H3 Community License.
+
+schema = 1
+
+[model]
+variant = "h3-pi-orbitquant-w4a8-2step"
+family = "h3"
+
+[tier]
+gpu = "RTX PRO 6000 Blackwell"
+sm = 120
+vram_gib = 96
+offer = "runpod: NVIDIA RTX PRO 6000 Blackwell Server Edition, EU-RO-1 (plan §1: the gold-standard GPU)"
+
+[workload]
+width = 832
+height = 480
+frames = 124
+fps = 24
+steps = 2
+prompt_set = "scripts/gpu/prompts-eval.json (the five gate prompts)"
+note = "The winner cell from the fastvideo-ots Python receipts (832x480x124@24, 2 steps, 4.627 s median wall, peak alloc 24,425 MiB): the target this variant contests, not a Rust measurement. The Rust loader is layout-gated and refuses by name, so no Rust run exists and every number below stays a gap; the Python wall time is never copied as a Rust latency."
+
+[latency]
+
+[quality]
+
+[cost]
+
+[last_validated]
+
+[[source]]
+fields = ["workload"]
+path = "docs/ports/h3-pi-orbitquant-w4a8.md"
+heading = "What is implemented"
+date = "2026-12-27"
+note = "What the surface implements and what it refuses: layout/schedule unverified, named refusals at load. Not a measurement source."
+
+[[gap]]
+field = "latency.p50_s"
+why = "no gold run of this variant yet; the loader is layout-gated and refuses by name"
+
+[[gap]]
+field = "latency.min_s"
+why = "no gold run of this variant yet; the loader is layout-gated and refuses by name"
+
+[[gap]]
+field = "latency.max_s"
+why = "no gold run of this variant yet; the loader is layout-gated and refuses by name"
+
+[[gap]]
+field = "latency.denoise_s"
+why = "no gold run of this variant yet; the loader is layout-gated and refuses by name"
+
+[[gap]]
+field = "latency.decode_s"
+why = "no gold run of this variant yet; the loader is layout-gated and refuses by name"
+
+[[gap]]
+field = "latency.load_s"
+why = "no gold run of this variant yet; the loader is layout-gated and refuses by name"
+
+[[gap]]
+field = "latency.peak_gib"
+why = "no gold run of this variant yet; the Python peak alloc and the families/h3.toml min_vram_gib = 32 floor estimate are not Rust measurements"
+
+[[gap]]
+field = "latency.fps"
+why = "a clip, not a stream"
+
+[[gap]]
+field = "latency.ttff_s"
+why = "a clip, not a stream"
+
+[[gap]]
+field = "quality.psnr_vs_upstream_min_db"
+why = "no gold run of this variant yet; the loader is layout-gated and refuses by name"
+
+[[gap]]
+field = "quality.lpips_vs_upstream_max"
+why = "no gold run of this variant yet; the loader is layout-gated and refuses by name"
+
+[[gap]]
+field = "quality.sharpness_ratio"
+why = "no gold run of this variant yet; the loader is layout-gated and refuses by name"
+
+[[gap]]
+field = "quality.jitter_ratio"
+why = "no gold run of this variant yet; the loader is layout-gated and refuses by name"
+
+[[gap]]
+field = "cost.usd_per_hr"
+why = "no dated price copied; derived once a gold run measures latency"
+
+[[gap]]
+field = "cost.usd_per_clip"
+why = "derived from latency.p50_s, which has no gold run yet"

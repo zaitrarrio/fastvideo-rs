@@ -1101,13 +1101,20 @@ impl H3InferenceContract {
             "sol-h3-rtx" | "sol_h3_rtx" => Ok(Self::sol_h3_rtx()),
             "h3-plug-4step" => Ok(Self::plug_h3_4step()),
             n if super::pika::is_pika_recipe(n) => Ok(Self::pika_h3_flex()),
+            // pi-H3 OrbitQuant W4A8 2-step (super::orbitquant): the contract
+            // is unverified-from-receipts (no documented ladder); the device
+            // loader refuses these recipes by name until the checkpoint
+            // layout and schedule are verified on the weights volume.
+            n if super::orbitquant::is_orbitquant_recipe(n) => {
+                Ok(super::orbitquant::contract_unverified())
+            }
             n if is_omni_recipe(n) => Ok(Self::fasth3_omni()),
             "h3-plug-cfg" => Ok(Self::plug_h3_cfg()),
             n if super::regen::is_regen_recipe(n) => Ok(Self::regen_2k()),
             "sol-h3" | "sol_h3" | "sol-h3-t2v" | "sol-h3-i2v" | "sol-h3-ref2va"
             | "sol_h3_ref2va" => Ok(Self::sol_h3()),
             other => Err(format!(
-                "unknown H3 recipe '{other}' (8step|trim-8step|trim-8step-nvfp4[-fp4attn]|v2-nvfp4|4step-vsa-nvfp4|4step-vsa|4step-dense|sol-h3|sol-h3-spark|sol-h3-rtx|base|base-<N>step|h3-plug-4step|h3-plug-cfg|h3-regen-2k|larry-turbo[-<N>step]|lightx2v-turbo[-<N>step]|lightx2v-turbo-v0.1[-<N>step]|vdn-h3-<N>step|fasth3-omni-8step|pika-h3-flex|pika-h3-flex-ref2va)"
+                "unknown H3 recipe '{other}' (8step|trim-8step|trim-8step-nvfp4[-fp4attn]|v2-nvfp4|4step-vsa-nvfp4|4step-vsa|4step-dense|sol-h3|sol-h3-spark|sol-h3-rtx|base|base-<N>step|h3-plug-4step|h3-plug-cfg|h3-regen-2k|larry-turbo[-<N>step]|lightx2v-turbo[-<N>step]|lightx2v-turbo-v0.1[-<N>step]|vdn-h3-<N>step|fasth3-omni-8step|pika-h3-flex|pika-h3-flex-ref2va|h3-pi-orbitquant-w4a8-2step|h3-pi-orbitquant-w4a8-ref2step)"
             )),
         }
     }

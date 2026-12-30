@@ -29,7 +29,7 @@ use crate::native::Native;
 
 /// The gold files this binary was built with (`lab/gold/*.toml`, one per
 /// variant; `embedded_list_is_the_directory` holds it to the directory).
-pub const EMBEDDED_GOLD: [(&str, &str); 44] = [
+pub const EMBEDDED_GOLD: [(&str, &str); 47] = [
     (
         "lab/gold/fasth3-4step-vsa-480p-taeh3.toml",
         include_str!("../../../lab/gold/fasth3-4step-vsa-480p-taeh3.toml"),
@@ -123,6 +123,14 @@ pub const EMBEDDED_GOLD: [(&str, &str); 44] = [
         include_str!("../../../lab/gold/h3-lightx2v-turbo.toml"),
     ),
     (
+        "lab/gold/h3-pi-orbitquant-w4a8-2step.toml",
+        include_str!("../../../lab/gold/h3-pi-orbitquant-w4a8-2step.toml"),
+    ),
+    (
+        "lab/gold/h3-pi-orbitquant-w4a8-ref2step.toml",
+        include_str!("../../../lab/gold/h3-pi-orbitquant-w4a8-ref2step.toml"),
+    ),
+    (
         "lab/gold/h3-plug-4step.toml",
         include_str!("../../../lab/gold/h3-plug-4step.toml"),
     ),
@@ -157,6 +165,10 @@ pub const EMBEDDED_GOLD: [(&str, &str); 44] = [
     (
         "lab/gold/ltx25-distill-dense.toml",
         include_str!("../../../lab/gold/ltx25-distill-dense.toml"),
+    ),
+    (
+        "lab/gold/ltx25-distill-graph-nvfp4.toml",
+        include_str!("../../../lab/gold/ltx25-distill-graph-nvfp4.toml"),
     ),
     (
         "lab/gold/ltx25-distill-inplace.toml",

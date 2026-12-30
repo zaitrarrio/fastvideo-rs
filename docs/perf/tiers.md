@@ -30,6 +30,8 @@ Tier `gold`, commit `7e580e5`, ended 2026-10-26: 2 runs rendered as one run set 
 | `h3-larry-turbo` | - | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 1344x768x124, 6 steps | same | 52.76 job | 0.53 | 46.98 | 4.80 | 307.2 | 57.3 | 0.03649 | 2026-10-26 `7e580e5`, 0 d before the run set |
 | `h3-lightx2v-turbo-v01` | - | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 1344x768x124, 4 steps | same | 37.07 job | 0.41 | 31.37 | 4.84 | 183.7 | 57.3 | 0.02564 | 2026-10-26 `7e580e5`, 0 d before the run set |
 | `h3-lightx2v-turbo` | - | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 1344x768x124, 4 steps | same | 37.20 job | 0.53 | 31.38 | 4.84 | 295.3 | 57.3 | 0.02573 | 2026-10-26 `7e580e5`, 0 d before the run set |
+| `h3-pi-orbitquant-w4a8-2step` | - | not measured (no arm in the run set) | - | - | - | - | - | - | - | - | - | - | never |
+| `h3-pi-orbitquant-w4a8-ref2step` | - | not measured (no arm in the run set) | - | - | - | - | - | - | - | - | - | - | never |
 | `h3-plug-4step` | - | not measured (no arm in the run set) | - | - | - | - | - | - | - | - | - | - | never |
 | `h3-plug-cfg` | - | not measured (no arm in the run set) | - | - | - | - | - | - | - | - | - | - | never |
 | `h3-ref2v-max` | max | not measured (failed: exit 2) | - | - | - | - | - | - | - | - | - | - | never |
@@ -47,6 +49,7 @@ Tier `gold`, commit `7e580e5`, ended 2026-10-26: 2 runs rendered as one run set 
 |---|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|
 | `ltx25-a2v-guided` | max | not measured (failed: exit 2) | - | - | - | - | - | - | - | - | - | - | never |
 | `ltx25-distill-dense` | max | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 1920x1088x121, 11 steps | same | 110.19 job | 81.70 | 24.81 | 3.18 | 118.6 | 43.6 | 0.07622 | 2026-10-26 `7e580e5`, 0 d before the run set |
+| `ltx25-distill-graph-nvfp4` | turbo | not measured (no arm in the run set) | - | - | - | - | - | - | - | - | - | - | 2026-12-27 `f31f4f1`, -62 d before the run set |
 | `ltx25-distill-inplace` | - | not measured (no arm in the run set) | - | - | - | - | - | - | - | - | - | - | never |
 | `ltx25-distill-sol-nvfp4-taehv` | draft | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 1280x768x121, 11 steps | same | 13.85 job | 6.57 | 6.36 | 0.59 | 66.0 | 35.0 | 0.00958 | 2026-10-26 `7e580e5`, 0 d before the run set |
 | `ltx25-distill-sol` | turbo | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 1280x768x121, 11 steps | same | 16.92 job | 7.08 | 8.00 | 1.49 | 9.3 | 43.6 | 0.01170 | 2026-10-26 `7e580e5`, 0 d before the run set |

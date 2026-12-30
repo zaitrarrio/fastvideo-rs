@@ -118,6 +118,35 @@ impl Ltx2Schedule {
         Ok(Self::from_sigmas(&sigmas, 1000))
     }
 
+    /// The endpoint-preserving subset the Python LTX graph recipe runs
+    /// (fastvideo-ots `ltx.py::_sigmas`, the `ltx25-distill-graph-nvfp4`
+    /// variant): index `round(i * 7 / (steps - 1))` into the 8 distilled
+    /// values, both endpoints kept. Four steps are indices `[0, 2, 5, 7]`
+    /// — sigmas `[1, 0.9875, 0.909375, 0.421875]` — which is **not**
+    /// [`Self::distilled_subset`]`(4)` (FastVideo's gap-minimizing subset
+    /// over the 9-long table picks `[0, 5, 6, 7]`). The two rules agree
+    /// only at 8 steps. One step is `[1.0]`, as in the Python recipe.
+    pub fn distilled_graph_subset(steps: usize) -> Result<Self, String> {
+        let max_steps = DISTILLED_SIGMA_VALUES.len();
+        if steps < 1 || steps > max_steps {
+            return Err(format!(
+                "ltx2 distilled graph subset supports steps in [1, {max_steps}], got {steps}"
+            ));
+        }
+        if steps == 1 {
+            return Ok(Self::from_sigmas(&DISTILLED_SIGMA_VALUES[..1], 1000));
+        }
+        let last = (max_steps - 1) as f64;
+        let sigmas: Vec<f64> = (0..steps)
+            .map(|i| {
+                // Python round(): ties to even, as `round_half_even`.
+                let idx = super::config::round_half_even(i as f64 * last / (steps - 1) as f64);
+                DISTILLED_SIGMA_VALUES[idx as usize]
+            })
+            .collect();
+        Ok(Self::from_sigmas(&sigmas, 1000))
+    }
+
     /// The 3-step stage-2 schedule.
     pub fn distilled_stage_2() -> Self {
         Self::from_sigmas(&STAGE_2_DISTILLED_SIGMA_VALUES, 1000)
@@ -669,6 +698,39 @@ mod tests {
         );
         assert!(Ltx2Schedule::distilled_subset(0).is_err());
         assert!(Ltx2Schedule::distilled_subset(9).is_err());
+    }
+
+    #[test]
+    fn distilled_graph_subset_is_the_python_endpoint_rule() {
+        // fastvideo-ots ltx.py::_sigmas(DISTILLED_SIGMA_VALUES, 4):
+        // indices round(i * 7 / 3) = [0, 2, 5, 7].
+        let s4 = Ltx2Schedule::distilled_graph_subset(4).unwrap();
+        assert_eq!(s4.num_steps(), 4);
+        assert_eq!(s4.sigmas, vec![1.0, 0.9875, 0.909_375, 0.421_875, 0.0]);
+        assert_eq!(s4.timesteps, vec![1000.0, 987.5, 909.375, 421.875]);
+        // Not FastVideo's gap-minimizing subset, which picks [0, 5, 6, 7].
+        assert_ne!(s4, Ltx2Schedule::distilled_subset(4).unwrap());
+        assert_eq!(
+            Ltx2Schedule::distilled_subset(4).unwrap().sigmas,
+            vec![1.0, 0.909_375, 0.725, 0.421_875, 0.0]
+        );
+        // Endpoints at every count; 8 is the full list, 1 is [1.0].
+        assert_eq!(
+            Ltx2Schedule::distilled_graph_subset(8).unwrap(),
+            Ltx2Schedule::distilled()
+        );
+        assert_eq!(
+            Ltx2Schedule::distilled_graph_subset(1).unwrap().sigmas,
+            vec![1.0, 0.0]
+        );
+        for steps in 2..=8 {
+            let s = Ltx2Schedule::distilled_graph_subset(steps).unwrap();
+            assert_eq!(s.sigmas[0], 1.0);
+            assert_eq!(s.sigmas[steps - 1], 0.421_875);
+            assert!(s.sigmas.windows(2).all(|w| w[0] > w[1]));
+        }
+        assert!(Ltx2Schedule::distilled_graph_subset(0).is_err());
+        assert!(Ltx2Schedule::distilled_graph_subset(9).is_err());
     }
 
     #[test]

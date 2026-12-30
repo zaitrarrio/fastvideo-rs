@@ -406,3 +406,82 @@ text = "streamed"
 two_stage = true
 version = "2.5"
 weights = "${weights}/ltx25"
+
+# Single-stage 4-step distilled graph variant (docs/ports/ltx2.md
+# "Single-stage graph variant (ltx25-distill-graph-nvfp4, 2026-12-27)"):
+# the comfyicu NVFP4 transformer single file (tree ltx25-nvfp4), resident
+# FP8 text, CUDA-graph capture of each denoise step, no technique profile
+# (the sol/NVFP4-FFN profile would quantize at load). Turbo tier, listed
+# after ltx25-distill-sol so the ltx-turbo alias still resolves to sol
+# until a gold run earns the alias. min_vram_gib = 48 is an estimate
+# (Python peak 32.3 GiB at 768x480; no Rust gold run yet). Tree
+# ltx25-nvfp4 is PENDING_R2: recorded in weights-manifest.tsv, R2
+# publication not approved; the gold arm skips meanwhile.
+[[variants]]
+id = "ltx25-distill-graph-nvfp4"
+tier = "turbo"
+resident_default = true
+recipe_name = "ltx25-distill-single-stage-graph-nvfp4"
+trees = ["ltx25", "ltx25-nvfp4"]
+
+[variants.gpu]
+min_vram_gib = 48
+min_sm = 100
+needs = ["fp8", "nvfp4"]
+
+[variants.caps.frames]
+step = 8
+offset = 1
+min = 9
+max = 481
+
+[variants.caps.canvas]
+multiple = 32
+max_area = 8355840
+aspect = [0.25, 4.0]
+short_edges = [1080, 480, 720, 768, 1440, 2160, 288]
+
+[variants.caps.fps]
+allowed = [16, 24, 25, 48, 50]
+default = 24
+
+[variants.caps.refs]
+images = 0
+videos = 0
+audios = 0
+total = 0
+
+[variants.caps.knobs]
+seed = true
+negative = false
+steps = false
+guidance = false
+guidance_2 = false
+flow_shift = false
+
+[variants.serving]
+tasks = ["t2v"]
+frames_default = 121
+pad_and_crop = true
+
+[variants.serving.audio]
+native_rate = 48000
+channels = 2
+
+[variants.engine]
+a2v = "off"
+canvas = [768, 480]
+cuda_graphs = true
+dit = "${weights}/ltx25-nvfp4"
+dit_format = "comfy_nvfp4"
+family = "ltx2"
+refine_steps = 0
+sage_attention = false
+schedule = "distilled_graph"
+stage1_steps = 4
+stage2 = "dense"
+text = "resident"
+text_fp8 = true
+two_stage = false
+version = "2.5"
+weights = "${weights}/ltx25"

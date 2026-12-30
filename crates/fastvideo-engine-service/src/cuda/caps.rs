@@ -203,6 +203,76 @@ pub struct Ltx2Recipe {
     /// `ltx25-distill-inplace` only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_place: bool,
+    /// How `dit` is read ([`LtxDitFormat`]): the dense bf16 bundle, or
+    /// the comfyicu NVFP4 single file (`ltx25-nvfp4` tree; `weights`
+    /// stays the bf16 bundle). `ltx25-distill-graph-nvfp4` only.
+    #[serde(default, skip_serializing_if = "LtxDitFormat::is_dense")]
+    pub dit_format: LtxDitFormat,
+    /// Which distilled sigma subset the (single) stage runs
+    /// ([`LtxSchedule`]).
+    #[serde(default, skip_serializing_if = "LtxSchedule::is_subset")]
+    pub schedule: LtxSchedule,
+    /// Gemma resident with weight-only FP8 rows
+    /// (`PipelineOptions::text_fp8`; needs `text = "resident"`). The
+    /// graph variant's stand-in for the Python recipe's NF4 Gemma,
+    /// which is not implemented.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_fp8: bool,
+    /// Capture each graph-schedule step as a CUDA graph
+    /// (`PipelineOptions::cuda_graphs`; `FASTVIDEO_LTX2_GRAPHS=0` is
+    /// the explicit eager opt-out).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cuda_graphs: bool,
+}
+
+/// The single-stage 4-step NVFP4 graph variant's id (families/ltx2.toml).
+pub const LTX_GRAPH_NVFP4_ID: &str = "ltx25-distill-graph-nvfp4";
+/// Its flat weights tree (the comfyicu NVFP4 single file under
+/// `diffusion_models/`).
+pub const LTX_GRAPH_NVFP4_TREE: &str = "ltx25-nvfp4";
+
+/// How an LTX DiT checkpoint is read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LtxDitFormat {
+    /// Dense bf16 shards (every existing variant).
+    #[default]
+    Dense,
+    /// The comfyicu NVFP4 single file: published NVFP4 linears
+    /// (`comfy_quant` / `weight_scale` / `weight_scale_2`), resident
+    /// only, NVFP4 tensor cores (sm_100 / sm_120).
+    ComfyNvfp4,
+}
+
+impl LtxDitFormat {
+    pub fn is_dense(&self) -> bool {
+        *self == Self::Dense
+    }
+    pub fn is_comfy_nvfp4(self) -> bool {
+        self == Self::ComfyNvfp4
+    }
+}
+
+/// Which distilled sigma subset an LTX stage runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LtxSchedule {
+    /// FastVideo's gap-minimizing subset, ancestral on LTX-2.5.
+    #[default]
+    DistilledSubset,
+    /// The Python graph recipe's endpoint subset (4 steps: indices
+    /// `[0, 2, 5, 7]`), deterministic Euler, single-stage
+    /// text-to-video only.
+    DistilledGraph,
+}
+
+impl LtxSchedule {
+    pub fn is_subset(&self) -> bool {
+        *self == Self::DistilledSubset
+    }
+    pub fn is_graph(self) -> bool {
+        self == Self::DistilledGraph
+    }
 }
 
 /// How an LTX-2.5 model serves audio-to-video.
@@ -810,6 +880,14 @@ impl CudaModel {
                 if r.tae.is_some() { "taehv" } else { "full" }.to_owned(),
                 if r.ots_preview {
                     "LTX-2.5 distilled single-stage, four OTS Euler steps, conv VAE".to_owned()
+                } else if r.schedule.is_graph() {
+                    format!(
+                        "LTX-2.5 distilled single-stage {}-step (graph sigmas), comfy NVFP4 DiT, \
+                         resident {} text, {}CUDA graphs, conv VAE",
+                        r.stage1_steps,
+                        if r.text_fp8 { "FP8" } else { "bf16" },
+                        if r.cuda_graphs { "" } else { "no " },
+                    )
                 } else if r.a2v == LtxA2v::Guided {
                     format!(
                         "Audio-to-video, guided (A2VidPipelineTwoStage): the LTX-2.5 dev DiT, stage 1 {} steps \
@@ -3422,5 +3500,66 @@ mod tests {
         assert!(l.lora && l.recache && l.global_sink && !l.relative_rope);
         assert_eq!(l.preset, LongLivePreset::Longlive);
         assert_eq!(l.weights, PathBuf::from("/w/longlive-1.3b-safetensors"));
+    }
+
+    /// The graph variant's engine table (Lane C adds the variant to
+    /// families/ltx2.toml; the knobs parse here): single-stage,
+    /// 4 steps, comfy NVFP4 DiT, resident FP8 text, CUDA graphs.
+    /// Existing variants keep the defaults.
+    #[test]
+    fn ltx_graph_engine_table_parses() {
+        let engine: toml::Table = toml::from_str(
+            r#"
+            a2v = "off"
+            canvas = [768, 480]
+            cuda_graphs = true
+            dit = "${weights}/ltx25-nvfp4"
+            dit_format = "comfy_nvfp4"
+            family = "ltx2"
+            refine_steps = 0
+            sage_attention = false
+            schedule = "distilled_graph"
+            stage1_steps = 4
+            stage2 = "dense"
+            text = "resident"
+            text_fp8 = true
+            two_stage = false
+            version = "2.5"
+            weights = "${weights}/ltx25"
+            "#,
+        )
+        .unwrap();
+        let recipe = recipe_from_engine(&engine, &WeightLayout::new("/w")).unwrap();
+        let CudaRecipe::Ltx2(r) = &recipe else {
+            panic!("ltx2 recipe")
+        };
+        assert_eq!(LTX_GRAPH_NVFP4_ID, "ltx25-distill-graph-nvfp4");
+        assert_eq!(LTX_GRAPH_NVFP4_TREE, "ltx25-nvfp4");
+        assert!(!r.two_stage);
+        assert_eq!(r.stage1_steps, 4);
+        assert_eq!(r.refine_steps, 0);
+        assert!(r.dit_format.is_comfy_nvfp4());
+        assert!(r.schedule.is_graph());
+        assert!(r.text_fp8 && r.cuda_graphs);
+        assert_eq!(r.dit, PathBuf::from("/w/ltx25-nvfp4"));
+        assert_eq!(r.weights, PathBuf::from("/w/ltx25"));
+        // No profile: the sol/NVFP4-FFN profile would quantize at load.
+        assert!(r.profile.is_none());
+        let cat = catalog(&WeightLayout::default()).unwrap();
+        for m in &cat {
+            if let CudaRecipe::Ltx2(r) = &m.recipe {
+                if m.id.as_str() == LTX_GRAPH_NVFP4_ID {
+                    // The catalog row (families/ltx2.toml) carries the
+                    // graph table parsed above.
+                    assert!(!r.two_stage && r.stage1_steps == 4 && r.refine_steps == 0);
+                    assert!(r.dit_format.is_comfy_nvfp4() && r.schedule.is_graph());
+                    assert!(r.text_fp8 && r.cuda_graphs && r.profile.is_none());
+                    continue;
+                }
+                assert!(r.dit_format.is_dense(), "{}", m.id);
+                assert!(r.schedule.is_subset(), "{}", m.id);
+                assert!(!r.text_fp8 && !r.cuda_graphs, "{}", m.id);
+            }
+        }
     }
 }

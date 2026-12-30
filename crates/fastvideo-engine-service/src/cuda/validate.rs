@@ -103,6 +103,27 @@ pub fn h3(r: &H3Recipe, job: &ResolvedJob) -> Result<H3Geometry, ApiError> {
 /// IC-LoRA model: reference-to-video with one reference sheet), then
 /// `Ltx2Request::validate`'s geometry (multiples of 64 two-stage, 8k+1).
 pub fn ltx2(r: &Ltx2Recipe, job: &ResolvedJob) -> Result<(), ApiError> {
+    if r.schedule.is_graph() {
+        // The graph variant serves single-stage text-to-video only:
+        // no keyframes, reference, driving audio or edit (those cells
+        // are the two-stage variants').
+        if job.task != Task::T2V
+            || !job.keyframes.is_empty()
+            || !job.references.is_empty()
+            || job.audio_in.is_some()
+            || job.edit.is_some()
+        {
+            return Err(ApiError::invalid_param(
+                "task",
+                "ltx25-distill-graph-nvfp4 serves text-to-video only (no keyframes, reference, driving audio or edit)",
+            ));
+        }
+        if r.two_stage || r.ic_lora.is_some() || r.a2v != super::caps::LtxA2v::Off {
+            return Err(ApiError::internal(
+                "ltx2 graph recipe must be single-stage with a2v = off and no ic_lora",
+            ));
+        }
+    }
     ltx2_reference(job, r.ic_lora.is_some())?;
     let drive = matches!(
         job.audio_in,

@@ -377,6 +377,7 @@ process: the first read is cached).
 | `FASTVIDEO_H3_LTX_ADAPTER` | env | text: a path | found beside the H3 weights | per load | H3 | `weights` | Spark bridge LTX adapter checkpoint. |
 | `FASTVIDEO_H3_NVFP4_ACT` | env, then profile | text: `static` / empty or `dynamic` (trimmed); anything else is an error | `static` | per load | H3 | `ffn_precision` | ModelOpt NVFP4 DiT: activation scales from the checkpoint or measured per call. |
 | `FASTVIDEO_H3_NVFP4_ATTN` | env, then profile | text: `1` / `on` / `true` / `nvfp4`, or `0` / `off` / `false` / `bf16` / empty (trimmed); anything else is an error | `0` | per load | H3 | `ffn_precision` | ModelOpt NVFP4 DiT: attention linears in NVFP4 too. |
+| `FASTVIDEO_H3_PI_ORBITQUANT_ROOT` | env | text: a directory | `h3-pi-orbitquant-w4a8` beside or under the base checkpoint root | per load | H3 | `weights` | pi-H3 OrbitQuant W4A8 tree root (layout-gated; load refuses until the layout is verified). |
 | `FASTVIDEO_H3_QUANT` | env, then profile | text: `mxfp8`, `w8a8` or `off` (an unknown value is an error) | `mxfp8` on sm_100+ GPUs, the recipe's scoped default (VDN-H3: bf16) | per load | H3 | `ffn_precision` | H3 FP8 linear recipe: `mxfp8` (Sol-H3, the default on sm_100+ GPUs), `w8a8` (FastVideo) or `off` (bf16). |
 | `FASTVIDEO_H3_REGEN_ROOT` | env | text: a directory | `<base_root>/../open-h3-regenerate-2k` | per load | H3 | `weights` | Open-H3-Regenerate-2K tree (rank-576 LoRA, Sharp branches, latent upscaler, adaln_t_table.bin). |
 | `FASTVIDEO_H3_SOL_ATTN` | env, then profile | text: `off`, `rtx`, `engine`, `spark` (H3 technique adapter) | the recipe's route | per load | H3 | `attention_backend` | H3 Sol-Attn route: `spark` or `rtx`. |
@@ -420,6 +421,7 @@ process: the first read is cached).
 | `FASTVIDEO_LTX2_AUDIO_VAE` | env | text: a file or directory | `audio_vae/` or `ltx-2.5-audio-vae-bf16.safetensors` | per load | LTX-2 | `weights` | Audio encoder file or directory. |
 | `FASTVIDEO_LTX2_DIT` | env | text: a path | `$FASTVIDEO_LTX2_WEIGHTS/transformer` | per generate | H3 | `weights` | Override the Spark refiner's DiT path. |
 | `FASTVIDEO_LTX2_FBCACHE` | env | text: `1` or `fbcache` (trimmed, any case) | `0` | per generate | LTX-2 | `step_output` | LTX-2.5 stage-1 first-block cache. |
+| `FASTVIDEO_LTX2_GRAPHS` | env | text: `0`/`off`/`false` or `1`/`on`/`true` (trimmed, any case; empty = the recipe); anything else is an error | the recipe's cuda_graphs | per load | LTX-2 | `denoise` | CUDA graphs of the graph-schedule denoise steps; `0` is the explicit eager opt-out. |
 | `FASTVIDEO_LTX2_HOST_ROPE` | env, then profile | flag | `0` | per call | LTX-2 | `debug` | Compute the LTX-2 RoPE tables on the host. |
 | `FASTVIDEO_LTX2_HQ` | env | text: `1`, `hq` or `official` (trimmed, any case) | `0` | per generate | LTX-2 | `canvas` | 2.3-base 15+3 HQ contract (`fv-gpucheck ltx2 gen --model-version 2.3 --hq` runs it on the dev DiT). |
 | `FASTVIDEO_LTX2_IC_LORA` | env | text: a file (empty = unset) | unset | per load | LTX-2 | `lora` | IC-LoRA file when the request names none. |
