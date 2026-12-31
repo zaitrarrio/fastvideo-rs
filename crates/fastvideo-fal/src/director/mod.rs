@@ -16,6 +16,7 @@
 //! | [`upsample`] | the optional prompt upsampler per session (`configure.upsample`): which segment takes which expansion, expanded ahead (docs/serve/prompt-upsampling.md) |
 //! | [`engine`] | the thin adapter trait over the engine's clip sessions (fv-serve implements it over `EngineService`) |
 //! | [`vp8`] | intra-only VP8 (libwebp), the fallback when ffmpeg has no `libvpx` (else `fastvideo_media::vp8`), for offers without H.264 (open-source Chromium) |
+//! | [`headless`] (feature `director`) | a session without a peer: media to its output copy only, control over HTTP |
 //! | `service`, `session`, `media`, `routes` (feature `director`) | the WebRTC runtime: admission, heartbeats, the session task, lockstep playout and encoding, the HTTP routes |
 //!
 //! Chunks run as a clip session with continuity `AnchorLastFrame` (chunk
@@ -38,6 +39,8 @@ pub mod upsample;
 pub mod vp8;
 
 #[cfg(feature = "director")]
+pub mod headless;
+#[cfg(feature = "director")]
 pub mod media;
 #[cfg(feature = "director")]
 pub mod routes;
@@ -50,6 +53,8 @@ pub use engine::{
     ChunkBuild, ChunkOutput, DirectorClips, DirectorEngine, DirectorStream, StreamBlock,
 };
 
+#[cfg(feature = "director")]
+pub use headless::Headless;
 #[cfg(feature = "director")]
 pub use routes::routes;
 #[cfg(feature = "director")]

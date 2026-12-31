@@ -20,6 +20,8 @@ pub struct ChatRequest {
     pub system: String,
     pub user: String,
     pub temperature: f32,
+    /// The answer's `max_tokens`; `None`: not sent.
+    pub max_tokens: Option<u32>,
     /// `response_format` as sent (the director's strict `json_schema`);
     /// `None`: plain text.
     pub response_format: Option<Value>,

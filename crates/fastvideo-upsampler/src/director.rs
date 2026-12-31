@@ -37,11 +37,31 @@
 //! - **Per-family assembly** within the encoder's limit in tokens
 //!   ([`crate::assemble`]).
 //!
+//! From fastvideo-studio's Story writer (docs/adr/0026-headless-director-story-writer.md;
+//! blind-scored against this one on three 10-segment stories it won all
+//! three, and 11 of this one's 30 answers never ended):
+//!
+//! - **Bounded answers** ([`output_schema`]`(true)`, [`MAX_TOKENS`]): every
+//!   string and list has a limit, so a small model cannot run on in one
+//!   field until the JSON is cut. Off for hosted APIs whose strict mode
+//!   refuses `maxLength` ([`UpsamplerConfig::bounded`]).
+//! - **`opening`** (the motion already in progress) ahead of `action`, and
+//!   **`cut`** (a scene jump: the next clip must not continue the last
+//!   frame).
+//! - **One segment in full**: only the newest segment's action is shown,
+//!   the older ones by summary (a small model copies the text it is shown).
+//! - **No beat twice** ([`ask`]): an answer that tells a recent beat again
+//!   is asked for again, at most twice and within the call's timeout, with
+//!   the story's next turn and without the text it copied.
+//! - **A carried cast**: the entities the text names, and the last
+//!   segment's place and people when an answer names none, get their
+//!   descriptors ([`Registry::resolve`] accepts another spelling of an id).
+//!
 //! Where Rust needs a choice the TS does not make: lengths are Unicode
 //! scalar values; parsing is strict (serde requires every schema field but
 //! `music`, which defaults to empty); an unknown entity `kind` parses as
 //! [`EntityKind::Other`]; `next` is split into `user_message` →
-//! [`expand_with_hedge`] → `commit`; `memory = 0` keeps the whole ledger
+//! [`ask`] → `commit`; `memory = 0` keeps the whole ledger
 //! (`slice(-0)`).
 
 use std::sync::Arc;
@@ -127,6 +147,11 @@ pub struct SegmentRecord {
     pub direction_id: Option<String>,
     pub summary: String,
     pub prompt: String,
+    /// The opening and action as written: what the next request shows of
+    /// this segment and what the next answer must not repeat ("" in a
+    /// record from before the field).
+    #[serde(default)]
+    pub action: String,
 }
 
 /// `ExpandedSegment`: the record plus the entities this segment introduced.
@@ -135,6 +160,9 @@ pub struct ExpandedSegment {
     #[serde(flatten)]
     pub record: SegmentRecord,
     pub new_entities: Vec<Entity>,
+    /// A scene jump: the clip must not continue the last frame.
+    #[serde(default)]
+    pub cut: bool,
 }
 
 /// `DialogueLine`.
@@ -150,6 +178,11 @@ pub struct ExpansionOutput {
     pub beat_summary: String,
     pub entity_ids: Vec<String>,
     pub new_entities: Vec<Entity>,
+    /// The first moment of the segment: the motion already in progress.
+    /// Ours, like `music` and `cut`: required by the schema, "" when an
+    /// answer lacks it.
+    #[serde(default)]
+    pub opening: String,
     pub action: String,
     pub camera: String,
     pub lighting: String,
@@ -159,6 +192,18 @@ pub struct ExpansionOutput {
     #[serde(default)]
     pub music: String,
     pub dialogue: Vec<DialogueLine>,
+    /// A deliberate scene jump.
+    #[serde(default)]
+    pub cut: bool,
+}
+
+impl ExpansionOutput {
+    /// The opening and the action, as the clip shows them.
+    pub fn motion(&self) -> String {
+        format!("{} {}", self.opening.trim(), self.action.trim())
+            .trim()
+            .to_owned()
+    }
 }
 
 /// `UpsamplerConfig` without the transport (`baseUrl`, `apiKey`, `model`
@@ -181,6 +226,9 @@ pub struct UpsamplerConfig {
     pub tokenize: bool,
     /// The premise digest's calls, all of them.
     pub digest_timeout: Duration,
+    /// Length limits in the schema and `max_tokens` ([`output_schema`]).
+    /// Off for an API whose strict mode refuses `maxLength`.
+    pub bounded: bool,
 }
 
 impl Default for UpsamplerConfig {
@@ -194,6 +242,7 @@ impl Default for UpsamplerConfig {
             context_tokens: DEFAULT_CONTEXT_TOKENS,
             tokenize: true,
             digest_timeout: Duration::from_secs(120),
+            bounded: true,
         }
     }
 }
@@ -207,7 +256,9 @@ pub const OUTPUT_RESERVE_TOKENS: usize = 1_536;
 /// budget, whichever is larger).
 pub const REST_RESERVE_TOKENS: usize = 2_048;
 
-/// `SYSTEM_PROMPT`, verbatim.
+/// The system prompt: the spec's, with the rules of fastvideo-studio's
+/// Story writer (`opening`, `cut`, `music`, no repeated beat, the cast in
+/// `entity_ids`, short fields).
 pub const SYSTEM_PROMPT: &str = "You are the showrunner for a continuous, never-ending live video stream.
 Each turn you write the NEXT segment of one unbroken take. You receive the world bible,
 the registry of established entities, the recent segment history, and an optional new direction.
@@ -215,28 +266,58 @@ the registry of established entities, the recent segment history, and an optiona
 Rules:
 - Continue directly from the last segment. No recaps, no time skips unless the direction demands one.
 - If a direction is given, make it happen in this segment, staying consistent with established people and places.
-- If no direction is given, advance the story by one natural beat.
+- If no direction is given, advance the story by one natural beat: something visible must change. Never repeat or rephrase an action from the recent segments.
+- \"entity_ids\" lists every person and prop visible in this segment, and the one location it takes place in.
 - Refer to existing people, places, and props ONLY by their entity ids. Never describe their appearance.
 - Introduce a new entity only if the story needs it; give it a short id and a concrete visual descriptor.
+- \"opening\" is the first moment of this segment: restate the motion already in progress from the last segment so the clip starts mid-motion, not from rest. When a direction changes course, turn toward it from the opening; do not teleport.
 - \"action\" is present-tense, physical and visible: what moves, where, how. One continuous shot.
 - \"audio\" describes ambience, foley and score. Spoken words go only in \"dialogue\", verbatim.
+- \"music\" is the non-diegetic score only, or an empty string for none; then \"audio\" keeps ambience and foley.
+- \"cut\" is true only when the story jumps (new location, time skip) and the next segment must NOT continue visually from the last frame; otherwise false.
+- Keep every field short: one or two sentences, \"action\" at most 60 words.
 - Write concrete visual language. No meta commentary, no references to cameras \"filming a show\".";
 
-/// The rule added for the `music` field (ours).
-pub const MUSIC_RULE: &str = "- \"music\" is the non-diegetic score only, or an empty string for none; then \"audio\" keeps ambience and foley.";
-
-/// The system prompt sent: [`SYSTEM_PROMPT`] plus [`MUSIC_RULE`].
+/// The system prompt sent.
 pub fn system_prompt() -> String {
-    format!("{SYSTEM_PROMPT}\n{MUSIC_RULE}")
+    SYSTEM_PROMPT.to_owned()
 }
 
 /// The spec's sampling temperature.
 pub const TEMPERATURE: f32 = 0.8;
 
+/// Field limits in characters, and list limits. All of them at once stay
+/// under [`MAX_TOKENS`]; llama.cpp refuses a grammar whose repetition
+/// passes 2000.
+const LONG: usize = 600;
+const MEDIUM: usize = 300;
+const SHORT: usize = 160;
+const ID: usize = 40;
+const NAME: usize = 80;
+const MAX_IDS: usize = 8;
+const MAX_NEW: usize = 2;
+const MAX_LINES: usize = 2;
+/// The answer's `max_tokens` when bounded.
+pub const MAX_TOKENS: u32 = OUTPUT_RESERVE_TOKENS as u32;
+
 /// `OUTPUT_SCHEMA` (the `json_schema` object of `response_format`), plus
-/// `music` (required, as strict mode wants every property listed; an empty
-/// string is a valid answer).
-pub fn output_schema() -> Value {
+/// `opening`, `music` and `cut` (required, as strict mode wants every
+/// property listed). `bounded`: with `maxLength` / `maxItems`.
+pub fn output_schema(bounded: bool) -> Value {
+    let text = |max: usize| {
+        if bounded {
+            json!({"type": "string", "maxLength": max})
+        } else {
+            json!({"type": "string"})
+        }
+    };
+    let list = |max: usize, items: Value| {
+        if bounded {
+            json!({"type": "array", "maxItems": max, "items": items})
+        } else {
+            json!({"type": "array", "items": items})
+        }
+    };
     json!({
         "name": "segment",
         "strict": true,
@@ -247,47 +328,42 @@ pub fn output_schema() -> Value {
                 "beat_summary",
                 "entity_ids",
                 "new_entities",
+                "opening",
                 "action",
                 "camera",
                 "lighting",
                 "audio",
                 "music",
                 "dialogue",
+                "cut",
             ],
             "properties": {
-                "beat_summary": {"type": "string"},
-                "entity_ids": {"type": "array", "items": {"type": "string"}},
-                "new_entities": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": ["id", "kind", "name", "descriptor"],
-                        "properties": {
-                            "id": {"type": "string"},
-                            "kind": {"type": "string", "enum": ["character", "location", "prop"]},
-                            "name": {"type": "string"},
-                            "descriptor": {"type": "string"},
-                        },
+                "beat_summary": text(SHORT),
+                "entity_ids": list(MAX_IDS, text(ID)),
+                "new_entities": list(MAX_NEW, json!({
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["id", "kind", "name", "descriptor"],
+                    "properties": {
+                        "id": text(ID),
+                        "kind": {"type": "string", "enum": ["character", "location", "prop"]},
+                        "name": text(NAME),
+                        "descriptor": text(MEDIUM),
                     },
-                },
-                "action": {"type": "string"},
-                "camera": {"type": "string"},
-                "lighting": {"type": "string"},
-                "audio": {"type": "string"},
-                "music": {"type": "string"},
-                "dialogue": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": ["speaker_id", "line"],
-                        "properties": {
-                            "speaker_id": {"type": "string"},
-                            "line": {"type": "string"},
-                        },
-                    },
-                },
+                })),
+                "opening": text(MEDIUM),
+                "action": text(LONG),
+                "camera": text(SHORT),
+                "lighting": text(SHORT),
+                "audio": text(MEDIUM),
+                "music": text(SHORT),
+                "dialogue": list(MAX_LINES, json!({
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["speaker_id", "line"],
+                    "properties": {"speaker_id": text(ID), "line": text(SHORT)},
+                })),
+                "cut": {"type": "boolean"},
             },
         },
     })
@@ -316,6 +392,16 @@ impl Registry {
     pub fn values(&self) -> &[Entity] {
         &self.entries
     }
+    /// The entity a model means by `id`: the id, else the id or the name in
+    /// another spelling ("Malik" for `malik`, "The Rooftop" for `rooftop`).
+    pub fn resolve(&self, id: &str) -> Option<&Entity> {
+        self.get(id).or_else(|| {
+            let want = words(id);
+            self.entries
+                .iter()
+                .find(|e| !want.is_empty() && (words(&e.id) == want || words(&e.name) == want))
+        })
+    }
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -324,8 +410,59 @@ impl Registry {
     }
 }
 
-fn record_text(s: &SegmentRecord) -> String {
-    format!("[{}] {}\n{}", s.index, s.summary, s.prompt)
+/// `s` as lowercase words, a leading "the" dropped.
+fn words(s: &str) -> Vec<String> {
+    let mut w: Vec<String> = s
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if w.len() > 1 && w[0] == "the" {
+        w.remove(0);
+    }
+    w
+}
+
+/// `text` names the entity (its name or its id, whole words).
+fn mentions(text: &[String], e: &Entity) -> bool {
+    [words(&e.name), words(&e.id)]
+        .iter()
+        .any(|n| !n.is_empty() && text.windows(n.len()).any(|w| w == n.as_slice()))
+}
+
+/// Two beats tell the same thing: most of the longer words of the shorter
+/// one are in the other.
+fn same_beat(a: &str, b: &str) -> bool {
+    let set = |s: &str| -> std::collections::BTreeSet<String> {
+        words(s)
+            .into_iter()
+            .filter(|w| w.chars().count() > 3)
+            .collect()
+    };
+    let (a, b) = (set(a), set(b));
+    let least = a.len().min(b.len());
+    least >= 4 && a.intersection(&b).count() * 10 >= least * 7
+}
+
+/// How far back a repeated beat is looked for.
+const REPEAT_WINDOW: usize = 6;
+/// How often a repeated beat is asked for again.
+const REPEAT_RETRIES: usize = 2;
+
+/// A history entry: the summary, and in `full` what was seen on screen.
+fn record_text(s: &SegmentRecord, full: bool) -> String {
+    let body = if s.action.is_empty() {
+        &s.prompt
+    } else {
+        &s.action
+    };
+    let head = format!("[{}] {}", s.index, s.summary);
+    if full && !body.is_empty() {
+        format!("{head}\n{body}")
+    } else {
+        head
+    }
 }
 
 fn frame_lines(frames: Frames) -> String {
@@ -361,17 +498,21 @@ pub fn build_user_message(
         history,
         direction,
         Frames::default(),
+        None,
     )
 }
 
 /// The four sections of the spec, with the frame lines (ours) after the
-/// direction.
+/// direction. Only the newest segment is shown in full. `turn`: what a
+/// repeated beat is asked again with, the story's next turn; the past is
+/// then its summaries only.
 pub fn build_message(
     premise: &str,
     registry: &Registry,
     history: &[SegmentRecord],
     direction: Option<&Direction>,
     frames: Frames,
+    turn: Option<&str>,
 ) -> String {
     let entities = registry
         .values()
@@ -381,12 +522,15 @@ pub fn build_message(
         .join("\n");
     let recent = history
         .iter()
-        .map(record_text)
+        .enumerate()
+        .map(|(i, s)| record_text(s, turn.is_none() && i + 1 == history.len()))
         .collect::<Vec<_>>()
-        .join("\n\n");
-    let mut dir = match direction.filter(|d| !d.text.trim().is_empty()) {
-        Some(d) => format!("NEW DIRECTION:\n{}", d.text),
-        None => "NEW DIRECTION:\n(none, advance the story one beat)".to_owned(),
+        .join("\n");
+    let mut dir = match (direction.filter(|d| !d.text.trim().is_empty()), turn) {
+        (Some(d), Some(t)) => format!("NEW DIRECTION:\n{}\n{t}", d.text),
+        (Some(d), None) => format!("NEW DIRECTION:\n{}", d.text),
+        (None, Some(t)) => format!("NEW DIRECTION:\n{t}"),
+        (None, None) => "NEW DIRECTION:\n(none, advance the story one beat)".to_owned(),
     };
     let fl = frame_lines(frames);
     if !fl.is_empty() {
@@ -416,13 +560,16 @@ pub fn build_message(
 }
 
 /// The chat request of `callModel` for `user` (`images`: for a vision
-/// model, else empty).
-pub fn request_for(user: String, images: Vec<String>) -> ChatRequest {
+/// model, else empty; `bounded`: [`UpsamplerConfig::bounded`]).
+pub fn request_for(user: String, images: Vec<String>, bounded: bool) -> ChatRequest {
     ChatRequest {
         system: system_prompt(),
         user,
         temperature: TEMPERATURE,
-        response_format: Some(json!({"type": "json_schema", "json_schema": output_schema()})),
+        max_tokens: bounded.then_some(MAX_TOKENS),
+        response_format: Some(
+            json!({"type": "json_schema", "json_schema": output_schema(bounded)}),
+        ),
         images,
     }
 }
@@ -439,26 +586,59 @@ pub async fn call_model(
         .map_err(|e| UpsampleError::BadOutput(e.to_string()))
 }
 
-/// `expandWithHedge`: two concurrent calls with the hedge (one without),
-/// the first success wins, everything is aborted at the timeout.
-pub async fn expand_with_hedge(
-    backend: &Arc<dyn ChatBackend>,
-    hedge: bool,
-    timeout: Duration,
-    user: String,
-) -> Result<ExpansionOutput, UpsampleError> {
-    expand_request(backend, hedge, timeout, request_for(user, Vec::new())).await
+/// One segment's request and what its answer is checked against
+/// ([`Upsampler::ticket_after`]); owned, so a task can [`ask`] it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ticket {
+    pub user: String,
+    /// The message to ask again with when the answer repeats a recent beat.
+    pub retries: Vec<String>,
+    /// `(summary, action)` of the recent segments, newest first.
+    pub recent: Vec<(String, String)>,
+    pub bounded: bool,
 }
 
-/// [`expand_with_hedge`] for a prepared request (with images).
-pub async fn expand_request(
+impl Ticket {
+    /// Whether `out` tells a recent beat again.
+    pub fn repeated(&self, out: &ExpansionOutput) -> bool {
+        let motion = out.motion();
+        self.recent.iter().any(|(summary, action)| {
+            same_beat(summary, &out.beat_summary)
+                || (!action.is_empty() && same_beat(action, &motion))
+        })
+    }
+}
+
+/// `expandWithHedge`: two concurrent calls with the hedge (one without),
+/// the first success wins, everything is aborted at `timeout`. An answer
+/// that repeats a recent beat is asked for again in what is left of the
+/// timeout; the last answer stands.
+pub async fn ask(
     backend: &Arc<dyn ChatBackend>,
     hedge: bool,
     timeout: Duration,
-    req: ChatRequest,
+    ticket: &Ticket,
+    images: Vec<String>,
 ) -> Result<ExpansionOutput, UpsampleError> {
+    let t0 = Instant::now();
     let attempts = if hedge { 2 } else { 1 };
-    hedged(attempts, timeout, || call_model(backend.as_ref(), &req)).await
+    let req = request_for(ticket.user.clone(), images.clone(), ticket.bounded);
+    let mut out = hedged(attempts, timeout, || call_model(backend.as_ref(), &req)).await?;
+    for user in &ticket.retries {
+        let left = timeout.saturating_sub(t0.elapsed());
+        if left.is_zero() || !ticket.repeated(&out) {
+            break;
+        }
+        let req = request_for(user.clone(), images.clone(), ticket.bounded);
+        match hedged(attempts, left, || call_model(backend.as_ref(), &req)).await {
+            Ok(o) => out = o,
+            Err(e) => {
+                tracing::debug!(error = %e, "a repeated beat could not be asked again");
+                break;
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// `assemblePrompt` in the owner's prose layout, within `max_chars`
@@ -537,6 +717,8 @@ pub struct Upsampler {
     backend: Arc<dyn ChatBackend>,
     registry: Registry,
     ledger: Vec<SegmentRecord>,
+    /// The entities on screen in the last segment.
+    on_screen: Vec<String>,
     /// The series-bible digest that replaces a too-long premise.
     digest: Option<String>,
     chars_per_token: f64,
@@ -594,6 +776,7 @@ impl Upsampler {
             backend,
             registry,
             ledger: Vec::new(),
+            on_screen: Vec::new(),
             digest: None,
             chars_per_token: CHARS_PER_TOKEN,
             report: PremiseReport::default(),
@@ -758,6 +941,7 @@ impl Upsampler {
             system: DIGEST_SYSTEM_PROMPT.to_owned(),
             user: format!("Condense this series premise to at most {words} words:\n\n{text}"),
             temperature: 0.3,
+            max_tokens: None,
             response_format: None,
             images: Vec::new(),
         };
@@ -782,6 +966,7 @@ impl Upsampler {
         history: &[SegmentRecord],
         direction: Option<&Direction>,
         frames: Frames,
+        turn: Option<&str>,
     ) -> String {
         let m = self.cfg.memory;
         let window = if m == 0 {
@@ -795,12 +980,14 @@ impl Upsampler {
             &[],
             direction,
             frames,
+            turn,
         ));
         let budget = self.input_budget();
         let mut used = fixed;
         let mut start = window.len();
         while start > 0 {
-            let t = self.estimate(&record_text(&window[start - 1])) + 1;
+            let full = turn.is_none() && start == window.len();
+            let t = self.estimate(&record_text(&window[start - 1], full)) + 1;
             if used + t > budget {
                 break;
             }
@@ -813,32 +1000,35 @@ impl Upsampler {
             &window[start..],
             direction,
             frames,
+            turn,
         )
     }
 
     /// The prompt of `next(direction)` on the current state.
     pub fn user_message(&self, direction: Option<&Direction>) -> String {
-        self.budgeted(&self.registry, &self.ledger, direction, Frames::default())
+        self.ticket_after(&[], direction, Frames::default()).user
     }
 
-    /// The message for the segment after the `planned` ones (expanded but
+    /// The request for the segment after the `planned` ones (expanded but
     /// not executed), as if they had been committed.
-    pub fn user_message_after(
+    pub fn ticket_after(
         &self,
         planned: &[PlannedOutput],
         direction: Option<&Direction>,
         frames: Frames,
-    ) -> String {
-        if planned.is_empty() {
-            return self.budgeted(&self.registry, &self.ledger, direction, frames);
-        }
+    ) -> Ticket {
         let mut registry = self.registry.clone();
+        let mut on_screen = self.on_screen.clone();
         let keep = self.cfg.memory.max(50);
-        let mut history: Vec<SegmentRecord> =
-            self.ledger[self.ledger.len().saturating_sub(keep)..].to_vec();
+        let mut history: Vec<SegmentRecord> = if self.cfg.memory == 0 {
+            self.ledger.clone()
+        } else {
+            self.ledger[self.ledger.len().saturating_sub(keep)..].to_vec()
+        };
         for (k, p) in planned.iter().enumerate() {
             let (rec, _) = commit_into(
                 &mut registry,
+                &mut on_screen,
                 self.ledger.len() + k,
                 p.direction.as_ref(),
                 p.out.clone(),
@@ -847,7 +1037,26 @@ impl Upsampler {
             );
             history.push(rec);
         }
-        self.budgeted(&registry, &history, direction, frames)
+        let index = self.ledger.len() + planned.len();
+        let message =
+            |turn: Option<&str>| self.budgeted(&registry, &history, direction, frames, turn);
+        Ticket {
+            user: message(None),
+            retries: if history.is_empty() {
+                Vec::new()
+            } else {
+                (0..REPEAT_RETRIES)
+                    .map(|k| message(Some(&turn(&registry, &on_screen, index + k))))
+                    .collect()
+            },
+            recent: history
+                .iter()
+                .rev()
+                .take(REPEAT_WINDOW)
+                .map(|s| (s.summary.clone(), s.action.clone()))
+                .collect(),
+            bounded: self.cfg.bounded,
+        }
     }
 
     /// The second half of `next`: accept the new entities (new ids only),
@@ -857,8 +1066,10 @@ impl Upsampler {
         direction: Option<&Direction>,
         out: ExpansionOutput,
     ) -> ExpandedSegment {
+        let cut = out.cut;
         let (record, accepted) = commit_into(
             &mut self.registry,
+            &mut self.on_screen,
             self.ledger.len(),
             direction,
             out,
@@ -869,20 +1080,43 @@ impl Upsampler {
         ExpandedSegment {
             record,
             new_entities: accepted,
+            cut,
         }
     }
 
     /// The prompt of a segment whose expansion failed: the direction's
-    /// text, else the last executed segment's prompt, else the premise (its
+    /// text after the descriptors of the place and the cast it goes on
+    /// with (those that fit; the direction is never what is cut for them),
+    /// else the last executed segment's prompt, else the premise (its
     /// digest), within the limit. Never the whole premise when it is over.
     pub fn fallback_prompt(&self, direction: Option<&str>) -> String {
-        let text = direction
-            .map(str::trim)
-            .filter(|d| !d.is_empty())
-            .or_else(|| self.last_prompt())
-            .unwrap_or_else(|| self.premise_text());
         let limit = &self.cfg.limit;
-        cut_to_fit(text, &|s: &str| limit.fits(s))
+        let fits = |s: &str| limit.fits(s);
+        if let Some(d) = direction.map(str::trim).filter(|d| !d.is_empty()) {
+            let mut parts: Vec<String> = Vec::new();
+            for id in cast_of(&self.registry, &self.on_screen, &[], d, false) {
+                match self.registry.get(&id) {
+                    Some(e) if e.kind == EntityKind::Location => {
+                        parts.insert(0, sentence(&e.descriptor));
+                    }
+                    Some(e) => parts.push(sentence(&format!("{}: {}", e.name, e.descriptor))),
+                    None => {}
+                }
+            }
+            loop {
+                let mut p = parts.clone();
+                p.push(d.to_owned());
+                let p = p.join(" ");
+                if fits(&p) {
+                    return p;
+                }
+                if parts.pop().is_none() {
+                    return cut_to_fit(d, &fits);
+                }
+            }
+        }
+        let text = self.last_prompt().unwrap_or_else(|| self.premise_text());
+        cut_to_fit(text, &fits)
     }
 
     /// `next(direction)`.
@@ -890,8 +1124,15 @@ impl Upsampler {
         &mut self,
         direction: Option<Direction>,
     ) -> Result<ExpandedSegment, UpsampleError> {
-        let user = self.user_message(direction.as_ref());
-        let out = expand_with_hedge(&self.backend, self.cfg.hedge, self.cfg.timeout, user).await?;
+        let ticket = self.ticket_after(&[], direction.as_ref(), Frames::default());
+        let out = ask(
+            &self.backend,
+            self.cfg.hedge,
+            self.cfg.timeout,
+            &ticket,
+            Vec::new(),
+        )
+        .await?;
         Ok(self.commit(direction.as_ref(), out))
     }
 
@@ -904,8 +1145,90 @@ impl Upsampler {
     }
 }
 
+/// `s` ending in sentence punctuation.
+fn sentence(s: &str) -> String {
+    let t = s.trim();
+    if t.is_empty() || t.ends_with(['.', '!', '?', '…', '"']) {
+        t.to_owned()
+    } else {
+        format!("{t}.")
+    }
+}
+
+/// What happens next when the model has nothing new: someone who is not on
+/// screen arrives, the story moves to another place, or something unplanned
+/// happens, in turn.
+fn turn(registry: &Registry, on_screen: &[String], n: usize) -> String {
+    let away = |kind: EntityKind| {
+        let v: Vec<&str> = registry
+            .values()
+            .iter()
+            .filter(|e| e.kind == kind && !on_screen.contains(&e.id))
+            .map(|e| e.name.as_str())
+            .collect();
+        (!v.is_empty()).then(|| v[n / 3 % v.len()])
+    };
+    let event = "Something nobody planned happens and changes what they are doing.";
+    match n % 3 {
+        0 => away(EntityKind::Character).map_or_else(
+            || event.to_owned(),
+            |e| format!("{e} arrives and does something that changes the scene."),
+        ),
+        1 => away(EntityKind::Location).map_or_else(
+            || event.to_owned(),
+            |e| format!("They have left for {e}; show what they do there. This is a cut."),
+        ),
+        _ => event.to_owned(),
+    }
+}
+
+/// The registry ids on screen: the ones the answer gives, the entities its
+/// text names and, on a take that goes on, the last segment's place (and
+/// its cast when nobody is named). A descriptor reaches the prompt only
+/// through these ids: without them a chained clip drifts to other people.
+fn cast_of(
+    registry: &Registry,
+    on_screen: &[String],
+    given: &[String],
+    text: &str,
+    cut: bool,
+) -> Vec<String> {
+    fn add(ids: &mut Vec<String>, e: &Entity) {
+        if !ids.contains(&e.id) {
+            ids.push(e.id.clone());
+        }
+    }
+    let is_place = |id: &String| {
+        registry
+            .get(id)
+            .is_some_and(|e| e.kind == EntityKind::Location)
+    };
+    let mut ids: Vec<String> = Vec::new();
+    for e in given.iter().filter_map(|id| registry.resolve(id)) {
+        add(&mut ids, e);
+    }
+    let text = words(text);
+    for e in registry.values().iter().filter(|e| mentions(&text, e)) {
+        if e.kind != EntityKind::Location || !ids.iter().any(is_place) {
+            add(&mut ids, e);
+        }
+    }
+    if !cut {
+        let nobody = ids.iter().all(is_place);
+        let nowhere = !ids.iter().any(is_place);
+        for e in on_screen.iter().filter_map(|id| registry.get(id)) {
+            let place = e.kind == EntityKind::Location;
+            if (place && nowhere) || (!place && nobody) {
+                add(&mut ids, e);
+            }
+        }
+    }
+    ids
+}
+
 fn commit_into(
     registry: &mut Registry,
+    on_screen: &mut Vec<String>,
     index: usize,
     direction: Option<&Direction>,
     mut out: ExpansionOutput,
@@ -915,13 +1238,42 @@ fn commit_into(
     let accepted: Vec<Entity> = out
         .new_entities
         .iter()
-        .filter(|e| !registry.has(&e.id))
+        .filter(|e| {
+            !e.id.trim().is_empty() && !e.descriptor.trim().is_empty() && !registry.has(&e.id)
+        })
         .cloned()
         .collect();
     for e in &accepted {
         registry.set(e.clone());
     }
-    out.entity_ids.retain(|id| registry.has(id));
+    // A field that ran into its limit ends at a sentence or a word.
+    for (f, max) in [
+        (&mut out.beat_summary, SHORT),
+        (&mut out.opening, MEDIUM),
+        (&mut out.action, LONG),
+        (&mut out.camera, SHORT),
+        (&mut out.lighting, SHORT),
+        (&mut out.audio, MEDIUM),
+        (&mut out.music, SHORT),
+    ] {
+        if cfg.bounded && f.chars().count() >= max {
+            *f = cut_to_fit(f, &|s: &str| s.chars().count() < max);
+        }
+    }
+    for d in &mut out.dialogue {
+        if let Some(e) = registry.resolve(&d.speaker_id) {
+            d.speaker_id = e.id.clone();
+        }
+    }
+    let given: Vec<String> = out
+        .entity_ids
+        .iter()
+        .chain(out.dialogue.iter().map(|d| &d.speaker_id))
+        .cloned()
+        .collect();
+    let action = out.motion();
+    out.entity_ids = cast_of(registry, on_screen, &given, &action, out.cut);
+    on_screen.clone_from(&out.entity_ids);
     let record = SegmentRecord {
         index,
         direction_id: direction
@@ -929,6 +1281,7 @@ fn commit_into(
             .map(|d| d.id.clone()),
         summary: out.beat_summary.clone(),
         prompt: assemble(cfg.layout, &out, registry, world, &cfg.limit),
+        action,
     };
     (record, accepted)
 }
@@ -973,12 +1326,24 @@ mod tests {
             beat_summary: "Mara climbs the stairs.".into(),
             entity_ids: vec!["mara".into(), "tower".into(), "ghost".into()],
             new_entities: vec![],
+            opening: String::new(),
             action: "Mara climbs the spiral stairs, lamp swinging.".into(),
             camera: "slow tracking shot upward".into(),
             lighting: "warm lamp glow against blue dusk".into(),
             audio: "wind howling, iron steps clanging".into(),
             music: String::new(),
             dialogue: vec![],
+            cut: false,
+        }
+    }
+
+    /// `n` answers no two of which tell the same beat.
+    fn beat(n: usize) -> ExpansionOutput {
+        let w = |k: usize| format!("alpha{n}x{k} bravo{n}x{k} delta{n}x{k} gamma{n}x{k}");
+        ExpansionOutput {
+            beat_summary: w(0),
+            action: w(1),
+            ..out()
         }
     }
 
@@ -1011,12 +1376,14 @@ mod tests {
                 direction_id: None,
                 summary: "s0".into(),
                 prompt: "p0".into(),
+                action: "a0".into(),
             },
             SegmentRecord {
                 index: 1,
                 direction_id: Some("2".into()),
                 summary: "s1".into(),
                 prompt: "p1".into(),
+                action: "a1".into(),
             },
         ];
         let d = Direction {
@@ -1027,7 +1394,7 @@ mod tests {
             build_user_message(&w, &r, &h, Some(&d)),
             "WORLD BIBLE:\nA lighthouse keeper on a stormy island.\n\n\
              ESTABLISHED ENTITIES:\n- mara (character, \"Mara\")\n- tower (location, \"The lighthouse\")\n\n\
-             RECENT SEGMENTS (oldest first):\n[0] s0\np0\n\n[1] s1\np1\n\n\
+             RECENT SEGMENTS (oldest first):\n[0] s0\n[1] s1\na1\n\n\
              NEW DIRECTION:\nA ship appears."
         );
         // Frames (ours): one line each under the direction, no description.
@@ -1041,6 +1408,7 @@ mod tests {
                 end: true,
                 attached: false,
             },
+            None,
         );
         assert!(m.ends_with(
             "NEW DIRECTION:\n(none, advance the story one beat)\n\
@@ -1056,7 +1424,8 @@ mod tests {
                 first: true,
                 end: false,
                 attached: true
-            }
+            },
+            None,
         )
         .contains("(attached)"));
     }
@@ -1190,7 +1559,7 @@ mod tests {
             ),
         ];
         o1.entity_ids = vec!["tower".into(), "ship".into(), "mara".into(), "nope".into()];
-        let mut o2 = out();
+        let mut o2 = beat(2);
         o2.new_entities = vec![ent("ship", EntityKind::Prop, "Ship 2", "different")];
         let be = canned(vec![
             Ok(serde_json::to_string(&o1).unwrap()),
@@ -1245,7 +1614,8 @@ mod tests {
         assert_eq!(snap.registry[2].name, "The ship");
         assert_eq!(snap.ledger.len(), 2);
         let seen = be.seen.lock().unwrap();
-        assert!(seen[0].system.starts_with(SYSTEM_PROMPT) && seen[0].system.ends_with(MUSIC_RULE));
+        assert_eq!(seen[0].system, SYSTEM_PROMPT);
+        assert_eq!(seen[0].max_tokens, Some(MAX_TOKENS));
         assert_eq!(seen[0].temperature, 0.8);
         assert_eq!(
             seen[0].response_format.as_ref().unwrap()["json_schema"]["name"],
@@ -1271,16 +1641,23 @@ mod tests {
             serde_json::from_str(r#"{"id":"x","kind":"animal","name":"X","descriptor":"d"}"#)
                 .unwrap();
         assert_eq!(e.kind, EntityKind::Other);
-        let schema = output_schema();
+        let schema = output_schema(false);
         assert_eq!(
             schema["schema"]["properties"]["new_entities"]["items"]["properties"]["kind"]["enum"],
             json!(["character", "location", "prop"])
         );
-        // `music` is listed in `required` (strict) and is a plain string.
-        assert!(schema["schema"]["required"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("music")));
+        // Strict mode wants every property in `required`; `music` is a
+        // plain string.
+        let props = schema["schema"]["properties"].as_object().unwrap();
+        for k in props.keys() {
+            assert!(
+                schema["schema"]["required"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(k)),
+                "{k}"
+            );
+        }
         assert_eq!(
             schema["schema"]["properties"]["music"],
             json!({"type": "string"})
@@ -1384,8 +1761,8 @@ mod tests {
             be,
         );
         let mut o = out();
-        o.action = long_premise(2_000);
-        for _ in 0..20 {
+        o.beat_summary = long_premise(150);
+        for _ in 0..50 {
             u.commit(None, o.clone());
         }
         let d = Direction {
@@ -1404,14 +1781,14 @@ mod tests {
                 && m.contains("- mara (character")
                 && m.ends_with("NEW DIRECTION:\nThe storm breaks.")
         );
-        let kept: Vec<usize> = (0..20)
+        let kept: Vec<usize> = (0..50)
             .filter(|i| m.contains(&format!("\n[{i}] ")))
             .collect();
-        assert!(!kept.is_empty() && kept.len() < 20, "{kept:?}");
-        assert_eq!(*kept.last().unwrap(), 19, "the newest stays");
+        assert!(!kept.is_empty() && kept.len() < 50, "{kept:?}");
+        assert_eq!(*kept.last().unwrap(), 49, "the newest stays");
         assert_eq!(
             kept,
-            (kept[0]..20).collect::<Vec<_>>(),
+            (kept[0]..50).collect::<Vec<_>>(),
             "a contiguous newest run"
         );
     }
@@ -1518,7 +1895,7 @@ mod tests {
             }),
             out: o,
         }];
-        let m = u.user_message_after(&planned, None, Frames::default());
+        let m = u.ticket_after(&planned, None, Frames::default()).user;
         assert!(
             m.contains("[0] planned one\n") && m.contains("- ship (prop, \"Ship\")"),
             "{m}"
@@ -1550,6 +1927,151 @@ mod tests {
         assert_eq!(u.fallback_prompt(Some("Night falls.")), "Night falls.");
         u.commit(None, out());
         assert_eq!(u.fallback_prompt(None), u.last_prompt().unwrap());
+    }
+
+    /// With every string and list at its limit the answer still ends inside
+    /// `max_tokens` (at 2.5 characters a token, worse than Qwen's English),
+    /// and nothing in the schema is unbounded. 11 of 30 answers of the
+    /// unbounded schema never ended on a local 4B.
+    #[test]
+    fn a_bounded_answer_ends_within_max_tokens() {
+        fn walk(v: &Value, path: &str) -> usize {
+            match v["type"].as_str() {
+                Some("string") if v.get("enum").is_some() => 12,
+                Some("string") => {
+                    let n = v["maxLength"]
+                        .as_u64()
+                        .unwrap_or_else(|| panic!("{path} has no maxLength"));
+                    assert!(n < 2000, "{path}: llama.cpp refuses the repetition");
+                    n as usize + 3
+                }
+                Some("array") => {
+                    let n = v["maxItems"]
+                        .as_u64()
+                        .unwrap_or_else(|| panic!("{path} has no maxItems"));
+                    n as usize * walk(&v["items"], path)
+                }
+                Some("object") => v["properties"]
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .map(|(k, x)| k.len() + 4 + walk(x, &format!("{path}.{k}")))
+                    .sum(),
+                Some("boolean") => 5,
+                t => panic!("{path}: {t:?}"),
+            }
+        }
+        let n = walk(&output_schema(true)["schema"], "$");
+        assert!(n as f64 / 2.5 < f64::from(MAX_TOKENS), "{n} characters");
+        let open = output_schema(false).to_string();
+        assert!(!open.contains("maxLength") && !open.contains("maxItems"));
+        let q = request_for("u".into(), Vec::new(), false);
+        assert_eq!(q.max_tokens, None);
+    }
+
+    /// An answer that tells the last beat again is asked for again with the
+    /// story's next turn and without the text it copied; the new answer is
+    /// what is recorded.
+    #[tokio::test]
+    async fn a_repeated_beat_is_asked_for_again() {
+        let be = canned(vec![
+            Ok(serde_json::to_string(&out()).unwrap()),
+            Ok(serde_json::to_string(&out()).unwrap()),
+            Ok(serde_json::to_string(&beat(7)).unwrap()),
+        ]);
+        let mut u = Upsampler::new(cfg(), world(), be.clone());
+        u.next(None).await.unwrap();
+        let s = u
+            .next(Some(Direction {
+                id: "2".into(),
+                text: "The lamp dies.".into(),
+            }))
+            .await
+            .unwrap();
+        assert_eq!(s.record.summary, beat(7).beat_summary);
+        let seen = be.seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert!(seen[1].user.contains("lamp swinging"), "{}", seen[1].user);
+        let again = &seen[2].user;
+        assert!(!again.contains("lamp swinging"), "{again}");
+        assert!(again.contains("[0] Mara climbs the stairs."), "{again}");
+        assert!(
+            again.contains("NEW DIRECTION:\nThe lamp dies.\n"),
+            "the direction stays: {again}"
+        );
+    }
+
+    /// Asked again at most twice; then the last answer stands. A failed
+    /// retry keeps the answer there is.
+    #[tokio::test]
+    async fn a_stubborn_repeat_stands() {
+        let o = || Ok(serde_json::to_string(&out()).unwrap());
+        let be = canned(vec![o(), o(), o(), o(), beat_err()]);
+        let mut u = Upsampler::new(cfg(), world(), be.clone());
+        u.next(None).await.unwrap();
+        u.next(None).await.unwrap();
+        assert_eq!(be.seen.lock().unwrap().len(), 4);
+        let be = canned(vec![o(), o(), beat_err()]);
+        let mut u = Upsampler::new(cfg(), world(), be.clone());
+        u.next(None).await.unwrap();
+        assert_eq!(
+            u.next(None).await.unwrap().record.summary,
+            out().beat_summary
+        );
+    }
+
+    fn beat_err() -> Result<String, UpsampleError> {
+        Err(UpsampleError::NoContent)
+    }
+
+    /// The place and the people go on when an answer names none; another
+    /// spelling of an id is still the entity; a cut carries nothing over.
+    #[test]
+    fn the_cast_is_carried_over() {
+        let mut u = Upsampler::new(cfg(), world(), canned(vec![]));
+        u.commit(None, out());
+        let mut o = beat(1);
+        o.entity_ids = vec![];
+        let s = u.commit(None, o.clone());
+        assert!(
+            s.record.prompt.contains("a wiry woman in her sixties")
+                && s.record.prompt.contains("a white stone lighthouse"),
+            "{}",
+            s.record.prompt
+        );
+        o.entity_ids = vec!["The Lighthouse".into()];
+        o.action = "MARA waves.".into();
+        let s = u.commit(None, o.clone());
+        assert!(s.record.prompt.contains("a white stone lighthouse"));
+        assert!(s.record.prompt.contains("a wiry woman in her sixties"));
+        let mut o = beat(2);
+        o.entity_ids = vec![];
+        o.cut = true;
+        let s = u.commit(None, o);
+        assert!(s.cut && !s.record.prompt.contains("wiry woman"));
+        // The fallback names them too, and keeps the direction whole.
+        let u = {
+            let mut u = Upsampler::new(cfg(), world(), canned(vec![]));
+            u.commit(None, out());
+            u
+        };
+        let p = u.fallback_prompt(Some("Mara turns to the sea."));
+        assert!(p.starts_with("a white stone lighthouse"), "{p}");
+        assert!(p.contains("Mara: a wiry woman") && p.ends_with("Mara turns to the sea."));
+    }
+
+    /// The clip starts with the motion in progress.
+    #[test]
+    fn the_opening_comes_before_the_action() {
+        let mut u = Upsampler::new(cfg(), world(), canned(vec![]));
+        let mut o = out();
+        o.opening = "Mara is already mid-stride.".into();
+        let s = u.commit(None, o);
+        assert!(s
+            .record
+            .prompt
+            .contains("Mara is already mid-stride. Mara climbs the spiral stairs, lamp swinging."));
+        assert!(s.record.action.starts_with("Mara is already mid-stride."));
     }
 
     #[test]

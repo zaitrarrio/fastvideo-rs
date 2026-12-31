@@ -139,6 +139,9 @@ pub struct Settings {
     /// Ask the LLM server's `/tokenize` for exact counts (once; a server
     /// without it is remembered).
     pub tokenize: bool,
+    /// Director: length limits in the answer's schema and `max_tokens`
+    /// ([`UpsamplerConfig::bounded`]).
+    pub bounded: bool,
 }
 
 impl Default for Settings {
@@ -155,6 +158,7 @@ impl Default for Settings {
             deck_size: 6,
             vision: false,
             tokenize: true,
+            bounded: true,
         }
     }
 }
@@ -349,6 +353,7 @@ impl Service {
             timeout: self.settings.timeout,
             context_tokens: self.settings.context_tokens,
             tokenize: self.settings.tokenize,
+            bounded: self.settings.bounded,
             digest_timeout: self.settings.timeout.max(Duration::from_secs(120)),
         };
         Upsampler::new(cfg, world, self.backend.clone())

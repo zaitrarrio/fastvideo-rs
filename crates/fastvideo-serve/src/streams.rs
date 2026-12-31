@@ -281,7 +281,7 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn err_reply(e: &ApiError) -> Response {
+pub(crate) fn err_reply(e: &ApiError) -> Response {
     // Design §5.2: `/fv/v1/streams` answers busy with 429.
     let status = match e.kind {
         ErrorKind::Conflict => StatusCode::TOO_MANY_REQUESTS,

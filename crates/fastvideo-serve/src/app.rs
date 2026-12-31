@@ -785,6 +785,8 @@ impl App {
                 host.clone(),
                 Some(edge_sessions.clone()),
             );
+            streams = streams
+                .merge(crate::director_sessions::routes(svc.clone()).with_state(ctx.clone()));
             fal_extra = fastvideo_fal::director::routes(svc);
         }
         #[allow(unused_mut)]

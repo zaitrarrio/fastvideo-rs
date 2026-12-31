@@ -44,6 +44,8 @@ pub mod console;
 pub mod deploy;
 #[cfg(all(feature = "fal", feature = "webrtc"))]
 pub mod director;
+#[cfg(all(feature = "fal", feature = "webrtc"))]
+pub mod director_sessions;
 /// The edge on the host: family objects, the registry and the public front
 /// in one process (tests, the compat suites, `fv-edge-local`).
 #[cfg(feature = "http-client")]

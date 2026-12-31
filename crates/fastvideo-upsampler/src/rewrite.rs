@@ -302,6 +302,7 @@ pub fn request(spec: &RewriteSpec, prompt: &str) -> ChatRequest {
         system: system_prompt(spec),
         user: prompt.to_owned(),
         temperature: 0.6,
+        max_tokens: None,
         response_format: None,
         images: Vec::new(),
     }

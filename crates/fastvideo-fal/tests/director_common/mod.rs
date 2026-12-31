@@ -21,6 +21,7 @@ use fastvideo_fal::director::{
 };
 use fastvideo_fal::{router_with, FalApp, FalConfig};
 use fastvideo_media::clock::{Clock, ManualClock};
+use fastvideo_media::output::OutputHook;
 use fastvideo_media::video::EncoderBackend;
 use fastvideo_protocol::{ApiError, Job, JobId, ModelCaps, SessionSpec, Tier};
 use fastvideo_serve_kit::{Auth, AuthMode, EngineGate, KeyRing, ServeConfig, ServeCtx, UrlKey};
@@ -303,6 +304,9 @@ pub struct Opts {
     /// Playout ticks by this clock instead of wall time: a test holds or
     /// steps playout by hand, whatever the machine's speed.
     pub playout_clock: Option<Arc<ManualClock>>,
+    /// The output copies' opener (`None`: the server has no outputs).
+    pub outputs: Option<OutputHook>,
+    pub headless_idle: Duration,
 }
 
 impl Default for Opts {
@@ -323,6 +327,8 @@ impl Default for Opts {
             buffer_max_bytes: fastvideo_fal::director::service::DEFAULT_BUFFER_MAX_BYTES,
             upsample_wait: true,
             playout_clock: None,
+            outputs: None,
+            headless_idle: Duration::from_secs(120),
         }
     }
 }
@@ -392,6 +398,8 @@ pub async fn fixture(o: Opts) -> Fixture {
         ice_servers: Vec::new(),
         chunk_seconds: o.chunk_seconds,
         max_session_seconds: o.max_session_seconds,
+        outputs: o.outputs.clone(),
+        headless_idle: o.headless_idle,
         heartbeat_timeout: o.heartbeat_timeout,
         h264: o.h264,
         work_dir: dir.join("director"),

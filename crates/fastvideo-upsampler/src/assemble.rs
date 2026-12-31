@@ -5,7 +5,7 @@
 //! - [`Layout::H3`] (H3, FastH3, Sol-H3, H3-Trim): the Context-IR layout H3
 //!   was trained on and fal's H3 Max expander emits:
 //!   ```text
-//!   integrated_multimodal_description: <location> <Name: descriptor.> <action> <Name says <d>[English] line</d>> <camera.> <lighting.> <style.>
+//!   integrated_multimodal_description: <location> <Name: descriptor.> <opening> <action> <Name says <d>[English] line</d>> <camera.> <lighting.> <style.>
 //!   overall_soundscape: <audio>
 //!   non_diegetic_music: <music, or None.>
 //!   ```
@@ -123,7 +123,8 @@ impl Parts {
             .iter()
             .find(|e| e.kind == EntityKind::Location)
             .map_or_else(String::new, |l| l.descriptor.clone());
-        let action_lc = out.action.to_lowercase();
+        let action = out.motion();
+        let action_lc = action.to_lowercase();
         let speakers: Vec<&str> = out.dialogue.iter().map(|d| d.speaker_id.as_str()).collect();
         let members = cast
             .iter()
@@ -148,7 +149,7 @@ impl Parts {
         Parts {
             location,
             cast: members,
-            action: out.action.clone(),
+            action,
             dialogue: out
                 .dialogue
                 .iter()
@@ -356,6 +357,7 @@ mod tests {
             beat_summary: "s".into(),
             entity_ids: vec!["tower".into(), "mara".into(), "gull".into(), "tom".into()],
             new_entities: vec![],
+            opening: String::new(),
             action: "Mara climbs the spiral stairs, lamp swinging".into(),
             camera: "slow tracking shot upward".into(),
             lighting: "warm lamp glow against blue dusk".into(),
@@ -365,6 +367,7 @@ mod tests {
                 speaker_id: "mara".into(),
                 line: "Light's out again.".into(),
             }],
+            cut: false,
         };
         (r, world, out)
     }

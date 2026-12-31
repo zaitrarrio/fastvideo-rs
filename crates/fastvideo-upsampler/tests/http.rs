@@ -151,12 +151,14 @@ fn segment() -> ExpansionOutput {
             name: "Gull".into(),
             descriptor: "a grey gull".into(),
         }],
+        opening: String::new(),
         action: "Mara strikes a match and the lamp flares.".into(),
         camera: "close-up, slow push in".into(),
         lighting: "orange flame on her face".into(),
         audio: "rain on glass".into(),
         music: String::new(),
         dialogue: vec![],
+        cut: false,
     }
 }
 
@@ -237,7 +239,7 @@ async fn next_over_http_sends_the_spec_request() {
     assert_eq!(b["response_format"]["type"], "json_schema");
     assert_eq!(
         b["response_format"]["json_schema"],
-        fastvideo_upsampler::director::output_schema()
+        fastvideo_upsampler::director::output_schema(true)
     );
 }
 
@@ -422,6 +424,7 @@ async fn vision_requests_send_image_url_parts() {
     let mut req = fastvideo_upsampler::director::request_for(
         "WORLD BIBLE:\nx".into(),
         vec!["data:image/jpeg;base64,AAAA".into()],
+        true,
     );
     let b = c.body(&req);
     assert_eq!(

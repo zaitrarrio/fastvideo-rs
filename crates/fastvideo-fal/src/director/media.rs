@@ -80,6 +80,9 @@ pub struct MediaConfig {
     pub gop_seconds: f32,
     /// The clock playout ticks by.
     pub clock: PlayoutClock,
+    /// Encode for the sink. `false`: only the output tap gets the ticks
+    /// (a headless session, whose output has its own encoder).
+    pub encode: bool,
 }
 
 /// The clock playout ticks by (seconds; only differences count). Sessions
@@ -210,7 +213,7 @@ impl<S: MediaSink> MediaLoop<S> {
     ) -> Result<Self, String> {
         let pacer = AvPacer::new(AvPacerConfig::wire(cfg.fps, cfg.audio.then_some(2)))
             .map_err(|e| e.to_string())?;
-        let opus = if cfg.audio {
+        let opus = if cfg.audio && cfg.encode {
             Some(OpusEncoder::new(OpusConfig::wma(None), 0).map_err(|e| e.to_string())?)
         } else {
             None
@@ -251,9 +254,11 @@ impl<S: MediaSink> MediaLoop<S> {
             gaps: GapKeyframes::default(),
             spares: SparePool::per_session(),
         };
-        std::thread::Builder::new()
-            .name("wma-video-enc".into())
-            .spawn(move || enc.run())?;
+        if self.cfg.encode {
+            std::thread::Builder::new()
+                .name("wma-video-enc".into())
+                .spawn(move || enc.run())?;
+        }
         std::thread::Builder::new()
             .name("wma-playout".into())
             .spawn(move || self.run())
@@ -288,7 +293,7 @@ impl<S: MediaSink> MediaLoop<S> {
                 }
             }
             MediaCmd::AudioBitrate(b) => {
-                if self.cfg.audio {
+                if self.cfg.audio && self.cfg.encode {
                     match OpusEncoder::new(OpusConfig::wma(Some(b)), 0) {
                         Ok(o) => self.opus = Some(o),
                         Err(e) => tracing::warn!(error = %e, "opus bitrate change failed"),
@@ -362,7 +367,7 @@ impl<S: MediaSink> MediaLoop<S> {
                 VideoOut::Nothing => None,
                 VideoOut::Fresh(f) | VideoOut::Repeat(f) => Some(f),
             };
-            if let Some(f) = frame {
+            if let Some(f) = frame.filter(|_| self.cfg.encode) {
                 let rtp = fastvideo_webrtc::writer::video_rtp_time(tick.index, self.cfg.fps);
                 if self.video_q.push((f.clone(), rtp)) {
                     self.gauges.video_dropped.fetch_add(1, Ordering::Relaxed);

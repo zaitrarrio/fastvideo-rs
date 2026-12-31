@@ -32,6 +32,16 @@ a prompt deck planned ahead with fal's replan / append semantics, and an
 image-grounded opening on a vision LLM. See
 [Modelled on fal's H3 Max director](#modelled-on-fals-h3-max-director).
 
+**Update (2026-12-31, [ADR-0026](../adr/0026-headless-director-story-writer.md)):**
+the director's writer now follows fastvideo-studio's Story rules: `opening` and
+`cut` in every segment, a bounded schema and `max_tokens` for a local LLM, only
+the newest segment in full in the history, a repeated beat asked for again (at
+most twice, within the same timeout), and a fallback prompt that names who and
+where before the direction. The system prompt is no longer the one in
+`upsampler-spec.ts`. A segment with `cut` starts from its prompt on a clip
+model, not from the last frame. Sessions without a WebRTC peer:
+[director-sessions.md](director-sessions.md).
+
 ## Code
 
 | Where | What |

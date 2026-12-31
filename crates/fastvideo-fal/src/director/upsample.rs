@@ -17,7 +17,7 @@
 //!   ([`SegmentUpsampler::replanned`]): with a local LLM on the video
 //!   model's GPU every speculative call slows the chunk being built;
 //! - each planned segment is written as if the ones before it had played
-//!   ([`Upsampler::user_message_after`]), so the plan is one continuous
+//!   ([`Upsampler::ticket_after`]), so the plan is one continuous
 //!   story;
 //! - the planned prefix whose cues still match is kept; the rest is
 //!   discarded and an in-flight call for it aborted. So `replan: true`
@@ -46,7 +46,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fastvideo_upsampler::director::{expand_request, request_for, ExpansionOutput, PlannedOutput};
+use fastvideo_upsampler::director::{ask, ExpansionOutput, PlannedOutput};
 use fastvideo_upsampler::{Direction, ExpandedSegment, Frames, Kind, UpsampleError, Upsampler};
 use tokio::sync::mpsc;
 
@@ -335,9 +335,9 @@ impl SegmentUpsampler {
             end: key.end_frame.is_some(),
             attached: attach,
         };
-        let user = self
+        let ticket = self
             .up
-            .user_message_after(&chain, key.direction().as_ref(), frames);
+            .ticket_after(&chain, key.direction().as_ref(), frames);
         self.seq += 1;
         self.started += 1;
         let seq = self.seq;
@@ -355,7 +355,7 @@ impl SegmentUpsampler {
                 .unwrap_or_default(),
                 None => Vec::new(),
             };
-            let result = expand_request(&backend, hedge, timeout, request_for(user, images)).await;
+            let result = ask(&backend, hedge, timeout, &ticket, images).await;
             let _ = tx.send(Done {
                 seq,
                 result,
