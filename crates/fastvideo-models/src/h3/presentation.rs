@@ -19,7 +19,8 @@ pub enum PresentationRef {
     Image {
         token_count: usize,
     },
-    /// `token_count` is the total merged vision pads (`T*H*W / merge²`).
+    /// `token_count` is the total merged vision pads (`T*H*W / merge²`), split
+    /// evenly over the `T` blocks `block_timestamps` names.
     Video {
         token_count: usize,
         block_timestamps: Vec<f64>,
@@ -156,6 +157,12 @@ pub fn build_ref2va_presentation(
                     &mut token_ids,
                     &mut token_tags,
                 )?;
+                let blocks = block_timestamps.len();
+                if blocks == 0 || !token_count.is_multiple_of(blocks) {
+                    return Err(format!(
+                        "video reference: {token_count} pad tokens over {blocks} timestamps"
+                    ));
+                }
                 for &ts in block_timestamps {
                     emit_text(
                         tokenizer,
@@ -163,14 +170,14 @@ pub fn build_ref2va_presentation(
                         &mut token_ids,
                         &mut token_tags,
                     )?;
+                    emit_vision(
+                        cfg,
+                        cfg.video_token_id,
+                        token_count / blocks,
+                        &mut token_ids,
+                        &mut token_tags,
+                    )?;
                 }
-                emit_vision(
-                    cfg,
-                    cfg.video_token_id,
-                    *token_count,
-                    &mut token_ids,
-                    &mut token_tags,
-                )?;
             }
         }
     }
@@ -251,5 +258,44 @@ mod tests {
             .count();
         assert_eq!(video_pads, 8);
         assert_eq!(p.len(), p.token_tags.len());
+    }
+
+    /// FastVideo `build_ref2va_presentation`: each temporal block's timestamp
+    /// stands directly before that block's own vision span.
+    #[test]
+    fn ref2va_puts_every_timestamp_before_its_own_block() {
+        let tok = toy_tokenizer();
+        let cfg = H3TextEncoderConfig::fasth3_8step();
+        let video = |token_count, block_timestamps| {
+            build_ref2va_presentation(
+                &tok,
+                &cfg,
+                "a dog",
+                &[PresentationRef::Video {
+                    token_count,
+                    block_timestamps,
+                }],
+            )
+        };
+        let p = video(4, vec![0.0, 1.0]).unwrap();
+        let (start, pad, end) = (
+            cfg.vision_start_token_id,
+            cfg.video_token_id,
+            cfg.vision_end_token_id,
+        );
+        let vision: Vec<u32> = p
+            .token_ids
+            .iter()
+            .copied()
+            .filter(|id| [start, pad, end].contains(id))
+            .collect();
+        assert_eq!(vision, [start, pad, pad, end, start, pad, pad, end]);
+        let second = p.token_ids.iter().rposition(|&id| id == start).unwrap();
+        let first_end = p.token_ids.iter().position(|&id| id == end).unwrap();
+        let stamp = tok.encode("<1.0 seconds>").unwrap();
+        assert_eq!(p.token_ids[first_end + 1..second], stamp);
+
+        assert!(video(5, vec![0.0, 1.0]).is_err());
+        assert!(video(4, vec![]).is_err());
     }
 }

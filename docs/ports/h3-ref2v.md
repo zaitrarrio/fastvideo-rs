@@ -292,8 +292,9 @@ API is not served (V1 is a non-goal, design §1.2, stretch S1); V2
 
 ### 8.4 Known gaps
 
-- Our multimodal Qwen-VL output differs from FastVideo's at large image
-  grids (§8.2 item 2); shared with I2V / FL2VA.
+- Our multimodal Qwen-VL output differed from FastVideo's (§8.2 item 2);
+  shared with I2V / FL2VA. Fixed on the CPU against transformers (§8.6); the
+  GPU parity run and a real image + video request are not repeated yet.
 - Reference **videos** use the image pixel bounds per frame; Qwen3-VL's video
   processor bounds the whole clip (`video_preprocessor_config.json`:
   4 096 to 25 165 824 pixels over T x H x W). Not ported, not tested.
@@ -308,3 +309,24 @@ About $6.5 of Runpod: two CPU fetch pods ($0.06), four upstream and four
 runtime oracle pods on RTX PRO 6000 at $2.09/hr (about $4.9; run 3's
 reference failed), one serve pod for 44 min ($1.5). Every pod was named
 `fv-ref-*`, had a wall-clock backstop, and was deleted and checked.
+
+### 8.6 The image / video encoder against transformers (2027-01-01)
+
+§8.2 item 2's `text_hidden` cosine of 0.363 had these causes, every one on
+every request with an image (I2V, FL2VA, Ref2VA) except the last, which needs
+a reference video:
+
+| defect | was | released |
+|---|---|---|
+| vision attention | `[S, H, D]` rows read as `[H, S, D]`: heads and patches mixed | transposed |
+| vision RoPE | columns on other frequencies than rows, both at half the exponent step | `head_dim / 4` frequencies, shared by both axes |
+| patch layout | `[T, C, P, P]`, so the patch embed saw mixed colour channels | `[C, T, P, P]` |
+| normalization | OpenAI CLIP mean / std (Qwen2-VL) | 0.5 / 0.5 (`processor/preprocessor_config.json`) |
+| reference video | every `<t seconds>`, then one vision span | each timestamp before its own temporal block |
+
+`scripts/ref/h3_vision_reference.py` writes the fixture (transformers 5.23.0,
+tiny random weights); `h3::vision::tests` hold the patches to 1e-5, the tower
+and its DeepStack features to 1e-4 and the M-RoPE positions exactly. Still
+open: the resize (bilinear, not the processor's antialiased bicubic; no effect
+on an input already on the 32-pixel grid) and the clip-wide pixel bound of
+reference videos (§8.4).

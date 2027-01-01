@@ -234,18 +234,15 @@ impl VisionBlock {
         let mut offset = 0usize;
         let scale = 1.0 / (hd as f32).sqrt();
         for &slen in seq_lens {
-            let q_t = CudaTensor::from_vec(
-                q[offset * nh * hd..(offset + slen) * nh * hd].to_vec(),
-                vec![1, nh, slen, hd],
-            )?;
-            let k_t = CudaTensor::from_vec(
-                k[offset * nh * hd..(offset + slen) * nh * hd].to_vec(),
-                vec![1, nh, slen, hd],
-            )?;
-            let v_t = CudaTensor::from_vec(
-                v[offset * nh * hd..(offset + slen) * nh * hd].to_vec(),
-                vec![1, nh, slen, hd],
-            )?;
+            // The tokens are rows, `[S, H, D]`; attention takes `[1, H, S, D]`.
+            let heads = |rows: &[f32]| {
+                CudaTensor::from_vec(
+                    rows[offset * nh * hd..(offset + slen) * nh * hd].to_vec(),
+                    vec![1, slen, nh, hd],
+                )?
+                .transpose(1, 2)
+            };
+            let (q_t, k_t, v_t) = (heads(&q)?, heads(&k)?, heads(&v)?);
             let a = sdpa(&q_t, &k_t, &v_t, &Plan::dense(Some(scale)))?;
             let ah = a.host_cow()?.into_owned();
             // [1, H, S, D] → [S, H, D]
@@ -323,9 +320,11 @@ impl H3VisionTower {
                 )
             })
             .collect::<Result<Vec<_>>>()?;
-        let half = cfg.head_dim() / 2;
-        let inv_freq: Vec<f32> = (0..half)
-            .map(|i| 1.0 / 10000f32.powf((2 * i) as f32 / cfg.head_dim() as f32))
+        // Axial: rows and columns each rotate half the head's pairs with the
+        // same `head_dim / 4` frequencies.
+        let axis = cfg.head_dim() / 2;
+        let inv_freq: Vec<f32> = (0..axis / 2)
+            .map(|i| 1.0 / 10000f32.powf((2 * i) as f32 / axis as f32))
             .collect();
         Ok(Self {
             deepstack_indexes: cfg.deepstack_visual_indexes,
@@ -455,7 +454,6 @@ impl H3VisionTower {
 
     fn rope_tables(&self, grids: &[VisionGrid]) -> Result<(CudaTensor, CudaTensor)> {
         let hd = self.cfg.head_dim();
-        let half = hd / 2;
         let merge = self.cfg.spatial_merge_size;
         let mut cos = Vec::new();
         let mut sin = Vec::new();
@@ -469,13 +467,14 @@ impl H3VisionTower {
                             for iw in 0..merge {
                                 let r = (bh * merge + ih) as f64;
                                 let c = (bw * merge + iw) as f64;
-                                let mut freqs = vec![0f32; half];
-                                for k in 0..half / 2 {
-                                    freqs[k] = (r * self.inv_freq[k] as f64) as f32;
-                                }
-                                for k in half / 2..half {
-                                    freqs[k] = (c * self.inv_freq[k] as f64) as f32;
-                                }
+                                let freqs: Vec<f32> = [r, c]
+                                    .iter()
+                                    .flat_map(|&p| {
+                                        self.inv_freq
+                                            .iter()
+                                            .map(move |&f| (p * f64::from(f)) as f32)
+                                    })
+                                    .collect();
                                 // cat(freqs, freqs) → [hd]
                                 for &f in freqs.iter().chain(freqs.iter()) {
                                     cos.push(f.cos());
@@ -498,7 +497,7 @@ impl H3VisionTower {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastvideo_models::h3::vision_preprocess::prepare_vision_image;
+    use fastvideo_models::h3::vision_preprocess::{prepare_vision_image, prepare_vision_video};
 
     fn tiny_cfg() -> H3VisionConfig {
         let mut c = H3VisionConfig::fasth3_8step();
@@ -550,5 +549,102 @@ mod tests {
         let tokens = prep.grid.num_tokens(cfg.spatial_merge_size).unwrap();
         assert_eq!(merged.shape, vec![tokens, cfg.out_hidden_size]);
         assert_eq!(deep.len(), 3);
+    }
+
+    /// Golden: `scripts/ref/h3_vision_reference.py`, transformers'
+    /// `Qwen3VLVisionModel`, processors and `get_rope_index`.
+    fn golden() -> WeightMap {
+        let dir = std::env::temp_dir().join(format!(
+            "h3-vision-golden-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("model.safetensors"),
+            include_bytes!("fixtures/vision_golden.st"),
+        )
+        .unwrap();
+        let map = WeightMap::load_dir(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        map
+    }
+
+    fn golden_cfg() -> H3VisionConfig {
+        let mut c = tiny_cfg();
+        c.num_position_embeddings = 16;
+        c.min_pixels = 64;
+        c.max_pixels = 65536;
+        c
+    }
+
+    fn bytes(map: &WeightMap, key: &str) -> Vec<u8> {
+        let (_, v) = map.get_f32(key).unwrap();
+        v.iter().map(|&x| x as u8).collect()
+    }
+
+    fn assert_close(what: &str, got: &[f32], want: &[f32], tol: f32) {
+        assert_eq!(got.len(), want.len(), "{what}: length");
+        let max = got
+            .iter()
+            .zip(want)
+            .fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(max < tol, "{what}: max |rust - transformers| = {max}");
+    }
+
+    #[test]
+    fn patches_match_the_released_processors() {
+        let (map, cfg) = (golden(), golden_cfg());
+        let image = prepare_vision_image(&bytes(&map, "test.image.rgb"), 16, 24, &cfg).unwrap();
+        let want = map.get_f32("test.image.pixels").unwrap().1;
+        assert_close("image patches", &image.pixels, &want, 1e-5);
+        let clip = prepare_vision_video(&bytes(&map, "test.video.rgb"), 4, 8, 16, &cfg).unwrap();
+        let want = map.get_f32("test.video.pixels").unwrap().1;
+        assert_close("video patches", &clip.pixels, &want, 1e-5);
+    }
+
+    #[test]
+    fn tower_matches_transformers() {
+        let (map, cfg) = (golden(), golden_cfg());
+        let tower = H3VisionTower::load(cfg.clone(), &map).unwrap();
+        let patch_dim = 3 * cfg.temporal_patch_size * cfg.patch_size * cfg.patch_size;
+        for (name, temporal, height, width) in [("image", 1, 4, 6), ("video", 2, 2, 4)] {
+            let pixels = map.get_f32(&format!("test.{name}.pixels")).unwrap().1;
+            let grid = VisionGrid {
+                temporal,
+                height,
+                width,
+            };
+            let (merged, deep) = tower.forward_grids(&pixels, patch_dim, &[grid]).unwrap();
+            let want = map.get_f32(&format!("test.{name}.merged")).unwrap().1;
+            assert_close(name, &merged.host_cow().unwrap(), &want, 1e-4);
+            assert_eq!(deep.len(), 3);
+            for (i, d) in deep.iter().enumerate() {
+                let key = format!("test.{name}.deepstack{i}");
+                let want = map.get_f32(&key).unwrap().1;
+                assert_close(&key, &d.host_cow().unwrap(), &want, 1e-4);
+            }
+        }
+    }
+
+    #[test]
+    fn mrope_matches_transformers_with_a_block_per_timestamp() {
+        let map = golden();
+        let mut cfg = fastvideo_models::h3::config::H3TextEncoderConfig::fasth3_8step();
+        cfg.vision_start_token_id = 60;
+        cfg.vision_end_token_id = 61;
+        cfg.image_token_id = 62;
+        cfg.video_token_id = 63;
+        let ids: Vec<u32> = bytes(&map, "test.ids").into_iter().map(u32::from).collect();
+        let got = fastvideo_models::h3::mrope::build_mrope_positions(
+            &ids,
+            &cfg,
+            2,
+            &[[1, 4, 6]],
+            &[[2, 2, 4]],
+        )
+        .unwrap();
+        let got: Vec<f32> = got.iter().flatten().map(|&v| v as f32).collect();
+        assert_eq!(got, map.get_f32("test.mrope").unwrap().1);
     }
 }
