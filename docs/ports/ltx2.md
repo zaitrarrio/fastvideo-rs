@@ -1297,7 +1297,7 @@ gold file records latency/cost as gaps. Pod spend $1.30; pods deleted after.
 
 The native Sol, Dense and Draft recipes accept 16 fps in addition to the original rates. The LTX and fal compatibility APIs retain their own rate lists. For a five-second preview, request 384×288 and 81 frames. The two-stage canvas pads to 384×320 and crops on output. The requested frame rate drives conditioning, audio length and muxing.
 
-Sol defaults to automatic text placement. On a resident LTX-2.5 distilled DiT, short two-stage requests, from text or from images, can keep Gemma across calls. The padded canvas must fit 832×512 in either orientation, with at most 121 frames and at least 16 fps. The gate leaves 16 GiB free after estimating the encoder allocation. It excludes diffusion decoding, LoRA and offloaded transformers. The pipeline checks decode memory again and can evict Gemma before the DiT.
+Sol defaults to automatic text placement. On a resident LTX-2.5 distilled DiT, short two-stage requests, from text or from images, can keep Gemma across calls. The padded canvas must fit 896×512 (854×480 padded) in either orientation, with at most 121 frames and at least 16 fps. The gate leaves 16 GiB free after estimating the encoder allocation. It excludes diffusion decoding, LoRA and offloaded transformers. The pipeline checks decode memory again and can evict Gemma before the DiT.
 
 Use `text = "streamed"` in the model entry for the control run. With the prompt cache cleared, compare `text_resident` and `text_streamed` in `X-Stage-Durations`. Each measures the positive prompt within `text`. A cache hit reports `text_cache`. Do not sum these overlapping timers. Warm up once to pay the resident weight load before measuring distinct prompts.
 

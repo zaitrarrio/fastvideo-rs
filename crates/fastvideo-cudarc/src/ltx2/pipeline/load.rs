@@ -552,6 +552,7 @@ impl Ltx2LoadPlan {
             lora: self.lora,
             loaded_strength,
             decoders,
+            image_encoder: None,
             residency: self.residency,
             offload: self.offload,
             has_upsampler: self.has_upsampler,
