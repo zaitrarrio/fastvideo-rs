@@ -89,6 +89,7 @@ def cf_token(args):
     f = Path(args.cf_token_file)
     return f.read_text().strip() if f.is_file() else None
 DEFAULT_BUCKET = "fv-weights"
+CF_API = "https://api.cloudflare.com/client/v4"
 DEFAULT_ORACLE_BUCKET = "fv-oracle-refs"
 HUB = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
 EMPTY_SHA = hashlib.sha256(b"").hexdigest()
@@ -368,6 +369,20 @@ class S3:
             log(f"abort {key}: {e} (R2 expires incomplete uploads after 7 days)")
 
 
+def cf_token_id(tok):
+    """The token's id: a user's token is known to /user/tokens/verify, an account-owned one (401 there) only to its account's."""
+    urls = [f"{CF_API}/user/tokens/verify", f"{CF_API}/accounts/{cf_account()}/tokens/verify"]
+    for i, url in enumerate(urls):
+        req = urllib.request.Request(url, headers={"authorization": "Bearer " + tok})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.load(r)["result"]["id"]
+        except urllib.error.HTTPError as e:
+            e.close()
+            if e.code != 401 or i + 1 == len(urls):
+                raise Fail(f"the Cloudflare API token is refused (HTTP {e.code} at {url.rsplit('/client/v4', 1)[1]})") from None
+
+
 def credentials(args):
     kp = args.key_prefix
     if kp:
@@ -390,9 +405,7 @@ def credentials(args):
         tok = cf_token(args)
         if not tok:
             raise Fail("no R2 credentials: set FV_WEIGHTS_R2_ACCESS_KEY_ID / FV_WEIGHTS_R2_SECRET_ACCESS_KEY, CLOUDFLARE_API_TOKEN or --cf-token-file")
-        req = urllib.request.Request("https://api.cloudflare.com/client/v4/user/tokens/verify", headers={"authorization": "Bearer " + tok})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            access = json.load(r)["result"]["id"]
+        access = cf_token_id(tok)
         secret = hashlib.sha256(tok.encode()).hexdigest()
     acct = cf_account()
     endpoint = os.environ.get("FV_WEIGHTS_R2_ENDPOINT") or f"https://{acct}.r2.cloudflarestorage.com"

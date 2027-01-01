@@ -63,6 +63,7 @@ export const R2_TREES: Record<string, R2Tree> = {
   "ltx25-ic-lora-upscaler": { rev: "0d85601add8298d431507144d370c9aa00ac7863", files: 2, bytes: 327328129, manifest_sha256: "fd3d0d7082a0da4af7b6e18200ee897b6fbc3200bef6144b9e3b011566bfc678", source: "hub" },
   "ltx25-ic-lora-hdr": { rev: "d634dfb62a077b528a6e68ec5c8fd5d6cee88142", files: 3, bytes: 1321413158, manifest_sha256: "1fde5be8b34faf4f67579356211ec094e8c3f9eddd5ca1ef3acc0ef3d2ce804e", source: "hub" },
   "ltx25-lora-slowmo": { rev: "68f4fab435f82f6bfdd404f2ea398b773db076d7", files: 2, bytes: 654485426, manifest_sha256: "296c3014360065d3d864ef3dbe68f53379d396e37c9cc5f95d8b2cff79457f4c", source: "hub" },
+  "ltx25-nvfp4": { rev: "1026e00f808dbd9601911479b22d65b760737dc8", files: 1, bytes: 18721732720, manifest_sha256: "876041b3627454a958e0b0199eee9fe330b994cc904b6c2632af399d5bc5bd8b", source: "hub" },
   "ltx25/text_encoder_fp8": { rev: "eu-20261011", files: 2, bytes: 12923849944, manifest_sha256: "1f4073f8533e21afb953048e5de9d6a6fcbdddc77b6dbe59415b7214baf5e490", source: "dir" },
   "ltx25-int4": { rev: "7f997a5-20261211", files: 27, bytes: 30850915016, manifest_sha256: "6ed642ffdeb71d5e30cf4d93a1dcd1a166083ffb1a1d8e0eaa460b8df262acd4", source: "r2-adopted" },
   "ltx25-int8": { rev: "7f997a5-20261211", files: 30, bytes: 39532807513, manifest_sha256: "fe07404b0d4e8474dc26534121325208f733afc39bb25026e3d82e58e26814ae", source: "r2-adopted" },

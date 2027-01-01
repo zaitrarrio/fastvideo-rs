@@ -229,7 +229,7 @@ async fn next_over_http_sends_the_spec_request() {
     assert_eq!(b["messages"][0]["role"], "system");
     assert_eq!(
         b["messages"][0]["content"],
-        fastvideo_upsampler::director::system_prompt()
+        fastvideo_upsampler::director::system_prompt(true)
     );
     assert_eq!(b["messages"][1]["role"], "user");
     assert!(b["messages"][1]["content"]

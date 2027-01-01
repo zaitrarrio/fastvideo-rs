@@ -104,18 +104,22 @@ pub fn h3(r: &H3Recipe, job: &ResolvedJob) -> Result<H3Geometry, ApiError> {
 /// `Ltx2Request::validate`'s geometry (multiples of 64 two-stage, 8k+1).
 pub fn ltx2(r: &Ltx2Recipe, job: &ResolvedJob) -> Result<(), ApiError> {
     if r.schedule.is_graph() {
-        // The graph variant serves single-stage text-to-video only:
-        // no keyframes, reference, driving audio or edit (those cells
-        // are the two-stage variants').
-        if job.task != Task::T2V
-            || !job.keyframes.is_empty()
+        // The graph variant serves single-stage text-to-video, and a clip
+        // from a given first frame (a live stream's next chunk): no last
+        // frame, reference, driving audio or edit (those cells are the
+        // two-stage variants').
+        if !matches!(job.task, Task::T2V | Task::I2V)
+            || job
+                .keyframes
+                .iter()
+                .any(|(a, _)| *a != fastvideo_protocol::Anchor::First)
             || !job.references.is_empty()
             || job.audio_in.is_some()
             || job.edit.is_some()
         {
             return Err(ApiError::invalid_param(
                 "task",
-                "ltx25-distill-graph-nvfp4 serves text-to-video only (no keyframes, reference, driving audio or edit)",
+                "ltx25-distill-graph-nvfp4 serves text-to-video and image-to-video from a first frame only (no last frame, reference, driving audio or edit)",
             ));
         }
         if r.two_stage || r.ic_lora.is_some() || r.a2v != super::caps::LtxA2v::Off {
@@ -312,4 +316,53 @@ pub fn wan(r: &WanRecipe, job: &ResolvedJob) -> Result<(), ApiError> {
         job.num_frames as usize,
     )
     .map_err(ApiError::invalid)
+}
+
+#[cfg(test)]
+mod graph_tests {
+    use fastvideo_protocol::{Anchor, AudioPlan, PostProcess, SamplingOverrides};
+
+    use super::*;
+    use crate::cuda::caps::{catalog, CudaRecipe, WeightLayout, LTX_GRAPH_NVFP4_ID};
+
+    /// The four-step variant takes text, and a given first frame (a live
+    /// stream's next chunk); a last frame is the two-stage variants'.
+    #[test]
+    fn the_graph_variant_continues_from_a_first_frame() {
+        let models = catalog(&WeightLayout::default()).unwrap();
+        let m = models
+            .iter()
+            .find(|m| m.id.as_str() == LTX_GRAPH_NVFP4_ID)
+            .unwrap();
+        assert!(m.caps().tasks.contains(&Task::I2V));
+        let CudaRecipe::Ltx2(r) = &m.recipe else {
+            panic!("an LTX recipe")
+        };
+        let job = |task, anchors: &[Anchor]| ResolvedJob {
+            model: LTX_GRAPH_NVFP4_ID.into(),
+            task,
+            prompt: "a cat".into(),
+            negative_prompt: String::new(),
+            seed: 1,
+            width: 832,
+            height: 480,
+            num_frames: 121,
+            fps: 24,
+            keyframes: anchors.iter().map(|a| (*a, "f.png".into())).collect(),
+            references: vec![],
+            audio_in: None,
+            audio: AudioPlan::Native {
+                rate: 48_000,
+                channels: 2,
+            },
+            post: PostProcess::default(),
+            sampling: SamplingOverrides::default(),
+            tier: None,
+            recipe: None,
+            edit: None,
+        };
+        assert!(ltx2(r, &job(Task::T2V, &[])).is_ok());
+        assert!(ltx2(r, &job(Task::I2V, &[Anchor::First])).is_ok());
+        assert!(ltx2(r, &job(Task::Keyframes, &[Anchor::First, Anchor::Last])).is_err());
+    }
 }

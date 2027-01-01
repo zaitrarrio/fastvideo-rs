@@ -1297,7 +1297,7 @@ gold file records latency/cost as gaps. Pod spend $1.30; pods deleted after.
 
 The native Sol, Dense and Draft recipes accept 16 fps in addition to the original rates. The LTX and fal compatibility APIs retain their own rate lists. For a five-second preview, request 384×288 and 81 frames. The two-stage canvas pads to 384×320 and crops on output. The requested frame rate drives conditioning, audio length and muxing.
 
-Sol defaults to automatic text placement. On a resident LTX-2.5 distilled DiT, short two-stage text-only requests can keep Gemma across calls. The padded canvas must fit 768×512 in either orientation, with at most 121 frames and at least 16 fps. The gate leaves 16 GiB free after estimating the encoder allocation. It excludes diffusion decoding, LoRA and offloaded transformers. The pipeline checks decode memory again and can evict Gemma before the DiT.
+Sol defaults to automatic text placement. On a resident LTX-2.5 distilled DiT, short two-stage requests, from text or from images, can keep Gemma across calls. The padded canvas must fit 832×512 in either orientation, with at most 121 frames and at least 16 fps. The gate leaves 16 GiB free after estimating the encoder allocation. It excludes diffusion decoding, LoRA and offloaded transformers. The pipeline checks decode memory again and can evict Gemma before the DiT.
 
 Use `text = "streamed"` in the model entry for the control run. With the prompt cache cleared, compare `text_resident` and `text_streamed` in `X-Stage-Durations`. Each measures the positive prompt within `text`. A cache hit reports `text_cache`. Do not sum these overlapping timers. Warm up once to pay the resident weight load before measuring distinct prompts.
 
@@ -1340,9 +1340,15 @@ exists yet, the Rust text path is resident FP8 (not NF4), and the gold
 file (`lab/gold/ltx25-distill-graph-nvfp4.toml`) records latency, cost
 and quality as gaps until the GPU pilot measures the exact cell
 (768x480x121@24, plus 512x288 and 384x288x81@16) with a frame strip and
-audio check. Tree `ltx25-nvfp4` is PENDING_R2 (recorded in
-`scripts/gpu/weights-manifest.tsv`; R2 publication not approved), so the
-gold arm skips until the tree is published.
+audio check. Tree `ltx25-nvfp4` is in R2 (2026-12-31,
+`scripts/gpu/weights-r2.tsv`).
+
+**A first frame (i2v, 2026-12-31).** The variant also takes a given first
+frame, so a live stream's next chunk can continue the last one. Such a
+request runs the same four sigmas and Euler updates eager, with the frame's
+tokens pinned at timestep 0 as the two-stage recipes do; a captured step
+carries no per-token timesteps. Later keyframes, references, driving audio
+and edits stay refused.
 
 ### GPU pilot + re-benchmark (2026-12-27)
 

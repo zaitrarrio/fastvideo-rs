@@ -1,6 +1,7 @@
 # ADR-0026: Director sessions without a peer, and Story's writing rules
 
-- Status: Accepted (2026-12-31). Tested on the fake engine; not yet run on a GPU.
+- Status: Accepted (2026-12-31). Run on a GPU the same day (fastvideo-studio
+  `docs/runs/2026-12-31-runpod-pro6000-live-director`); decision 6 follows from it.
 - Date: 2026-12-31
 - Decision-id: FVID-2026-12-31-headless-director
 - Source: owner request, 2026-12-31 ("Rebuild Live on the Director engine with
@@ -50,6 +51,13 @@ axis, and 11 of the director's 30 segments never finished their JSON within
 5. **Nobody connected needs other ends.** A headless session ends when its
    output ends (a peer's session goes on without its copy) and after
    `headless_idle` (120 s) without a request.
+6. **A dry stream takes the answer there is.** On the GPU a local writer took
+   4-5 s a segment beside the video model and 8-9 s when a repeated beat was
+   asked for again, for 5 s of film. When the next chunk waits for its segment
+   and nothing is queued behind the one playing, a repeated beat is not asked
+   for again, and asking already begun is given up (`set_hurry`). A bounded
+   (local) writer is also told one sentence a field and 40 words of action
+   instead of 60; a hosted one keeps the longer rule.
 
 ## Consequences
 

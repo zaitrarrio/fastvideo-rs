@@ -13,7 +13,7 @@ metrics.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["macros", "sync", "time"] }
 tracing.workspace = true
 
 # The OpenAI-compatible HTTP client (feature `http`; fv-serve's

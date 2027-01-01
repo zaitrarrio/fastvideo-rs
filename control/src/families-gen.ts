@@ -1137,7 +1137,8 @@ export const MANIFEST_VARIANTS: Record<string, ManifestVariant> = {
     "served_names": [],
     "public_names": [],
     "tasks": [
-      "t2v"
+      "t2v",
+      "i2v"
     ],
     "resident_default": true,
     "recipe_name": "ltx25-distill-single-stage-graph-nvfp4",

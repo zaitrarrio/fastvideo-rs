@@ -1036,6 +1036,7 @@ impl Session {
                     // most the upsampler's timeout; nothing speculative
                     // starts meanwhile.
                     up.set_waiting(true);
+                    up.set_hurry(queued == 0);
                     return;
                 }
                 let Some((plan, applied)) = self.control.next_chunk() else {

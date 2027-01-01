@@ -400,8 +400,10 @@ impl Ltx2Request {
             }
         }
         if self.distilled_schedule.is_graph() {
-            // The graph recipe is one unguided stage of text-to-video:
-            // no second stage, no conditioning rows, no frozen stream.
+            // The graph recipe is one unguided stage of text-to-video, or
+            // of a clip continued from a given first frame (run eager: a
+            // captured step has no conditioned rows); no second stage, no
+            // other conditioning, no frozen stream.
             // Anything else is a different (unported) cell, refused by
             // name rather than silently run on another schedule.
             if self.two_stage {
@@ -412,14 +414,14 @@ impl Ltx2Request {
             if self.sol_stage2 || self.pisa_stage2 {
                 return Err(err("ltx2 graph schedule has no stage-2 route"));
             }
-            if !self.conditioning_images().is_empty()
+            if self.conditioning_images().iter().any(|i| i.frame_idx != 0)
                 || self.reference.is_some()
                 || self.audio.is_some()
                 || self.edit.is_some()
                 || self.diff_vae
             {
                 return Err(err(
-                    "ltx2 graph schedule serves text-to-video only (no keyframes, reference, driving audio, edit or diffusion VAE)",
+                    "ltx2 graph schedule serves text-to-video and a first frame only (no later keyframes, reference, driving audio, edit or diffusion VAE)",
                 ));
             }
             if self.guidance_scale != 1.0 || self.audio_guidance_scale != 1.0 {
@@ -3167,18 +3169,18 @@ fn resolve_text_for_offload(
     Ok(TextResidency::Streamed)
 }
 
-// A short distilled T2V reuses one transformer across both stages. Keep
+// A short distilled clip, from text alone or continued from images (a live
+// stream's next chunk), reuses one transformer across both stages. Keep
 // Gemma only when that DiT is already accounted for, with room for the
-// upsampler, activations and decode. Recheck before each request.
+// upsampler, the image encoder (loaded for its call), activations and
+// decode. Recheck before each request.
 fn preview_fits(req: &Ltx2Request, free: Option<u64>, additional: u64) -> bool {
     req.two_stage
         && !req.diff_vae
         && req.edit.is_none()
         && req.audio.is_none()
         && req.reference.is_none()
-        && req.image_path.is_none()
-        && req.images.is_empty()
-        && req.width.max(req.height) <= 768
+        && req.width.max(req.height) <= 832
         && req.width.min(req.height) <= 512
         && req.num_frames <= 121
         && req.frame_rate >= 16.0
@@ -4399,7 +4401,7 @@ impl Ltx2Pipeline {
                 }?;
                 hooks.step(Stage::Denoise, i + 1, stage1_total, None)
             };
-            let out = if graph_schedule && self.cuda_graphs {
+            let out = if graph_schedule && self.cuda_graphs && cond1.is_none() {
                 #[cfg(feature = "cuda")]
                 {
                     let cache = graphs.get_or_insert_with(super::step_graph::LtxGraphs::new);
@@ -4428,8 +4430,10 @@ impl Ltx2Pipeline {
                     ));
                 }
             } else if graph_schedule {
-                // The explicit opt-out: the same sigmas and Euler update,
-                // eager. Logged at load; never a capture-failure fallback.
+                // The same sigmas and Euler update, eager: the explicit
+                // opt-out (logged at load), or a given first frame, whose
+                // per-token timesteps a captured step does not carry.
+                // Never a capture-failure fallback.
                 denoise_with_cond(
                     model,
                     &text,
@@ -4440,7 +4444,7 @@ impl Ltx2Pipeline {
                     Some(&mut record),
                     Ltx2Stage2Attn::Off,
                     state,
-                    None,
+                    cond1.as_ref(),
                     false,
                 )?
             } else if let Some((vg, ag)) = &guiders {
@@ -6066,7 +6070,7 @@ mod tests {
         .is_err());
     }
     #[test]
-    fn graph_schedule_requests_are_single_stage_t2v_only() {
+    fn graph_schedule_requests_are_one_stage_from_text_or_a_first_frame() {
         let cfg = ltx2_19b_distilled();
         let graph = Ltx2Request {
             height: 480,
@@ -6079,6 +6083,12 @@ mod tests {
         };
         assert!(graph.validate().is_ok(), "{:?}", graph.validate());
         assert_eq!(graph.stage1_steps(), 4);
+        // A clip continued from a given frame.
+        let next = Ltx2Request {
+            image_path: Some("/tmp/i.png".into()),
+            ..graph.clone()
+        };
+        assert!(next.validate().is_ok(), "{:?}", next.validate());
         // 512x288 and 384x288x81 are exact single-stage canvases.
         for (h, w, f) in [(288, 512, 121), (288, 384, 81)] {
             assert!(Ltx2Request {
@@ -6104,7 +6114,10 @@ mod tests {
                 ..graph.clone()
             },
             Ltx2Request {
-                image_path: Some("/tmp/i.png".into()),
+                images: vec![ConditioningImage {
+                    frame_idx: 120,
+                    ..ConditioningImage::first_frame("/tmp/i.png")
+                }],
                 ..graph.clone()
             },
             Ltx2Request {
@@ -6267,7 +6280,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_text_reserves_decode_space_and_excludes_conditioning() {
+    fn preview_text_reserves_decode_space() {
         let mut req = Ltx2Request::new(&ltx2_19b_distilled(), "a cat", "/tmp/x");
         req.two_stage = true;
         req.width = 768;
@@ -6283,7 +6296,12 @@ mod tests {
         req.num_frames = 81;
         req.frame_rate = 16.0;
         assert!(preview_fits(&req, Some(17 << 30), 0));
+        // A live stream's next chunk: 832x480, padded, from a first frame.
         req.image_path = Some("image.png".into());
+        req.width = 832;
+        assert!(preview_fits(&req, Some(17 << 30), 0));
+        assert!(!preview_fits(&req, Some(15 << 30), 0));
+        req.width = 896;
         assert!(!preview_fits(&req, Some(80 << 30), 0));
     }
 

@@ -69,6 +69,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tokio::sync::watch;
 
 use crate::assemble::{assemble, Layout};
 use crate::chat::{hedged, ChatBackend, ChatRequest, UpsampleError};
@@ -278,9 +279,21 @@ Rules:
 - Keep every field short: one or two sentences, \"action\" at most 60 words.
 - Write concrete visual language. No meta commentary, no references to cameras \"filming a show\".";
 
-/// The system prompt sent.
-pub fn system_prompt() -> String {
-    SYSTEM_PROMPT.to_owned()
+/// The length rule of [`SYSTEM_PROMPT`], and what a bounded (local) model
+/// gets instead: it writes on the video model's GPU, and a live stream has
+/// to have a segment written in less time than the segment plays.
+const LENGTH_RULE: &str =
+    "Keep every field short: one or two sentences, \"action\" at most 60 words.";
+const LENGTH_RULE_BOUNDED: &str =
+    "Keep every field short: one sentence, \"action\" at most 40 words.";
+
+/// The system prompt sent (`bounded`: [`UpsamplerConfig::bounded`]).
+pub fn system_prompt(bounded: bool) -> String {
+    if bounded {
+        SYSTEM_PROMPT.replace(LENGTH_RULE, LENGTH_RULE_BOUNDED)
+    } else {
+        SYSTEM_PROMPT.to_owned()
+    }
 }
 
 /// The spec's sampling temperature.
@@ -289,8 +302,8 @@ pub const TEMPERATURE: f32 = 0.8;
 /// Field limits in characters, and list limits. All of them at once stay
 /// under [`MAX_TOKENS`]; llama.cpp refuses a grammar whose repetition
 /// passes 2000.
-const LONG: usize = 600;
-const MEDIUM: usize = 300;
+const LONG: usize = 400;
+const MEDIUM: usize = 240;
 const SHORT: usize = 160;
 const ID: usize = 40;
 const NAME: usize = 80;
@@ -563,7 +576,7 @@ pub fn build_message(
 /// model, else empty; `bounded`: [`UpsamplerConfig::bounded`]).
 pub fn request_for(user: String, images: Vec<String>, bounded: bool) -> ChatRequest {
     ChatRequest {
-        system: system_prompt(),
+        system: system_prompt(bounded),
         user,
         temperature: TEMPERATURE,
         max_tokens: bounded.then_some(MAX_TOKENS),
@@ -612,13 +625,15 @@ impl Ticket {
 /// `expandWithHedge`: two concurrent calls with the hedge (one without),
 /// the first success wins, everything is aborted at `timeout`. An answer
 /// that repeats a recent beat is asked for again in what is left of the
-/// timeout; the last answer stands.
+/// timeout, unless the viewer is about to run out of video (`hurry`): then,
+/// even midway through asking again, the answer there is stands.
 pub async fn ask(
     backend: &Arc<dyn ChatBackend>,
     hedge: bool,
     timeout: Duration,
     ticket: &Ticket,
     images: Vec<String>,
+    mut hurry: Option<watch::Receiver<bool>>,
 ) -> Result<ExpansionOutput, UpsampleError> {
     let t0 = Instant::now();
     let attempts = if hedge { 2 } else { 1 };
@@ -630,7 +645,15 @@ pub async fn ask(
             break;
         }
         let req = request_for(user.clone(), images.clone(), ticket.bounded);
-        match hedged(attempts, left, || call_model(backend.as_ref(), &req)).await {
+        let again = tokio::select! {
+            biased;
+            () = hurried(&mut hurry) => {
+                tracing::debug!("a repeated beat stands: the stream cannot wait");
+                break;
+            }
+            r = hedged(attempts, left, || call_model(backend.as_ref(), &req)) => r,
+        };
+        match again {
             Ok(o) => out = o,
             Err(e) => {
                 tracing::debug!(error = %e, "a repeated beat could not be asked again");
@@ -639,6 +662,16 @@ pub async fn ask(
         }
     }
     Ok(out)
+}
+
+/// Resolves once `hurry` is true; never without one (or after its end).
+async fn hurried(hurry: &mut Option<watch::Receiver<bool>>) {
+    if let Some(rx) = hurry {
+        if rx.wait_for(|h| *h).await.is_ok() {
+            return;
+        }
+    }
+    std::future::pending().await
 }
 
 /// `assemblePrompt` in the owner's prose layout, within `max_chars`
@@ -826,7 +859,7 @@ impl Upsampler {
     pub fn input_budget(&self) -> usize {
         self.cfg
             .context_tokens
-            .saturating_sub(self.estimate(&system_prompt()) + OUTPUT_RESERVE_TOKENS)
+            .saturating_sub(self.estimate(&system_prompt(self.cfg.bounded)) + OUTPUT_RESERVE_TOKENS)
             .max(256)
     }
 
@@ -1131,6 +1164,7 @@ impl Upsampler {
             self.cfg.timeout,
             &ticket,
             Vec::new(),
+            None,
         )
         .await?;
         Ok(self.commit(direction.as_ref(), out))
@@ -1614,7 +1648,7 @@ mod tests {
         assert_eq!(snap.registry[2].name, "The ship");
         assert_eq!(snap.ledger.len(), 2);
         let seen = be.seen.lock().unwrap();
-        assert_eq!(seen[0].system, SYSTEM_PROMPT);
+        assert_eq!(seen[0].system, system_prompt(true));
         assert_eq!(seen[0].max_tokens, Some(MAX_TOKENS));
         assert_eq!(seen[0].temperature, 0.8);
         assert_eq!(
@@ -1966,7 +2000,9 @@ mod tests {
         let open = output_schema(false).to_string();
         assert!(!open.contains("maxLength") && !open.contains("maxItems"));
         let q = request_for("u".into(), Vec::new(), false);
-        assert_eq!(q.max_tokens, None);
+        assert_eq!((q.max_tokens, q.system.as_str()), (None, SYSTEM_PROMPT));
+        let q = request_for("u".into(), Vec::new(), true);
+        assert!(q.system.contains("at most 40 words") && !q.system.contains("60 words"));
     }
 
     /// An answer that tells the last beat again is asked for again with the
@@ -2018,6 +2054,47 @@ mod tests {
             u.next(None).await.unwrap().record.summary,
             out().beat_summary
         );
+    }
+
+    /// A stream about to run dry takes the repeated beat: it is not asked
+    /// for again, and asking already begun is given up.
+    #[tokio::test]
+    async fn a_hurried_answer_is_not_asked_for_again() {
+        struct SlowAgain(std::sync::atomic::AtomicUsize);
+        #[async_trait::async_trait]
+        impl ChatBackend for SlowAgain {
+            async fn complete(&self, _: &ChatRequest) -> Result<String, UpsampleError> {
+                if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+                    std::future::pending::<()>().await;
+                }
+                Ok(serde_json::to_string(&out()).unwrap())
+            }
+        }
+        let mut u = Upsampler::new(cfg(), world(), canned(vec![]));
+        u.commit(None, out());
+        let ticket = u.ticket_after(&[], None, Frames::default());
+        for before in [true, false] {
+            let slow = Arc::new(SlowAgain(Default::default()));
+            let be: Arc<dyn ChatBackend> = slow.clone();
+            let (tx, rx) = watch::channel(before);
+            let asked = tokio::spawn({
+                let ticket = ticket.clone();
+                async move {
+                    let t = Duration::from_secs(60);
+                    ask(&be, false, t, &ticket, Vec::new(), Some(rx)).await
+                }
+            });
+            if !before {
+                while slow.0.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+                    tokio::task::yield_now().await;
+                }
+                tx.send(true).unwrap();
+            }
+            let got = asked.await.unwrap().unwrap();
+            assert_eq!(got.beat_summary, out().beat_summary);
+            let calls = slow.0.load(std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(calls, if before { 1 } else { 2 });
+        }
     }
 
     fn beat_err() -> Result<String, UpsampleError> {
