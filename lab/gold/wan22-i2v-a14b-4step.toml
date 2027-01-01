@@ -16,13 +16,13 @@ vram_gib = 96
 offer = "runpod: NVIDIA RTX PRO 6000 Blackwell Server Edition, EU-RO-1 (plan §1: the gold-standard GPU)"
 
 [workload]
-width = 832
-height = 480
+width = 1280
+height = 720
 frames = 81
 fps = 16
 steps = 4
 prompt_set = "one prompt and one first frame (the gold cell's: scripts/gpu/fixtures/ti2v-beach-832x480.jpg)"
-note = "The gold cell animates one fixture image at the 480p canvas; the variant's default canvas is 1280x720."
+note = "The gold cell animates one fixture image (832x480, scaled to cover) at the variant's default canvas."
 
 [latency]
 measures = "serve_job"
