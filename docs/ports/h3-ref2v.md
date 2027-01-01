@@ -293,8 +293,9 @@ API is not served (V1 is a non-goal, design §1.2, stretch S1); V2
 ### 8.4 Known gaps
 
 - Our multimodal Qwen-VL output differed from FastVideo's (§8.2 item 2);
-  shared with I2V / FL2VA. Fixed on the CPU against transformers (§8.6); the
-  GPU parity run and a real image + video request are not repeated yet.
+  shared with I2V / FL2VA. Fixed on the CPU against transformers (§8.6); a
+  real image + video request confirms it; the FastVideo parity run is not
+  repeated yet.
 - Reference **videos** use the image pixel bounds per frame; Qwen3-VL's video
   processor bounds the whole clip (`video_preprocessor_config.json`:
   4 096 to 25 165 824 pixels over T x H x W). Not ported, not tested.
@@ -326,7 +327,14 @@ a reference video:
 
 `scripts/ref/h3_vision_reference.py` writes the fixture (transformers 5.23.0,
 tiny random weights); `h3::vision::tests` hold the patches to 1e-5, the tower
-and its DeepStack features to 1e-4 and the M-RoPE positions exactly. Still
-open: the resize (bilinear, not the processor's antialiased bicubic; no effect
+and its DeepStack features to 1e-4 and the M-RoPE positions exactly. 
+
+On an RTX PRO 6000 Server Edition (`runpod-h3-ref2v.toml`, turbo, 480P, 5 s,
+one portrait and one motion clip, seed 7), the image before the fix
+(`6807ea5`) gave a different person in both prompts tried; the same requests
+after it (`57859dc`) gave the person in the portrait in both, still following
+the clip (head yaw correlation 0.997).
+
+Still open: the resize (bilinear, not the processor's antialiased bicubic; no effect
 on an input already on the 32-pixel grid) and the clip-wide pixel bound of
 reference videos (§8.4).
