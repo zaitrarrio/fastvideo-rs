@@ -1428,7 +1428,8 @@ async fn upsampled_clip_session() {
         let u = llm.users.lock().unwrap();
         assert!(u[0].starts_with("WORLD BIBLE:\nA lighthouse keeper on a stormy island.\n\nESTABLISHED ENTITIES:\n- mara (character, \"Mara\")\n- tower (location, \"Lighthouse\")"), "{}", u[0]);
         assert!(u[0].ends_with("NEW DIRECTION:\n(none, advance the story one beat)"));
-        assert!(u[1].contains("[0] beat 0\n") && u[1].contains(&want0));
+        // The past is what was seen on screen, not the assembled prompt.
+        assert!(u[1].contains("[0] beat 0\nMara step 0."), "{}", u[1]);
     }
 
     // A direction: expanded for the next undispatched chunk.
@@ -1461,7 +1462,8 @@ async fn upsampled_clip_session() {
         .find(|m| m["prompt_version"] == 3)
         .unwrap_or_else(|| panic!("{others:?}"));
     assert_eq!(fb["fallback"], true, "{fb}");
-    assert_eq!(fb["prompt"], "Everything should fail.");
+    // The direction, behind who and where (they are what keeps a chained clip).
+    assert_eq!(fb["prompt"], "a white lighthouse on black rocks. Mara: a wiry woman in a yellow oilskin. Everything should fail.");
     assert_eq!(fb["error"], "upsampler LLM 503: down");
     assert!(fb["segment_index"].is_null());
     // ...and the next chunk is upsampled again.

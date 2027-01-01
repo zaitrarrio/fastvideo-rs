@@ -106,7 +106,11 @@ RUN apt-get update \
 ENV CUDA_TOOLKIT_PATH=/usr/local/cuda-13.4
 COPY third_party/cutile-rs /oxide/third_party/cutile-rs
 COPY crates/fastvideo-oxide-kernels /oxide/crates/fastvideo-oxide-kernels
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+# `sharing=locked` on every registry mount of this file: BuildKit runs stages at
+# once, and cargo's own lock is in CARGO_HOME, outside the mount, so two of them
+# unpacked one crate together ("failed to unpack package ... File exists").
+# Stages sharing /target already waited for each other there.
+RUN --mount=type=cache,sharing=locked,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/oxide-target \
     test -f /oxide/third_party/cutile-rs/Cargo.toml \
  && cd /oxide/crates/fastvideo-oxide-kernels \
@@ -125,7 +129,7 @@ COPY . /src
 COPY --from=oxide /out/oxide /oxide-cubins
 ENV FV_OXIDE_CUBIN_DIR=/oxide-cubins \
     FV_REQUIRE_OXIDE=100,120
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,sharing=locked,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/target \
     cargo build --release -p fastvideo-gpucheck --features cuda,cudnn-ref \
  && mkdir -p /out \
@@ -439,7 +443,7 @@ ARG FV_BUILD_TIME=
 RUN apt-get update \
  && apt-get install -y --no-install-recommends cmake \
  && rm -rf /var/lib/apt/lists/*
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,sharing=locked,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/target \
     cargo build --release -p fastvideo-serve --features "$FV_SERVE_FEATURES" \
  && mkdir -p /out \
@@ -455,7 +459,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends cmake \
  && rm -rf /var/lib/apt/lists/*
 COPY . /src
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,sharing=locked,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/target \
     cargo build --release -p fastvideo-deploy --features boot --bin fv-boot \
  && mkdir -p /out \
@@ -591,7 +595,7 @@ ARG FV_BUILD_TIME=
 RUN apt-get update \
  && apt-get install -y --no-install-recommends cmake \
  && rm -rf /var/lib/apt/lists/*
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,sharing=locked,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/target \
     cargo build --release -p fastvideo-serve --features "$FV_CPU_FEATURES" \
  && mkdir -p /out \

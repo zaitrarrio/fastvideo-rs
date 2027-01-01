@@ -17,7 +17,7 @@
 //!   ([`SegmentUpsampler::replanned`]): with a local LLM on the video
 //!   model's GPU every speculative call slows the chunk being built;
 //! - each planned segment is written as if the ones before it had played
-//!   ([`Upsampler::user_message_after`]), so the plan is one continuous
+//!   ([`Upsampler::ticket_after`]), so the plan is one continuous
 //!   story;
 //! - the planned prefix whose cues still match is kept; the rest is
 //!   discarded and an in-flight call for it aborted. So `replan: true`
@@ -46,9 +46,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fastvideo_upsampler::director::{expand_request, request_for, ExpansionOutput, PlannedOutput};
+use fastvideo_upsampler::director::{ask, ExpansionOutput, PlannedOutput};
 use fastvideo_upsampler::{Direction, ExpandedSegment, Frames, Kind, UpsampleError, Upsampler};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 /// What a planned segment is cued on (empty: advance one beat).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -138,6 +138,8 @@ pub struct SegmentUpsampler {
     /// replan is likely, so only the next segment is planned until one
     /// executes ([`Self::replanned`]).
     steered: bool,
+    /// The viewer is about to run out of video ([`Self::set_hurry`]).
+    hurry: watch::Sender<bool>,
 }
 
 impl Drop for SegmentUpsampler {
@@ -172,7 +174,16 @@ impl SegmentUpsampler {
             discarded: 0,
             waiting: false,
             steered: false,
+            hurry: watch::channel(false).0,
         }
+    }
+
+    /// Nothing is queued behind the chunk playing and the next one waits for
+    /// its segment (`true`): a repeated beat is taken as it is, asking again
+    /// would stop the picture. A taken or skipped segment ends the hurry.
+    pub fn set_hurry(&mut self, hurry: bool) {
+        self.hurry
+            .send_if_modified(|h| std::mem::replace(h, hurry) != hurry);
     }
 
     /// A chunk is due and its segment is not ready (`true`), or nothing
@@ -335,15 +346,16 @@ impl SegmentUpsampler {
             end: key.end_frame.is_some(),
             attached: attach,
         };
-        let user = self
+        let ticket = self
             .up
-            .user_message_after(&chain, key.direction().as_ref(), frames);
+            .ticket_after(&chain, key.direction().as_ref(), frames);
         self.seq += 1;
         self.started += 1;
         let seq = self.seq;
         let backend = self.up.backend().clone();
         let (hedge, timeout) = (self.up.config().hedge, self.up.config().timeout);
         let tx = self.tx.clone();
+        let hurry = self.hurry.subscribe();
         let loader = if attach { self.images.clone() } else { None };
         let handle = tokio::spawn(async move {
             let t0 = Instant::now();
@@ -355,7 +367,7 @@ impl SegmentUpsampler {
                 .unwrap_or_default(),
                 None => Vec::new(),
             };
-            let result = expand_request(&backend, hedge, timeout, request_for(user, images)).await;
+            let result = ask(&backend, hedge, timeout, &ticket, images, Some(hurry)).await;
             let _ = tx.send(Done {
                 seq,
                 result,
@@ -395,6 +407,7 @@ impl SegmentUpsampler {
     /// for the same cue stays (it serves the next segment when that one is
     /// cued the same, an unchanged beat; [`Self::sync`] drops it otherwise).
     pub fn skip(&mut self, key: &Cue) -> Taken {
+        self.set_hurry(false);
         self.waiting = false;
         self.steered = false;
         if key.direction.is_some() {
@@ -424,6 +437,7 @@ impl SegmentUpsampler {
             return None;
         }
         let s = self.planned.pop_front().expect("ready");
+        self.set_hurry(false);
         self.waiting = false;
         self.steered = false;
         if s.key.direction.is_some() {
@@ -748,6 +762,47 @@ mod tests {
         assert!(!s.busy());
         s.set_waiting(false);
         assert!(s.busy());
+    }
+
+    /// With nothing left to play, a segment that tells the last one again is
+    /// taken as it is; the next one is checked as before.
+    #[tokio::test]
+    async fn a_dry_stream_does_not_ask_again() {
+        struct Same(AtomicUsize);
+        #[async_trait::async_trait]
+        impl ChatBackend for Same {
+            async fn complete(&self, _: &ChatRequest) -> Result<String, UpsampleError> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                Ok(serde_json::json!({
+                    "beat_summary": "Mara slowly climbs the iron stairs", "entity_ids": [], "new_entities": [],
+                    "action": "", "camera": "c", "lighting": "l", "audio": "a", "music": "", "dialogue": [],
+                })
+                .to_string())
+            }
+        }
+        let llm = Arc::new(Same(AtomicUsize::new(0)));
+        let cfg = UpsamplerConfig {
+            hedge: false,
+            timeout: Duration::from_secs(5),
+            ..UpsamplerConfig::default()
+        };
+        let world = WorldBible {
+            premise: "premise".into(),
+            ..WorldBible::default()
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let up = Upsampler::new(cfg, world, llm.clone());
+        let mut s = SegmentUpsampler::new(up, tx, 1, None);
+        // The first answer has nothing to repeat; the second would be asked
+        // for again twice, the third is hurried, the fourth is not.
+        for (hurry, calls) in [(false, 1), (false, 4), (true, 5), (false, 8)] {
+            s.sync(vec![Cue::default()]);
+            s.set_hurry(hurry);
+            settle(&mut s, &mut rx).await;
+            assert_eq!(llm.0.load(Ordering::SeqCst), calls, "hurry {hurry}");
+            s.take(&Cue::default()).unwrap();
+        }
     }
 
     /// `replan: true`: only the next segment is planned until it executes

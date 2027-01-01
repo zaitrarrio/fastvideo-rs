@@ -127,6 +127,10 @@ async fn endpoint() -> (String, Arc<Mutex<Rx>>) {
 }
 
 async fn app() -> App {
+    app_with(|_| ()).await
+}
+
+async fn app_with(set: impl FnOnce(&mut Config)) -> App {
     let dir = tempfile::Builder::new()
         .prefix("fv-serve-copies-")
         .tempdir()
@@ -144,6 +148,7 @@ async fn app() -> App {
     c.jobs.backend = JobBackend::Memory;
     c.engine.fake.step_ms = 1;
     c.webrtc.public_ip = "127.0.0.1".into();
+    set(&mut c);
     c.validate().unwrap();
     std::env::set_var("FV_STREAM_STUN", "none");
     let a = App::build(c, Overrides::default()).await.unwrap();
@@ -152,10 +157,20 @@ async fn app() -> App {
 }
 
 async fn post_json(app: &Router, uri: &str, body: Value) -> (u16, Value) {
+    call(app, "POST", uri, Some(&format!("Key {KEY}")), body).await
+}
+
+async fn call(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    auth: Option<&str>,
+    body: Value,
+) -> (u16, Value) {
     let req = Request::builder()
-        .method("POST")
+        .method(method)
         .uri(uri)
-        .header("authorization", format!("Key {KEY}"))
+        .header("authorization", auth.unwrap_or_default())
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .unwrap();
@@ -292,4 +307,122 @@ async fn director_session_copies_to_whip() {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+/// `/fv/v1/director/sessions`: the same session with no peer at all. It is
+/// opened, steered, read and stopped over HTTP; its video arrives over WHIP.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn headless_director_session_over_http() {
+    const URI: &str = "/fv/v1/director/sessions";
+    // As fastvideo-studio's pod serves: the native API, and the director for
+    // no fal app.
+    let a = app_with(|c| {
+        c.protocols.fal_apps.clear();
+        c.protocols.reactor = false;
+        c.protocols.minimax = false;
+        c.protocols.openai_videos = false;
+        c.protocols.ltx = false;
+    })
+    .await;
+    let (url, rx) = endpoint().await;
+    let bearer = format!("Bearer {KEY}");
+    let api = async |method: &str, uri: String, body: Value| {
+        call(&a.router, method, &uri, Some(&bearer), body).await
+    };
+    let out = json!({"kind": "whip", "url": url, "token": "copy-secret-token"});
+    let body = json!({"model": "fake-h3-turbo", "max_seconds": 600, "output": out,
+        "configure": {"prompt": "a lighthouse"}});
+    assert_eq!(
+        call(&a.router, "POST", URI, None, body.clone()).await.0,
+        401
+    );
+
+    // Refusals open nothing: the machine is free for the next one.
+    for (bad, why) in [
+        (json!({"model": "nope", "output": out}), "nope"),
+        (
+            json!({"model": "fake-h3-turbo", "output": out, "configure": {"prompt": "x", "nonsense": 1}}),
+            "nonsense",
+        ),
+        (
+            json!({"model": "fake-h3-turbo", "output": {"kind": "rtmps", "url": url}, "configure": {"prompt": "x"}}),
+            "output",
+        ),
+        (json!({"model": "fake-h3-turbo", "colour": 1}), "colour"),
+    ] {
+        let (s, v) = api("POST", URI.into(), bad).await;
+        assert_eq!(s, 400, "{v}");
+        assert!(v["error"]["message"].as_str().unwrap().contains(why), "{v}");
+    }
+    let (s, v) = api("GET", URI.into(), Value::Null).await;
+    assert_eq!((s, v["data"].as_array().unwrap().len()), (200, 0), "{v}");
+
+    let (s, v) = api("POST", URI.into(), body.clone()).await;
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(v["configured"]["type"], "configured", "{v}");
+    assert_eq!(v["output"]["credentials"], "set");
+    let one = format!("{URI}/{}", v["id"].as_str().unwrap());
+    assert_eq!(
+        api("POST", URI.into(), body).await.0,
+        429,
+        "one session per machine"
+    );
+
+    // Steered: the direction is applied and reported.
+    let (s, v) = api(
+        "POST",
+        format!("{one}/messages"),
+        json!({"type": "prompt", "prompt": "a storm", "replan": true}),
+    )
+    .await;
+    assert_eq!(
+        (s, v["answer"]["prompt_version"].as_u64()),
+        (200, Some(2)),
+        "{v}"
+    );
+    let (s, v) = api("POST", format!("{one}/messages"), json!({"type": "prompt"})).await;
+    assert_eq!(s, 400, "{v}");
+    let t0 = std::time::Instant::now();
+    let v = loop {
+        let (s, v) = api("GET", format!("{one}?after=0"), Value::Null).await;
+        assert_eq!(s, 200, "{v}");
+        let (frames, sound) = {
+            let g = rx.lock().unwrap();
+            (g.video.len(), g.audio)
+        };
+        if frames >= 24 && sound > 0 && v["prompt_version"] == 2 {
+            break v;
+        }
+        assert!(t0.elapsed() < T, "{frames} frames, {sound} packets: {v}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(v["status"]["state"], "streaming", "{v}");
+    assert!(v["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["type"] == "prompt_applied"));
+    assert!(!v.to_string().contains("copy-secret-token"));
+
+    let (s, v) = api("DELETE", one.clone(), Value::Null).await;
+    assert_eq!(
+        (s, v["status"]["end_reason"].as_str()),
+        (200, Some("stopped")),
+        "{v}"
+    );
+    let t0 = std::time::Instant::now();
+    while rx.lock().unwrap().deletes == 0 {
+        assert!(t0.elapsed() < Duration::from_secs(20), "no WHIP DELETE");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Still readable; no longer steerable.
+    assert_eq!(api("GET", one.clone(), Value::Null).await.0, 200);
+    let (s, _) = api(
+        "POST",
+        format!("{one}/messages"),
+        json!({"type": "prompt", "prompt": "x"}),
+    )
+    .await;
+    assert_eq!(s, 429);
+    assert_eq!(api("GET", format!("{URI}/none"), Value::Null).await.0, 404);
 }

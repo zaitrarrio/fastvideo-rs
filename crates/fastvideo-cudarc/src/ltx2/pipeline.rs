@@ -400,8 +400,10 @@ impl Ltx2Request {
             }
         }
         if self.distilled_schedule.is_graph() {
-            // The graph recipe is one unguided stage of text-to-video:
-            // no second stage, no conditioning rows, no frozen stream.
+            // The graph recipe is one unguided stage of text-to-video, or
+            // of a clip continued from a given first frame (run eager: a
+            // captured step has no conditioned rows); no second stage, no
+            // other conditioning, no frozen stream.
             // Anything else is a different (unported) cell, refused by
             // name rather than silently run on another schedule.
             if self.two_stage {
@@ -412,14 +414,14 @@ impl Ltx2Request {
             if self.sol_stage2 || self.pisa_stage2 {
                 return Err(err("ltx2 graph schedule has no stage-2 route"));
             }
-            if !self.conditioning_images().is_empty()
+            if self.conditioning_images().iter().any(|i| i.frame_idx != 0)
                 || self.reference.is_some()
                 || self.audio.is_some()
                 || self.edit.is_some()
                 || self.diff_vae
             {
                 return Err(err(
-                    "ltx2 graph schedule serves text-to-video only (no keyframes, reference, driving audio, edit or diffusion VAE)",
+                    "ltx2 graph schedule serves text-to-video and a first frame only (no later keyframes, reference, driving audio, edit or diffusion VAE)",
                 ));
             }
             if self.guidance_scale != 1.0 || self.audio_guidance_scale != 1.0 {
@@ -2824,9 +2826,12 @@ impl TextEncoder {
     /// loaded, used and dropped.
     fn compute(&mut self, padded: &PaddedPrompt, mode: TextMode) -> Result<CachedContexts> {
         self.ensure_backend(mode)?;
+        let timer = Instant::now();
+        let gemma_s;
         let (stack, out) = match &self.resident {
             Some(r) => {
                 let stack = HiddenStack::encode_resident(&r.gemma, padded)?;
+                gemma_s = timer.elapsed().as_secs_f64();
                 let out = r.connectors.forward(&stack, padded.max_len())?;
                 (stack, out)
             }
@@ -2834,10 +2839,17 @@ impl TextEncoder {
                 let gemma = self.take_gemma()?;
                 let stack = HiddenStack::encode(&gemma, &Self::decoder_config(&self.cfg), padded)?;
                 drop(gemma);
+                gemma_s = timer.elapsed().as_secs_f64();
                 let out = self.load_connectors()?.forward(&stack, padded.max_len())?;
                 (stack, out)
             }
         };
+        crate::rt::log::info(format_args!(
+            "ltx2 text: {} tokens encoded, Gemma {gemma_s:.2}s, connectors {:.2}s ({})",
+            padded.real,
+            timer.elapsed().as_secs_f64() - gemma_s,
+            self.mode()
+        ));
         super::text::dump_stages(padded, &stack, &out)?;
         if crate::rt::dump::digest_enabled() {
             for (k, state) in stack.states.iter().enumerate() {
@@ -3167,22 +3179,30 @@ fn resolve_text_for_offload(
     Ok(TextResidency::Streamed)
 }
 
-// A short distilled T2V reuses one transformer across both stages. Keep
+// A short distilled clip, from text alone or continued from images (a live
+// stream's next chunk), reuses one transformer across both stages. Keep
 // Gemma only when that DiT is already accounted for, with room for the
-// upsampler, activations and decode. Recheck before each request.
+// upsampler, the image encoder (loaded for its call), activations and
+// decode. Recheck before each request.
 fn preview_fits(req: &Ltx2Request, free: Option<u64>, additional: u64) -> bool {
     req.two_stage
         && !req.diff_vae
         && req.edit.is_none()
         && req.audio.is_none()
         && req.reference.is_none()
-        && req.image_path.is_none()
-        && req.images.is_empty()
-        && req.width.max(req.height) <= 768
+        && req.width.max(req.height) <= 896
         && req.width.min(req.height) <= 512
         && req.num_frames <= 121
         && req.frame_rate >= 16.0
         && free.is_some_and(|n| n >= additional.saturating_add(16 << 30))
+}
+
+/// Whether a one-stage graph-schedule clip leaves its image encoder (about a
+/// GiB) loaded for the next one: its DiT and Gemma stay resident as well, and
+/// a live stream encodes the last frame of every chunk. A streamed DiT is the
+/// small-card profile, where nothing stays.
+fn keeps_image_encoder(req: &Ltx2Request, residency: Residency) -> bool {
+    req.distilled_schedule.is_graph() && !residency.is_streamed()
 }
 
 /// Whether the DiT can stay loaded while the VAE decodes. A streamed DiT
@@ -3278,6 +3298,9 @@ pub struct Ltx2Pipeline {
     /// only around its call in a two-stage run. `None` between the calls
     /// that read them when the DiT is streamed.
     decoders: Option<Decoders>,
+    /// The image encoder, kept between short clips that start from an image
+    /// (a live stream's chunks); `None` when every call loads its own.
+    image_encoder: Option<super::vae_encoder::VideoEncoder>,
     residency: Residency,
     /// The `--offload` placement this pipeline was loaded with.
     offload: LtxOffload,
@@ -3621,16 +3644,18 @@ impl Ltx2Pipeline {
     /// Image conditioning latents: each image decoded and re-encoded at its
     /// CRF once, then VAE-encoded at every `(height, width, tag)` stage size,
     /// packed `[1, H·W, C]` in the state's dtype. The encoder is loaded for
-    /// the call. FASTVIDEO_DUMP_DIR gets `{tag}_cond{i}_latent`; with
+    /// the call, or kept for the next one (`keep`). FASTVIDEO_DUMP_DIR gets `{tag}_cond{i}_latent`; with
     /// FASTVIDEO_INJECT_DIR the reference's own latents replace ours
     /// (`FASTVIDEO_INJECT_COND=0` keeps ours).
     fn encode_images(
-        &self,
+        &mut self,
         images: &[ConditioningImage],
         sizes: &[(usize, usize, &str)],
         reference: Option<(&Path, usize, usize)>,
         state: LatentState,
+        keep: bool,
     ) -> Result<(Vec<Vec<CudaTensor>>, Option<CudaTensor>)> {
+        let timer = Instant::now();
         let default_crf = super::i2v_encode::default_crf(self.cfg.version);
         let rgbs = images
             .iter()
@@ -3639,11 +3664,16 @@ impl Ltx2Pipeline {
                 super::i2v_encode::recompress(&rgb, im.crf.unwrap_or(default_crf))
             })
             .collect::<Result<Vec<_>>>()?;
-        let encoder = super::vae_encoder::VideoEncoder::load(
-            &self.weights.join("vae"),
-            self.cfg.vae.patch_size,
-            self.cfg.vae.pixel_norm_eps,
-        )?;
+        let images_s = timer.elapsed().as_secs_f64();
+        let encoder = match self.image_encoder.take() {
+            Some(encoder) => encoder,
+            None => super::vae_encoder::VideoEncoder::load(
+                &self.weights.join("vae"),
+                self.cfg.vae.patch_size,
+                self.cfg.vae.pixel_norm_eps,
+            )?,
+        };
+        let load_s = timer.elapsed().as_secs_f64() - images_s;
         let inject = crate::rt::inject::enabled()
             && fastvideo_models::settings::env_var("FASTVIDEO_INJECT_COND")
                 .map_or(true, |v| v != "0");
@@ -3710,7 +3740,11 @@ impl Ltx2Pipeline {
                 Some(state.store(pack_video(&encoder.encode_image(&px, h, w)?)?)?)
             }
         };
-        drop(encoder);
+        self.image_encoder = keep.then_some(encoder);
+        crate::rt::log::info(format_args!(
+            "ltx2 images: re-encoded {images_s:.2}s, encoder loaded {load_s:.2}s, run {:.2}s",
+            timer.elapsed().as_secs_f64() - images_s - load_s
+        ));
         Ok((out, reference))
     }
 
@@ -3960,6 +3994,10 @@ impl Ltx2Pipeline {
                     self.text.resident_bytes()
                 },
             );
+        let keep_image_encoder = keep_preview_text || keeps_image_encoder(req, self.residency);
+        if !keep_image_encoder {
+            self.image_encoder = None;
+        }
         if req.two_stage {
             if !matches!(cfg.version, Ltx2ModelVersion::V23 | Ltx2ModelVersion::V25) {
                 return Err(err("ltx2: --two-stage requires model version 2.3 or 2.5"));
@@ -4121,6 +4159,7 @@ impl Ltx2Pipeline {
                 &sizes,
                 ref_geom.map(|(r, h, w, _)| (r.path.as_path(), h, w)),
                 state,
+                keep_image_encoder,
             )?;
             ref_latent = reference;
             let s2 = if req.two_stage {
@@ -4399,7 +4438,7 @@ impl Ltx2Pipeline {
                 }?;
                 hooks.step(Stage::Denoise, i + 1, stage1_total, None)
             };
-            let out = if graph_schedule && self.cuda_graphs {
+            let out = if graph_schedule && self.cuda_graphs && cond1.is_none() {
                 #[cfg(feature = "cuda")]
                 {
                     let cache = graphs.get_or_insert_with(super::step_graph::LtxGraphs::new);
@@ -4428,8 +4467,10 @@ impl Ltx2Pipeline {
                     ));
                 }
             } else if graph_schedule {
-                // The explicit opt-out: the same sigmas and Euler update,
-                // eager. Logged at load; never a capture-failure fallback.
+                // The same sigmas and Euler update, eager: the explicit
+                // opt-out (logged at load), or a given first frame, whose
+                // per-token timesteps a captured step does not carry.
+                // Never a capture-failure fallback.
                 denoise_with_cond(
                     model,
                     &text,
@@ -4440,7 +4481,7 @@ impl Ltx2Pipeline {
                     Some(&mut record),
                     Ltx2Stage2Attn::Off,
                     state,
-                    None,
+                    cond1.as_ref(),
                     false,
                 )?
             } else if let Some((vg, ag)) = &guiders {
@@ -6066,7 +6107,7 @@ mod tests {
         .is_err());
     }
     #[test]
-    fn graph_schedule_requests_are_single_stage_t2v_only() {
+    fn graph_schedule_requests_are_one_stage_from_text_or_a_first_frame() {
         let cfg = ltx2_19b_distilled();
         let graph = Ltx2Request {
             height: 480,
@@ -6079,6 +6120,12 @@ mod tests {
         };
         assert!(graph.validate().is_ok(), "{:?}", graph.validate());
         assert_eq!(graph.stage1_steps(), 4);
+        // A clip continued from a given frame.
+        let next = Ltx2Request {
+            image_path: Some("/tmp/i.png".into()),
+            ..graph.clone()
+        };
+        assert!(next.validate().is_ok(), "{:?}", next.validate());
         // 512x288 and 384x288x81 are exact single-stage canvases.
         for (h, w, f) in [(288, 512, 121), (288, 384, 81)] {
             assert!(Ltx2Request {
@@ -6104,7 +6151,10 @@ mod tests {
                 ..graph.clone()
             },
             Ltx2Request {
-                image_path: Some("/tmp/i.png".into()),
+                images: vec![ConditioningImage {
+                    frame_idx: 120,
+                    ..ConditioningImage::first_frame("/tmp/i.png")
+                }],
                 ..graph.clone()
             },
             Ltx2Request {
@@ -6267,7 +6317,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_text_reserves_decode_space_and_excludes_conditioning() {
+    fn preview_text_reserves_decode_space() {
         let mut req = Ltx2Request::new(&ltx2_19b_distilled(), "a cat", "/tmp/x");
         req.two_stage = true;
         req.width = 768;
@@ -6283,8 +6333,23 @@ mod tests {
         req.num_frames = 81;
         req.frame_rate = 16.0;
         assert!(preview_fits(&req, Some(17 << 30), 0));
+        // A live stream's next chunk: 854x480, padded to the multiple of 64,
+        // from a first frame.
         req.image_path = Some("image.png".into());
+        req.width = 896;
+        assert!(preview_fits(&req, Some(17 << 30), 0));
+        assert!(!preview_fits(&req, Some(15 << 30), 0));
+        req.width = 960;
         assert!(!preview_fits(&req, Some(80 << 30), 0));
+    }
+
+    #[test]
+    fn a_graph_clip_keeps_its_image_encoder_beside_a_resident_dit() {
+        let mut req = Ltx2Request::new(&ltx2_19b_distilled(), "a cat", "/tmp/x");
+        assert!(!keeps_image_encoder(&req, Residency::Resident));
+        req.distilled_schedule = DistilledSchedule::Graph;
+        assert!(keeps_image_encoder(&req, Residency::Resident));
+        assert!(!keeps_image_encoder(&req, Residency::Streamed));
     }
 
     #[test]

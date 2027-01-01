@@ -251,12 +251,7 @@ const PENDING_R2: &[(&str, usize, &str)] = &[
     ),
     // Winning-variant trees (2026-12-27): recorded in
     // weights-manifest.tsv, on the shared volume under fastvideo-ots/,
-    // R2 publication not approved yet.
-    (
-        "ltx25-nvfp4",
-        1,
-        "comfyicu LTX-2.5 NVFP4 single file; R2 publication pending approval",
-    ),
+    // R2 publication not approved yet (ltx25-nvfp4: published 2026-12-31).
     (
         "h3-pi-orbitquant-w4a8",
         2,
@@ -341,13 +336,15 @@ fn the_gold_container_disk_holds_its_largest_arm() {
     let (_, plan) = gold_plan(&lab);
     // wan21-t2v-14b with its LongLive-Plug adapters (wan14b-plug-4step),
     // 84.09 GB, the largest arm since the 2026-11-24 fill put the H3 trees
-    // on the volume (before: h3-8step, 147.86 GB); every distinct tree
-    // fetched once (235.95 GB since history-forcing-1.3b-safetensors was
+    // on the volume (before: h3-8step, 147.86 GB); 283.60 GB
+    // fetched since ltx25-nvfp4 was published: its 18.72 GB, and sfwan21-1.3b
+    // (28.93 GB) a second time after making room for it. Before that every
+    // distinct tree once (235.95 GB since history-forcing-1.3b-safetensors was
     // published, 5.68 GB; 230.27 GB since the three FastWan-QAD transformer
     // trees, 3 x 5.68 GB; 213.24 GB before them, 536.27 GB before the fill)
     // in the tier's order.
     assert_eq!(plan.peak_bytes, 84_087_639_322);
-    assert_eq!(plan.fetch_bytes, 235_947_895_326);
+    assert_eq!(plan.fetch_bytes, 283_598_442_258);
     let peak_gb = plan.peak_bytes.div_ceil(1_000_000_000);
     assert!(
         u64::from(tier.container_disk_gb) >= peak_gb + DISK_RESERVE_GB,

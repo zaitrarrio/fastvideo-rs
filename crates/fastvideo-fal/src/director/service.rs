@@ -12,19 +12,21 @@ use fastvideo_protocol::{
     ErrorKind, Family, ModelCaps, ModelId, ResolvedCanvas, SessionSpec, StreamCaps, Task, TrackSet,
 };
 use fastvideo_serve_kit::{IngestPolicy, ServeCtx};
-use fastvideo_webrtc::channel::ChannelPolicy;
-use fastvideo_webrtc::host::{AnswerOptions, AudioLayout, RtcHost};
+use fastvideo_webrtc::channel::{ChannelPolicy, FAL_CONTROL};
+use fastvideo_webrtc::host::{AnswerOptions, AudioLayout, PeerEvent, RtcHost};
 use fastvideo_webrtc::ice::IceServer;
 use fastvideo_webrtc::writer::VideoCodec as WVideoCodec;
 use serde_json::Value;
+use tokio::sync::mpsc;
 
 use super::control::Limits;
 use super::engine::{frames_for, DirectorEngine};
+use super::headless::{Headless, Mailbox};
 use super::info::{app_name, director_info, InfoFacts};
 pub use super::info::{chunk_frames, model_limits, relative_chunk_cost, served_resolutions};
 use super::media::VideoCodec;
 use super::messages::{Aspect, Resolution};
-use super::session::{self, SessionHandle, SessionInit};
+use super::session::{self, Client, SessionHandle, SessionInit};
 use crate::FalApp;
 
 /// The header the edge sets on a session-opening request it forwards: the
@@ -72,6 +74,9 @@ pub struct DirectorConfig {
     pub max_session_seconds: Option<u64>,
     /// Three missed 5 s heartbeats (design §5.6).
     pub heartbeat_timeout: Duration,
+    /// A headless session ([`super::headless`]) without a request for this
+    /// long ends (nobody watches the control end any more).
+    pub headless_idle: Duration,
     /// `configure` must arrive this soon after the control channel opens.
     pub configure_timeout: Duration,
     /// Built chunks queued behind the one playing, whatever their length;
@@ -148,6 +153,7 @@ impl Default for DirectorConfig {
             allow_output: false,
             leases: None,
             upsample_wait: false,
+            headless_idle: Duration::from_secs(120),
             playout_clock: None,
         }
     }
@@ -223,6 +229,28 @@ pub struct Created {
     pub sdp: String,
     pub handle: Arc<SessionHandle>,
     pub caps: ModelCaps,
+}
+
+fn capable(caps: ModelCaps) -> Result<ModelCaps, ApiError> {
+    if super::info::director_capable(&caps) {
+        Ok(caps)
+    } else {
+        Err(ApiError::invalid(format!(
+            "model `{}` supports neither clip streaming nor a causal rollout",
+            caps.id
+        )))
+    }
+}
+
+/// An admitted session's engine end.
+struct Opened {
+    caps: ModelCaps,
+    clips: Arc<dyn super::engine::DirectorClips>,
+    /// The rollout of a causal model.
+    stream: Option<Arc<dyn super::engine::DirectorStream>>,
+    audio: bool,
+    causal: bool,
+    continuity: Continuity,
 }
 
 /// The director: config, the shared WebRTC host, the engine seam and the
@@ -301,17 +329,19 @@ impl DirectorService {
             .ok_or_else(|| {
                 ApiError::not_found(format!("Application \"{}/director\" not found", app.id))
             })?;
-        if !super::info::director_capable(&caps) {
-            return Err(ApiError::invalid(format!(
-                "model `{}` supports neither clip streaming nor a causal rollout",
-                caps.id
-            )));
-        }
-        Ok(caps)
+        capable(caps)
+    }
+
+    /// [`Self::caps_for`] by the name of a served model (its id, a served
+    /// name or an alias), whatever apps are mounted.
+    pub fn caps_of(&self, ctx: &ServeCtx, model: &str) -> Result<ModelCaps, ApiError> {
+        let models = ctx.engine().models();
+        let engine = ctx.engine().clone();
+        capable(fastvideo_protocol::resolve_model(model, |n| engine.alias(n), &models)?.clone())
     }
 
     /// The per-session facts `session_info` / `/info` report.
-    pub fn facts(&self, app: &FalApp, caps: &ModelCaps, audio: bool) -> InfoFacts {
+    pub fn facts(&self, app_id: &str, caps: &ModelCaps, audio: bool) -> InfoFacts {
         let limits = limits_for(&self.cfg, caps);
         let default_chunk_frames = match &limits.causal {
             Some(c) => c.block_frames * c.chunk_blocks,
@@ -320,7 +350,7 @@ impl DirectorService {
             }
         };
         InfoFacts {
-            app: app_name(&app.id),
+            app: app_name(app_id),
             default_chunk_frames,
             chunk_frames: chunk_frames(caps, &limits),
             limits,
@@ -336,22 +366,14 @@ impl DirectorService {
             .ok_or_else(|| ApiError::not_found("no director app is configured"))?;
         let caps = self.caps_for(ctx, app)?;
         Ok(director_info(&self.facts(
-            app,
+            &app.id,
             &caps,
             caps.has_native_audio(),
         )))
     }
 
-    /// Admission, engine session, WebRTC answer, then the session task.
-    pub async fn create(
-        self: &Arc<Self>,
-        ctx: &ServeCtx,
-        app: &FalApp,
-        offer: &str,
-        session_id: Option<String>,
-        heartbeats: bool,
-        edge: Option<String>,
-    ) -> Result<Created, ApiError> {
+    /// Admission and the engine session: from here the machine is busy.
+    async fn open_engine(&self, caps: ModelCaps) -> Result<Opened, ApiError> {
         if self.open_sessions() >= self.cfg.max_sessions.max(1) {
             return Err(ApiError::new(
                 ErrorKind::Conflict,
@@ -359,7 +381,6 @@ impl DirectorService {
             )
             .with_retry_after(5));
         }
-        let caps = self.caps_for(ctx, app)?;
         let fps = caps.fps.default;
         let causal = matches!(caps.stream, Some(StreamCaps::Causal { .. }));
         let facts_probe = limits_for(&self.cfg, &caps);
@@ -413,6 +434,119 @@ impl DirectorService {
         } else {
             (self.engine.open(spec).await?, None)
         };
+        Ok(Opened {
+            caps,
+            clips,
+            stream,
+            audio,
+            causal,
+            continuity,
+        })
+    }
+
+    /// Registers the session and runs it in its own task until it closes.
+    fn spawn(self: &Arc<Self>, init: SessionInit, edge: Option<String>) {
+        let handle = init.handle.clone();
+        let sid = handle.id.clone();
+        self.sessions
+            .lock()
+            .expect("sessions")
+            .insert(sid.clone(), handle.clone());
+        let svc = self.clone();
+        let leases = self.cfg.leases.clone();
+        if let Some(l) = &leases {
+            l.0.started(&sid, edge.as_deref());
+        }
+        tokio::spawn(async move {
+            session::run(init).await;
+            svc.sessions.lock().expect("sessions").remove(&sid);
+            // Closed, its engine session released: give the GPU back,
+            // whatever ended it (stop, peer gone, heartbeat, failure, limit).
+            if let Some(l) = &leases {
+                let reason = match handle.state() {
+                    fastvideo_protocol::SessionState::Closed(r) => format!("{r:?}"),
+                    s => format!("{s:?}"),
+                };
+                l.0.ended(&sid, &reason);
+            }
+        });
+    }
+
+    /// A session without a WebRTC peer ([`super::headless`]) on `model`: the
+    /// caller configures it with an output copy and steers it through the
+    /// returned handle. `max_seconds` of video, within the server's limit.
+    pub async fn create_headless(
+        self: &Arc<Self>,
+        ctx: &ServeCtx,
+        model: &str,
+        max_seconds: Option<u64>,
+    ) -> Result<Arc<Headless>, ApiError> {
+        if self.cfg.outputs.is_none() {
+            return Err(ApiError::invalid(
+                "this server has no stream outputs: a session without a peer has nowhere to send its video",
+            ));
+        }
+        let o = self.open_engine(self.caps_of(ctx, model)?).await?;
+        let id = format!("fvdirector_{}", uuid::Uuid::new_v4().simple());
+        let handle = SessionHandle::new(id.clone(), true);
+        let mut facts = self.facts(&o.caps.id.0, &o.caps, o.audio);
+        facts.max_session_seconds = match (max_seconds, facts.max_session_seconds) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let mailbox = Arc::new(Mailbox::default());
+        let (tx, events) = mpsc::unbounded_channel();
+        // The session's `configure` clock and `session_info` start here.
+        let _ = tx.send(PeerEvent::ChannelOpen {
+            label: FAL_CONTROL.into(),
+        });
+        let h = Arc::new(Headless {
+            handle: handle.clone(),
+            model: o.caps.id.0.clone(),
+            causal: o.causal,
+            max_seconds: facts.max_session_seconds,
+            mailbox: mailbox.clone(),
+            tx,
+            version: Mutex::new(1),
+        });
+        tracing::info!(session = %id, model = %o.caps.id, audio = o.audio, causal = o.causal, "headless director session starting");
+        self.spawn(
+            SessionInit {
+                cfg: self.cfg.clone(),
+                ctx: ctx.clone(),
+                clips: o.clips,
+                stream: o.stream,
+                client: Client::Headless(mailbox),
+                events,
+                // Unused: a headless session encodes nothing itself.
+                codec: VideoCodec::H264,
+                handle,
+                facts,
+                continuity: o.continuity,
+            },
+            None,
+        );
+        Ok(h)
+    }
+
+    /// Admission, engine session, WebRTC answer, then the session task.
+    pub async fn create(
+        self: &Arc<Self>,
+        ctx: &ServeCtx,
+        app: &FalApp,
+        offer: &str,
+        session_id: Option<String>,
+        heartbeats: bool,
+        edge: Option<String>,
+    ) -> Result<Created, ApiError> {
+        let Opened {
+            caps,
+            clips,
+            stream,
+            audio,
+            causal,
+            continuity,
+        } = self.open_engine(self.caps_for(ctx, app)?).await?;
         // Release a causal lease on any refusal below (a clip session goes
         // with its last reference).
         let release = |stream: &Option<Arc<dyn super::engine::DirectorStream>>| {
@@ -459,44 +593,21 @@ impl DirectorService {
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let answer = unify_msid(&answer, &format!("fv-director-{}", &id[..id.len().min(8)]));
         let handle = SessionHandle::new(id.clone(), heartbeats);
-        self.sessions
-            .lock()
-            .expect("sessions")
-            .insert(id.clone(), handle.clone());
         let (peer_handle, events) = peer.split();
         let init = SessionInit {
             cfg: self.cfg.clone(),
             ctx: ctx.clone(),
             clips,
             stream,
-            peer: peer_handle,
+            client: Client::Peer(peer_handle),
             events,
             codec,
             handle: handle.clone(),
-            facts: self.facts(app, &caps, audio),
+            facts: self.facts(&app.id, &caps, audio),
             continuity,
         };
-        let svc = self.clone();
-        let sid = id.clone();
         tracing::info!(session = %id, app = %app.id, model = %caps.id, ?codec, audio, causal, "director session starting");
-        let leases = self.cfg.leases.clone();
-        if let Some(l) = &leases {
-            l.0.started(&id, edge.as_deref());
-        }
-        let ended = handle.clone();
-        tokio::spawn(async move {
-            session::run(init).await;
-            svc.sessions.lock().expect("sessions").remove(&sid);
-            // Closed, its engine session released: give the GPU back,
-            // whatever ended it (stop, peer gone, heartbeat, failure, limit).
-            if let Some(l) = &leases {
-                let reason = match ended.state() {
-                    fastvideo_protocol::SessionState::Closed(r) => format!("{r:?}"),
-                    s => format!("{s:?}"),
-                };
-                l.0.ended(&sid, &reason);
-            }
-        });
+        self.spawn(init, edge);
         Ok(Created {
             session_id: id,
             sdp: answer,

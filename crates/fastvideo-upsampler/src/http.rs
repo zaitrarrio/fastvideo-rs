@@ -91,6 +91,9 @@ impl OpenAiChat {
                 {"role": "user", "content": user},
             ],
         });
+        if let Some(n) = req.max_tokens {
+            body["max_tokens"] = json!(n);
+        }
         if let Some(rf) = &req.response_format {
             body["response_format"] = rf.clone();
         }

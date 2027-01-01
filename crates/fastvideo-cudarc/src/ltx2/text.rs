@@ -283,23 +283,32 @@ impl HiddenStack {
     /// right-pad reorder (`embeddings_processor.py:23-45`), so they are left out.
     pub fn normalized_rms(&self) -> Vec<f32> {
         const EPS: f64 = 1e-6;
+        use rayon::prelude::*;
         let (n, d) = (self.states.len(), self.hidden);
         let width = d * n;
         let mut out = vec![0f32; self.tokens * width];
-        for (l, state) in self.states.iter().enumerate() {
-            for t in 0..self.tokens {
-                let row = &state[t * d..(t + 1) * d];
-                let var = row
-                    .iter()
-                    .map(|&v| f64::from(v) * f64::from(v))
-                    .sum::<f64>()
-                    / d as f64;
-                let r = (var + EPS).sqrt().recip();
-                for (c, &v) in row.iter().enumerate() {
-                    out[t * width + c * n + l] = (f64::from(v) * r) as f32;
-                }
-            }
+        if width == 0 {
+            return out;
         }
+        // A token's row depends on that token alone, so the rows are written
+        // side by side: the same operations in the same order per value as on
+        // one thread, where 250 tokens took about a second per prompt.
+        out.par_chunks_mut(width)
+            .enumerate()
+            .for_each(|(t, packed)| {
+                for (l, state) in self.states.iter().enumerate() {
+                    let row = &state[t * d..(t + 1) * d];
+                    let var = row
+                        .iter()
+                        .map(|&v| f64::from(v) * f64::from(v))
+                        .sum::<f64>()
+                        / d as f64;
+                    let r = (var + EPS).sqrt().recip();
+                    for (c, &v) in row.iter().enumerate() {
+                        packed[c * n + l] = (f64::from(v) * r) as f32;
+                    }
+                }
+            });
         out
     }
 }

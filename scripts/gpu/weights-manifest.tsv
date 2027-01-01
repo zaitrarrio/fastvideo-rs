@@ -252,9 +252,8 @@ open-h3-regenerate-2k	Efficient-Large-Model/Open-H3-Regenerate-2K	config.json lo
 # (18.7 GB, rev 1026e00f... per the fastvideo-ots receipts); the source
 # repo's vae/ltx-2.5-video-vae-bf16.safetensors is not copied, the
 # ltx25 bundle supplies VAE/audio/text. On the shared volume under
-# fastvideo-ots/ (flat taxonomy name ltx25-nvfp4). PENDING_R2: R2
-# publication not approved yet (2026-12-27); no weights-r2.tsv row
-# until publish + verify, the gold arm skips meanwhile.
+# fastvideo-ots/ (flat taxonomy name ltx25-nvfp4). In R2 since 2026-12-31
+# (owner's approval), every byte read back.
 ltx25-nvfp4	comfyicu/LTX-2.5	diffusion_models/ltx-2.5-22b-distilled-transformer-nvfp4.safetensors
 
 # h3-pi-orbitquant-w4a8 (docs/ports/h3-pi-orbitquant-w4a8.md): the

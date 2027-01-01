@@ -414,9 +414,9 @@ weights = "${weights}/ltx25"
 # (the sol/NVFP4-FFN profile would quantize at load). Turbo tier, listed
 # after ltx25-distill-sol so the ltx-turbo alias still resolves to sol
 # until a gold run earns the alias. min_vram_gib = 48 is an estimate
-# (Python peak 32.3 GiB at 768x480; no Rust gold run yet). Tree
-# ltx25-nvfp4 is PENDING_R2: recorded in weights-manifest.tsv, R2
-# publication not approved; the gold arm skips meanwhile.
+# (Python peak 32.3 GiB at 768x480; no Rust gold run yet). i2v takes a
+# first frame only and runs the same four steps eager (a captured step has
+# no conditioned rows).
 [[variants]]
 id = "ltx25-distill-graph-nvfp4"
 tier = "turbo"
@@ -460,7 +460,7 @@ guidance_2 = false
 flow_shift = false
 
 [variants.serving]
-tasks = ["t2v"]
+tasks = ["t2v", "i2v"]
 frames_default = 121
 pad_and_crop = true
 

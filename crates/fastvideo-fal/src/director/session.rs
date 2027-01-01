@@ -48,6 +48,7 @@ use tokio::sync::mpsc;
 
 use super::control::{CausalLimits, ChunkPlan, Control};
 use super::engine::{ChunkBuild, DirectorClips, DirectorStream, StreamBlock};
+use super::headless::Mailbox;
 use super::info::{session_info, InfoFacts};
 use super::media::{
     self, MediaCmd, MediaConfig, MediaEvent, MediaGauges, MediaSink, PreparedChunk, VideoCodec,
@@ -124,20 +125,57 @@ impl SessionHandle {
     }
 }
 
-/// Sends encoded media to the peer.
+/// The client's end of a session.
 #[derive(Clone)]
-struct PeerSink(PeerHandle);
+pub enum Client {
+    /// A WebRTC peer: media tracks and the `control` data channel.
+    Peer(PeerHandle),
+    /// Nobody connected ([`super::headless`]): messages collect in the
+    /// mailbox, media goes only to the session's output copy.
+    Headless(Arc<Mailbox>),
+}
 
-impl MediaSink for PeerSink {
+impl Client {
+    fn is_headless(&self) -> bool {
+        matches!(self, Client::Headless(_))
+    }
+
+    fn post(&self, v: Value) {
+        match self {
+            Client::Peer(p) => {
+                if let Err(e) = p.post_message(ChannelMessage::text(FAL_CONTROL, v.to_string())) {
+                    tracing::debug!(error = %e, "control message dropped");
+                }
+            }
+            Client::Headless(m) => m.push(v),
+        }
+    }
+
+    fn connected(&self) -> bool {
+        match self {
+            Client::Peer(p) => p.stats().connected,
+            Client::Headless(_) => false,
+        }
+    }
+
+    fn close(&self) {
+        if let Client::Peer(p) = self {
+            p.close();
+        }
+    }
+}
+
+/// Encoded media goes to the peer (a headless session encodes none).
+impl MediaSink for Client {
     fn video(&mut self, data: bytes::Bytes, rtp_time: u64, _keyframe: bool) {
-        let _ = self
-            .0
-            .send_video(fastvideo_webrtc::writer::VideoFrame { data, rtp_time });
+        if let Client::Peer(p) = self {
+            let _ = p.send_video(fastvideo_webrtc::writer::VideoFrame { data, rtp_time });
+        }
     }
     fn audio(&mut self, data: bytes::Bytes, rtp_time: u64) {
-        let _ = self
-            .0
-            .send_audio(fastvideo_webrtc::writer::AudioPacket { data, rtp_time });
+        if let Client::Peer(p) = self {
+            let _ = p.send_audio(fastvideo_webrtc::writer::AudioPacket { data, rtp_time });
+        }
     }
 }
 
@@ -148,7 +186,8 @@ pub struct SessionInit {
     pub clips: Arc<dyn DirectorClips>,
     /// The causal rollout of a causal model (`clips` is then [`NoClips`]).
     pub stream: Option<Arc<dyn DirectorStream>>,
-    pub peer: PeerHandle,
+    pub client: Client,
+    /// The client's messages and connection events.
     pub events: mpsc::UnboundedReceiver<PeerEvent>,
     pub codec: VideoCodec,
     pub handle: Arc<SessionHandle>,
@@ -162,6 +201,8 @@ struct Built {
     chunk: PreparedChunk,
     generated: u32,
     trimmed: u32,
+    /// The writer cut away from the last frame.
+    jump: bool,
     anchor: Option<PathBuf>,
     gen_s: f64,
     prep_s: f64,
@@ -288,6 +329,8 @@ struct Session {
     /// The output copy's events (`output_ready` / `_error` / `_ended`),
     /// forwarded to the client (docs/serve/stream-outputs.md).
     output_events: Option<mpsc::UnboundedReceiver<Value>>,
+    /// Why the output copy gave up (its fatal `output_error`).
+    output_failure: Option<String>,
     /// Playout holds `buffer_max_bytes` of video: generation waits (logged
     /// on each change).
     mem_capped: bool,
@@ -336,14 +379,15 @@ pub async fn run(init: SessionInit) {
             .playout_clock
             .clone()
             .unwrap_or_else(media::PlayoutClock::wall),
+        encode: !init.client.is_headless(),
     };
     let dir = init.cfg.work_dir.join(format!("wma-{}", init.handle.id));
     let handle = init.handle.clone();
-    let media = match media::start(mcfg, PeerSink(init.peer.clone()), ev_tx, gauges.clone()) {
+    let media = match media::start(mcfg, init.client.clone(), ev_tx, gauges.clone()) {
         Ok(tx) => tx,
         Err(e) => {
             tracing::error!(error = %e, "director playout failed to start");
-            init.peer.close();
+            init.client.close();
             handle.set_state(SessionState::Closed(EndReason::Error(ApiError::internal(
                 e,
             ))));
@@ -434,6 +478,7 @@ pub async fn run(init: SessionInit) {
         up_rx,
         plan_dirty: false,
         output_events: None,
+        output_failure: None,
         mem_capped: false,
         sent_frames: 0,
     };
@@ -444,14 +489,7 @@ pub async fn run(init: SessionInit) {
 
 impl Session {
     fn send(&self, v: Value) {
-        let text = v.to_string();
-        if let Err(e) = self
-            .init
-            .peer
-            .post_message(ChannelMessage::text(FAL_CONTROL, text))
-        {
-            tracing::debug!(error = %e, "control message dropped");
-        }
+        self.init.client.post(v);
     }
 
     fn fail(&mut self, code: ErrorCode, msg: impl Into<String>, version: Option<u64>) {
@@ -480,7 +518,7 @@ impl Session {
                 Some(e) = self.media_rx.recv() => self.on_media(e),
                 Some(d) = self.up_rx.recv() => self.on_upsampled(d),
                 ev = next_output(&mut self.output_events) => match ev {
-                    Some(v) => self.send(v),
+                    Some(v) => self.on_output(v),
                     None => self.output_events = None,
                 },
                 _ = tick.tick() => self.on_tick(),
@@ -494,6 +532,22 @@ impl Session {
         }
     }
 
+    /// An output event, forwarded to the client. Nobody can see a headless
+    /// session whose output has ended: it ends too.
+    fn on_output(&mut self, v: Value) {
+        let ended = v["type"] == "output_ended";
+        self.send(v.clone());
+        if ended && self.init.client.is_headless() {
+            let why = self
+                .output_failure
+                .take()
+                .unwrap_or_else(|| "the stream output ended".to_owned());
+            self.fail(ErrorCode::GenerationFailed, why, None);
+        } else if v["type"] == "output_error" && v["fatal"] == true {
+            self.output_failure = v["message"].as_str().map(str::to_owned);
+        }
+    }
+
     fn end(&mut self, r: EndReason) {
         if self.ending.is_none() {
             self.ending = Some(r);
@@ -502,8 +556,13 @@ impl Session {
 
     fn on_tick(&mut self) {
         let h = &self.init.handle;
-        if h.heartbeats && h.since_beat() > self.init.cfg.heartbeat_timeout {
-            tracing::info!(session = %h.id, "three heartbeats missed: closing");
+        let quiet = if self.init.client.is_headless() {
+            self.init.cfg.headless_idle
+        } else {
+            self.init.cfg.heartbeat_timeout
+        };
+        if h.heartbeats && h.since_beat() > quiet {
+            tracing::info!(session = %h.id, quiet_s = quiet.as_secs(), "no heartbeat: closing");
             return self.end(EndReason::ClientGone);
         }
         if !self.control.is_configured() {
@@ -653,14 +712,14 @@ impl Session {
         match msg {
             ClientMessage::Ping(ts) => self.send(m::pong(ts)),
             ClientMessage::NetworkInfo { request_id } => {
-                let st = self.init.peer.stats();
+                let connected = self.init.client.connected();
                 let path = json!({
                     "session_id": self.init.handle.id,
                     "observed_at_ms": time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000,
                     "available": false,
                     "reason": "this runner does not report its selected candidate pair",
-                    "connection_state": if st.connected { "connected" } else { "connecting" },
-                    "ice_connection_state": if st.connected { "connected" } else { "checking" },
+                    "connection_state": if connected { "connected" } else { "connecting" },
+                    "ice_connection_state": if connected { "connected" } else { "checking" },
                 });
                 self.send(m::network_info(&request_id, path));
             }
@@ -977,6 +1036,7 @@ impl Session {
                     // most the upsampler's timeout; nothing speculative
                     // starts meanwhile.
                     up.set_waiting(true);
+                    up.set_hurry(queued == 0);
                     return;
                 }
                 let Some((plan, applied)) = self.control.next_chunk() else {
@@ -995,6 +1055,12 @@ impl Session {
                 None => return,
             },
         };
+        // The writer's scene jump: this chunk does not continue the last frame.
+        let jump = plan.index > 0
+            && taken
+                .as_ref()
+                .and_then(|t| t.segment.as_ref())
+                .is_some_and(|s| s.cut);
         if let Some(t) = taken {
             plan.prompt = t.prompt.clone();
             self.report_segment(&t, Some(plan.index), None, plan.prompt_version);
@@ -1002,7 +1068,7 @@ impl Session {
         for a in applied {
             self.send(a);
         }
-        let anchor = if self.anchoring() && plan.first_image.is_none() {
+        let anchor = if self.anchoring() && plan.first_image.is_none() && !jump {
             self.anchor.clone()
         } else {
             None
@@ -1068,6 +1134,7 @@ impl Session {
                         .map_err(|e| ApiError::internal(format!("chunk preparation panicked: {e}")))
                         .and_then(|r| r);
                     prepared.map(|mut b| {
+                        b.jump = jump;
                         b.gen_s = gen_s;
                         b.prep_s = t1.elapsed().as_secs_f64();
                         b.ready_at = Instant::now();
@@ -1124,7 +1191,7 @@ impl Session {
             "scheduling_lead_ms": ms(lead_s),
             "scheduling_slack_ms": ms(lead_s + playback - est),
             "route": "unknown",
-            "hard_cut": b.plan.index > 0 && b.trimmed == 0 && matches!(self.init.continuity, Continuity::HardCut),
+            "hard_cut": b.plan.index > 0 && b.trimmed == 0 && (b.jump || matches!(self.init.continuity, Continuity::HardCut)),
             "dispatch": {
                 "overhead_ms": prep_ms,
                 "wall_ms": ms(b.gen_s + b.prep_s),
@@ -1724,7 +1791,7 @@ impl Session {
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
         let _ = self.media.send(MediaCmd::Stop);
-        self.init.peer.close();
+        self.init.client.close();
         // Release the engine session now, even if a build is in flight.
         self.clips.close().await;
         if let Some(cz) = &self.causal {
@@ -1838,6 +1905,7 @@ fn prepare(plan: ChunkPlan, out: super::engine::ChunkOutput, p: Prep) -> Result<
         },
         generated,
         trimmed,
+        jump: false,
         anchor,
         gen_s: 0.0,
         prep_s: 0.0,

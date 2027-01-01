@@ -2,6 +2,16 @@
 
 Project code: FVID
 
+### FVID · 2026-12-31 · FVID-2026-12-31-headless-director
+- Trigger: owner request, 2026-12-31 ("Rebuild Live on the Director engine with Story's writer"), after a comparison of the two writers
+- Options: (1) keep Live on `/fv/v1/streams` and put a writer in the studio's worker in front of it; (2) give the pods a TURN relay so a browser can be the director's peer; (3) a director session without a peer, its video through the output copy it already has
+- Decision: (agent) option 3, `/fv/v1/director/sessions`; the director's writer takes Story's rules for every session with `upsample`
+- Reason: one session engine for browsers and pods; no relay to run; the writer sits where the deck, replan and anchoring already are
+- Reversibility: high (new routes; the writer's prompt and schema are one module)
+- Executed by: Claude (session_01PjEkAre8Vp2zp2wm4YaTFo)
+- ADR: docs/adr/0026-headless-director-story-writer.md
+- Verification: `cargo test` of fastvideo-upsampler, fastvideo-fal and fastvideo-serve on the fake engine, a headless session over HTTP into an in-process WHIP endpoint included; no GPU run
+
 ### FVID · 2026-12-12 · FVID-2026-12-12-tpu-runtime
 - Trigger: owner request, 2026-12-12 ("Implement support in fastvideo-rs for google TPU")
 - Options: (1) PyTorch/XLA or JAX in a Python sidecar; (2) a TPU backend inside `fastvideo-cudarc`'s op vocabulary, one PJRT execution per op; (3) a separate crate driving libtpu through the PJRT C API with whole-model StableHLO programs emitted from Rust

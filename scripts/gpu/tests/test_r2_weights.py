@@ -120,6 +120,37 @@ class SigV4(unittest.TestCase):
         self.assertTrue(u.endswith("X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"))
 
 
+class CfTokenId(unittest.TestCase):
+    """The S3 key id derived from a Cloudflare token: a user's or an account-owned one."""
+
+    def ask(self, codes):
+        from unittest import mock
+        seen = []
+
+        def urlopen(req, timeout):
+            seen.append(req.full_url)
+            code = codes[len(seen) - 1]
+            if code != 200:
+                raise W.urllib.error.HTTPError(req.full_url, code, "no", {}, io.BytesIO(b""))
+            return io.BytesIO(b'{"result": {"id": "tid"}}')
+        with mock.patch.object(W.urllib.request, "urlopen", urlopen), mock.patch.dict(os.environ, {"CLOUDFLARE_ACCOUNT_ID": "acc"}):
+            try:
+                return W.cf_token_id("sekrit"), seen
+            except W.Fail as e:
+                self.assertNotIn("sekrit", str(e))
+                return None, seen
+
+    def test_an_account_owned_token_is_verified_at_its_account(self):
+        self.assertEqual(self.ask([200])[0], "tid")
+        got, seen = self.ask([401, 200])
+        self.assertEqual(got, "tid")
+        self.assertTrue(seen[1].endswith("/accounts/acc/tokens/verify"))
+
+    def test_a_refused_token_is_an_error_without_the_token(self):
+        self.assertEqual(self.ask([401, 401])[0], None)
+        self.assertEqual(len(self.ask([500])[1]), 1)
+
+
 class OracleKey(unittest.TestCase):
     """--key-prefix FV_ORACLE_R2: the oracle references' own bucket and key (ADR-0019 §24, owner 2026-12-02)."""
 

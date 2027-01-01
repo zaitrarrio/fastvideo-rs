@@ -342,6 +342,10 @@ extensions, sent only to sessions that asked):
 | `output_error` | a failure | `{output, message, fatal}`; `fatal`: the copy ended |
 | `output_ended` | the copy ended | `{output, reason, frames_sent}` |
 
+A session opened over HTTP (`/fv/v1/director/sessions`,
+[director-sessions.md](director-sessions.md)) has no peer: the output is its
+only viewer, so there the session does end when its output ends.
+
 A bad output (`x_fv_output: …`) answers `error{code: "invalid_input"}` and
 the session stays unconfigured.
 

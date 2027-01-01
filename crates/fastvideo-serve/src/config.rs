@@ -1074,6 +1074,9 @@ impl UpsamplerCfg {
             deck_size: self.deck_size(),
             vision: self.vision,
             tokenize: self.tokenize,
+            // llama-server and vLLM hold the answer to the lengths; hosted
+            // strict modes may refuse `maxLength`.
+            bounded: self.is_local(),
         }
     }
 
