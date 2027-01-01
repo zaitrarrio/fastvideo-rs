@@ -267,3 +267,9 @@ ltx25-nvfp4	comfyicu/LTX-2.5	diffusion_models/ltx-2.5-22b-distilled-transformer-
 # weights-r2.tsv row until publish + verify, the gold arms skip
 # meanwhile. Licence: MiniMax H3 Community License.
 h3-pi-orbitquant-w4a8	WaveCut/pi-H3-OrbitQuant-W4A8	transformer_2step/* transformer_ref_2step/* text_encoder/* vae_encoder/* manifest.json
+# wan22-i2v-a14b-lightx2v-4step: the two experts of Wan 2.2 I2V-A14B, distilled to 4 steps (bf16, the release's own Wan
+# names, 36 input channels; no text encoder or VAE: UMT5 and the Wan 2.1 VAE are fastwan21-1.3b's). High noise is the
+# `_1030` file, low noise the unsuffixed one; the switch is after step 2 of 1000 / 750 / 500 / 250 at shift 5, no CFG.
+# On the EU volume since 2027-01-01 (owner request "save the I2V weights to the shared runpod volume"). No preset reads it
+# yet. PENDING_R2: R2 publication not approved yet; no weights-r2.tsv row until publish + verify. Licence: Apache-2.0.
+wan22-i2v-a14b-lightx2v-4step	lightx2v/Wan2.2-Distill-Models	README.md wan2.2_i2v_A14b_low_noise_lightx2v_4step.safetensors wan2.2_i2v_A14b_high_noise_lightx2v_4step_1030.safetensors

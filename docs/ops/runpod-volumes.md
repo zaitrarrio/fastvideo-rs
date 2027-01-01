@@ -8,6 +8,20 @@ that expand short revisions. Nothing here was measured on the volumes today
 (the balance was negative, so no pods ran). Anything not backed by a
 recorded source is marked **UNVERIFIED** or **UNKNOWN**.
 
+## 0c. Status 2027-01-01: 1910 GB; Wan 2.2 I2V-A14B (4-step) added
+
+- **The volume was full.** At 1800 GB (`GET /v2/network-volumes`) it held 1797.5 GB (`du -sb`, 10^9 bytes, a pod with
+  the volume mounted), 2.5 GB free, so `fetch-hub-tree.py` refused the 57.2 GB tree (50 GB floor) and wrote nothing.
+- **Grown to 1910 GB** (owner decision 2027-01-01; `PATCH /v2/network-volumes/bz0ofkfx45`, `{"size": 1910}`): nothing
+  was removed. §1 has the cost. A volume cannot shrink.
+- **Added** (owner request 2027-01-01, "save the I2V weights to the shared runpod volume"): `wan22-i2v-a14b-lightx2v-4step`,
+  57 155 841 544 bytes, `lightx2v/Wan2.2-Distill-Models` @ `5269908`, by `fetch-hub-tree.sh` (pod `0x93fbspj78uws`, cpu3c,
+  $0.24/h): 39 s to download, 125 s with every file checked against the Hub (LFS SHA-256 / git blob SHA-1) before the
+  rename. It is a Wan tree on a volume kept for H3 + LTX, by that request; not in `FV_EU_VOLUME_TREES`, not on R2, and
+  read by no preset. Its text encoder, tokenizer and VAE are `fastwan21-1.3b`'s, also on the volume.
+- 63.2 GB are free after it (`fetch-hub-tree.py`, `du -sb` against the size): with the 50 GB floor, the next tree over
+  about 13 GB needs room first.
+
 ## 0b. Status 2026-11-24: 1000 GB; the h3-family trees filled
 
 - The volume is **1000 GB** now (`GET /v2/network-volumes`: `size: 1000`; the Runpod name is still
@@ -106,7 +120,7 @@ Data files beside this page:
 | Id | Name | Size | DC | Role |
 |---|---|---:|---|---|
 | ~~`s2k01690bi`~~ | ~~`fv-weights-b200-us`~~ | 2000 GB | US-CA-2 | **deleted by Runpod ~2026-10-05** (negative balance). Was the US weights volume (GPU pods and serverless in US-CA-2). Not rebuilt (§0) |
-| `bz0ofkfx45` | `fv-weights-h3-ltx-500` | 1000 GB | EU-RO-1 | **the** weights volume since 2026-10-13 (§0a; 1000 GB and the h3-family trees since 2026-11-24, §0b): H3 + LTX trees only, 785.5 GB listed in `FV_EU_VOLUME_TREES`, filled from R2 and compared. RTX PRO 6000 pods and serverless in EU-RO-1 |
+| `bz0ofkfx45` | `fv-weights-h3-ltx-500` | 1910 GB | EU-RO-1 | **the** weights volume since 2026-10-13 (§0a; 1000 GB and the h3-family trees since 2026-11-24, §0b; 1910 GB since 2027-01-01, §0c): H3 + LTX trees only, 785.5 GB listed in `FV_EU_VOLUME_TREES`, filled from R2 and compared. RTX PRO 6000 pods and serverless in EU-RO-1 |
 | `jg48s6o1w0` | `fv-weights-h3-ltx-hy` | 2000 GB | EUR-IS-1 | **retired 2026-10-13** (§0a); the coordinator deletes it after the switch is deployed and verified. Was the weights volume 2026-10-06 to 2026-10-13, ~1.45 TB used |
 | `pxy4hlsnwq` | `fv-build` | 200 GB | EU-RO-1 | build caches for the shared build pod (toolchains, sccache, crates). No weights. Section 8 |
 
@@ -155,7 +169,7 @@ Network volume storage is $0.07/GB-month for the first 1 TB and $0.05 beyond
 | Volume | Size | $/month |
 |---|---:|---:|
 | ~~`fv-weights-b200-us`~~ | deleted ~2026-10-05 | **$0** (was $120) |
-| `fv-weights-h3-ltx-500` | 500 GB | **$35** (since 2026-10-13) |
+| `fv-weights-h3-ltx-500` | 1910 GB | 70 + 45.50 = **$115.50** (since 2027-01-01; $110 at 1800 GB, $35 at 500 GB) |
 | ~~`fv-weights-h3-ltx-hy`~~ | 2000 GB | 70 + 50 = **$120** until it is deleted (§0a) |
 | `fv-build` | 200 GB | **$14** |
 
@@ -230,6 +244,7 @@ The "sha256 source" column says where file hashes can be checked.
 | `wan21-t2v-1.3b` | Wan-AI/Wan2.1-T2V-1.3B-Diffusers @ `0fad780` rec | manifest row (whole Diffusers tree) | 28 928 887 859 | `weights-sha256.tsv` (19 files) → `sha:wan21-t2v-1.3b` | — | yes (2026-10-06) | `wan21-t2v-1.3b` (`wan_t2v_1_3b` preset). UMT5 / VAE are the same LFS objects as `wan21-t2v-14b`'s (kept as a copy: the loader reads `<root>/text_encoder`) | apache-2.0 |
 | `ltx23-dev` | Lightricks/LTX-2.3 @ `3c6a4e6` rec | `ltx-2.3-22b-dev.safetensors`, `ltx-2.3-22b-distilled-lora-384-1.1.safetensors`, `ltx-2.3-spatial-upscaler-x2-1.1.safetensors` (the EU copy also holds `LICENSE`, 21 399 B, outside the globs; the LoRA and upscaler were added into the tree with `FETCH_ADD_INTO=1`) | 54 750 595 790 | `weights-sha256.tsv` (3 files) → `sha:ltx23-dev` | — | yes (2026-10-06) | `ltx23-hq` (LTX-2.3 HQ two-stage: dev DiT + distilled LoRA 384 v1.1 + x2 v1.1 upscaler here; Gemma, VAEs and vocoder from `ltx23`) | LTX-2 community |
 | `wan22-t2v-a14b` | Wan-AI/Wan2.2-T2V-A14B-Diffusers @ `5be7df9` rec | manifest row (`transformer` + `transformer_2`, 12 shards each, UMT5 bf16, VAE) | 126 199 274 206 | `weights-sha256.tsv` (41 files) → `sha:wan22-t2v-a14b` | — | yes (2026-10-06) | `wan22-t2v-a14b` (two-expert MoE; UMT5 = `wan22-ti2v-5b`'s, VAE = Wan2.1's, kept as copies) | apache-2.0 |
+| `wan22-i2v-a14b-lightx2v-4step` | lightx2v/Wan2.2-Distill-Models @ `5269908` rec | manifest row: the 4-step `low_noise` and `high_noise` (`_1030`) I2V experts as single bf16 files, `README.md` | 57 155 841 544 | `weights-sha256.tsv` (3 files) → `sha:wan22-i2v-a14b-lightx2v-4step` | — | yes (2027-01-01, §0c) | `wan22-i2v-a14b-lightx2v-4step` (no preset reads it yet; UMT5, tokenizer and VAE are `fastwan21-1.3b`'s) | apache-2.0 |
 | `lingbot-video-moe-30b-a3b` | robbyant/lingbot-video-moe-30b-a3b @ `f2e538f` rec | manifest row (`transformer`, `refiner`, Qwen3-VL `text_encoder`, `processor`, Wan 2.1 VAE, scheduler) + `model_index.json` | 129 952 345 105 | `weights-sha256.tsv` (59 files) → `sha:lingbot-video-moe-30b-a3b` | — | yes (2026-10-06) | `lingbot-moe` (`lingbot_moe_30b`, base + 1080p refiner; docs/ports/lingbot.md) | apache-2.0 |
 | `cosmos3-super` | nvidia/Cosmos3-Super @ `f543c56` rec (not gated) | manifest row (`transformer` 27 shards, Wan 2.2 `vae`, Qwen2 `text_tokenizer`, scheduler) + `model_index.json`; `sound_tokenizer`, `vision_encoder` and assets are not fetched (not needed for T2V) | 129 465 061 778 | `weights-sha256.tsv` (40 files) → `sha:cosmos3-super` | — | yes (2026-10-06) | `cosmos3-super` (Cosmos3-Super 64B T2V; docs/ports/cosmos3.md) | OpenMDW 1.1 |
 | `taeh3` (legacy) | copy of `auxiliary/tae/taeh3.safetensors` | `taeh3.safetensors`, `.complete` | 22 709 752 | `4fd022bf…` (= aux row) | yes | yes | nothing required; `auxiliary/tae` is read first | as aux |

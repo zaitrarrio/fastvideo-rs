@@ -15,7 +15,8 @@
 
 # EU (owner decision 2026-10-13, "eu volume - reduce to 500 gb plan"): fv-weights-h3-ltx-500 in EU-RO-1, H3 + LTX
 # trees (FV_EU_VOLUME_TREES); everything else comes from R2 (weights_source r2). Grown to 1000 GB by 2026-11-24
-# and 1800 GB by 2026-12-14 (Runpod API; 1.4 TB used that day; the Runpod name kept its "500"). It replaced jg48s6o1w0 (fv-weights-h3-ltx-hy, 2000 GB, EUR-IS-1; Runpod no
+# and 1800 GB by 2026-12-14 (Runpod API; 1.4 TB used that day; the Runpod name kept its "500"), 1910 GB on
+# 2027-01-01 (1797.5 GB were used). It replaced jg48s6o1w0 (fv-weights-h3-ltx-hy, 2000 GB, EUR-IS-1; Runpod no
 # longer creates volumes there), deleted 2026-10-13 (docs/ops/runpod-volumes.md §0).
 FV_EU_VOLUME_ID=bz0ofkfx45
 FV_EU_VOLUME_NAME=fv-weights-h3-ltx-500
@@ -33,6 +34,8 @@ FV_EU_GPUS="NVIDIA RTX PRO 6000 Blackwell Server Edition"
 # docs/runs/2026-12-14-runpod-pro6000-adaln-tables): fasth3-omni-8step-v1's 21 files checked against the Hub's
 # SHA-256 (weights-sha256.tsv), and the four quantized FastH3 releases written from R2 (temporary name, every
 # file against its sha256.txt read back from the volume, rename).
+# 2027-01-01 (owner request "save the I2V weights to the shared runpod volume"): wan22-i2v-a14b-lightx2v-4step, written by
+# fetch-hub-tree.py and checked against the Hub's SHA-256; outside this list too, no R2 manifest yet.
 FV_EU_VOLUME_TREES="h3-base h3-base/text_encoder_fp8 h3-base/transformer_prequant_4step-vsa_mxfp8 \
 h3-base/transformer_prequant_sol-h3_mxfp8 FastH3-4-step-Preview-v1-LoRA h3-ref2va ltx25 ltx25-dev \
 ltx25-ic-lora-ingredients upscaler h3-to-ltx auxiliary/tae auxiliary/lpips \
