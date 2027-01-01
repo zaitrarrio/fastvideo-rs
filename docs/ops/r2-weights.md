@@ -1001,3 +1001,21 @@ holds come from the Hub at the pinned revisions (`scripts/gpu/experiments/fasth3
 `completed_vae_files` in crates/fastvideo-cudarc/src/h3/pipeline.rs): complete, 398,539,336 bytes, SHA-256 `c05d6ac4…004a39`,
 the Hub's LFS SHA-256 of that file in all three repos at their pinned revisions (and in h3-8step @ `3da2ddf`; Hub API, 2026-10-26). The engine reads only the files of that table from h3-base (`SHARED_FILES`, held to the script's table by a test; the copy's length checked at load; keyed on the tree directories' names, so a fetched `fasth3-v2-nvfp4`, `fasth3-4step-vsa-nvfp4` or `h3-base` must keep its R2 name) and refuses any other shard a tree's `vae/` index names but the tree lacks; `control/gen-configs.mjs --check` requires every variant reading such a tree to name the copy's tree (h3-base) as its `text_weights` and in its `trees`. Before that (2026-10-26) the `variant:` gates of the
 gold run at `e9b9435` skipped all four NVFP4 arms as `MISSING shard` on complete trees.
+
+## 16. Wan 2.2 I2V-A14B, 4-step (2027-01-01, owner request "publish the I2V weights to R2 too")
+
+One tree, published Hub → R2 with `r2-weights.py publish-hub wan22-i2v-a14b-lightx2v-4step --files 3 --window 8` from a
+cloud container (4 vCPU, 15 GB RAM; no pod, so no key left the session): 57.16 GB in 233 s (245 MB/s), then
+`verify --deep --record` re-read every byte in 128 s (448 MB/s). Both experts were checked against their Hub LFS SHA-256
+and the README against its git blob SHA-1 before each upload completed; all three also equal `weights-sha256.tsv`, the
+hashes of the EU volume's copy (`runpod-volumes.md` §0c). 861 class A operations to publish. Storage is about $0.86 a
+month at §6.3's price.
+
+| Tree | Rev | Files | Bytes | Manifest SHA-256 |
+|---|---|---:|---:|---|
+| `wan22-i2v-a14b-lightx2v-4step` | `52699089e1dac804cbedd2400d0d2aea969577de` | 3 | 57,155,841,544 | `2665c228141a84c7dc52f939b13c1beb9031751244322db1689946d1123c9c60` |
+
+Source `lightx2v/Wan2.2-Distill-Models` (Apache-2.0): the `low_noise` and `high_noise` (`_1030`) experts as single bf16
+files. Not in the tree: the older high-noise file (no `_1030`), the INT8 and FP8
+ones, and the `_720p_260412` pair (57.16 GB each). UMT5, the tokenizer and the Wan 2.1 VAE are
+`fastwan21-1.3b`'s, on R2 too. No preset reads the tree yet.

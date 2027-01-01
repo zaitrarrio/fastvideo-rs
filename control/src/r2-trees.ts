@@ -98,4 +98,5 @@ export const R2_TREES: Record<string, R2Tree> = {
   "fasth3-qad-v2": { rev: "a0dc05a76acdba7733c196b67b424889b6a2272b", files: 13, bytes: 43858493332, manifest_sha256: "433e0362ee15355f28326fa9885436649484875d6390ef56abe1170f5ed1b92b", source: "r2-adopted" },
   "fasth3-trim-8step-fp8": { rev: "0a358bc0b5c38fd9f97f2fdcbe11c086df25b754", files: 14, bytes: 25566928225, manifest_sha256: "0dc4752bad09fc647b15db3c68d423c8517a453acaa35c85eca41073ca137ac8", source: "r2-adopted" },
   "history-forcing-1.3b-safetensors": { rev: "8604aaf-20261214", files: 3, bytes: 5676104548, manifest_sha256: "98fdf4a63dd28c50061c1e685d162bf34b32c70762afacdf672760cad97a44aa", source: "dir" },
+  "wan22-i2v-a14b-lightx2v-4step": { rev: "52699089e1dac804cbedd2400d0d2aea969577de", files: 3, bytes: 57155841544, manifest_sha256: "2665c228141a84c7dc52f939b13c1beb9031751244322db1689946d1123c9c60", source: "hub" },
 };

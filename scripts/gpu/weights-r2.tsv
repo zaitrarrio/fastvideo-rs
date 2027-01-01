@@ -108,3 +108,6 @@ fasth3-omni-nvfp4-qad	f01e6a23ac6066aa9eb622cf94b6259442e70ec2	12	39675559289	c2
 fasth3-qad-v2	a0dc05a76acdba7733c196b67b424889b6a2272b	13	43858493332	433e0362ee15355f28326fa9885436649484875d6390ef56abe1170f5ed1b92b	r2-adopted
 fasth3-trim-8step-fp8	0a358bc0b5c38fd9f97f2fdcbe11c086df25b754	14	25566928225	0dc4752bad09fc647b15db3c68d423c8517a453acaa35c85eca41073ca137ac8	r2-adopted
 history-forcing-1.3b-safetensors	8604aaf-20261214	3	5676104548	98fdf4a63dd28c50061c1e685d162bf34b32c70762afacdf672760cad97a44aa	dir
+# wan22-i2v-a14b-lightx2v-4step: 2027-01-01 (owner request "publish the I2V weights to R2 too"), publish-hub from a cloud
+# container + verify --deep (docs/ops/r2-weights.md §16).
+wan22-i2v-a14b-lightx2v-4step	52699089e1dac804cbedd2400d0d2aea969577de	3	57155841544	2665c228141a84c7dc52f939b13c1beb9031751244322db1689946d1123c9c60	hub
