@@ -296,6 +296,11 @@ describe("test invokes generated from what it serves", () => {
     expect(ex("ltx-ref2v").find((e) => e.task === "ref2v")!.invoke).toMatchObject({ input: { path: "/fal-ai/ltx-2.3-quality/ingredient" } });
     expect(ex("ltx-a2v").find((e) => e.task === "a2v")!.needs).toEqual(["audio_url"]);
     expect(ex("cpu").find((e) => e.api === "native" && e.model === "fake-wan")!.invoke).toMatchObject({ input: { kind: "http", path: "/fv/v1/jobs", body: { model: "fake-wan" }, wait: true } });
+    // An I2V-only model no vendor API reaches: native and OpenAI requests that carry the first frame.
+    const i2v = ex("wan22-i2v").filter((e) => e.model === "wan22-i2v-a14b-4step");
+    expect(i2v.map((e) => [e.api, e.task, e.needs])).toEqual([["native", "i2v", ["image_url"]], ["openai_videos", "i2v", ["image_url"]]]);
+    expect(i2v[0]!.invoke).toMatchObject({ input: { path: "/fv/v1/jobs", body: { image_url: "{{image_url}}" } } });
+    expect(i2v[1]!.invoke).toMatchObject({ input: { path: "/v1/videos", body: { input_reference: "{{image_url}}" } } });
     expect(ex("wan").find((e) => e.api === "fal" && e.model === "fastwan22-ti2v-5b" && e.task === "t2v")!.invoke).toMatchObject({ input: { path: "/fal-ai/wan/v2.2-5b/text-to-video/fast-wan" } });
   });
 });

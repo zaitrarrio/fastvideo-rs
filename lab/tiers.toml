@@ -376,6 +376,8 @@ cells = [
   "gold-vdn-h3-8step",
   "gold-vdn-h3",
   "gold-wan14b-plug-4step",
+  "gold-wan22-i2v-a14b-4step-taehv",
+  "gold-wan22-i2v-a14b-4step",
   "gold-wan22-ti2v-5b",
 ]
 

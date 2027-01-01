@@ -767,6 +767,10 @@ Steps, shift and guidance are then fixed: the model's caps offer only `seed`.
 Serve it with `configs/serve/runpod-wan14b.toml`, or with a `[[models]]` entry
 `variant = "wan14b-turbo"` (its `wan21-t2v-14b` tree under `$FV_WEIGHTS`).
 
+`wan22-i2v-a14b-4step` runs under the same sampler with no adapter to merge:
+LightX2V ships its two Wan 2.2 I2V experts already distilled
+(docs/ports/wan.md "Wan 2.2 I2V-A14B").
+
 ## Adding a technique
 
 1. A parameter struct in `techniques/methods.rs` implementing `Technique`

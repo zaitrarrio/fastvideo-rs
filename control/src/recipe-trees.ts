@@ -123,6 +123,8 @@ const RECIPE_NOTES: Record<string, RecipeNote> = {
   "fastwan21-1.3b": { prequant: [], note: "fastwan21-1.3b" },
   "sfwan21-1.3b": { prequant: [], note: "sfwan21-1.3b" },
   "wan14b-plug-4step": { prequant: [], note: "wan21-t2v-14b plus the two LongLive-Plug 14B adapters (variant engine.plug; fastvideo-models wan plug merge)" },
+  "wan22-i2v-a14b-4step": { prequant: [], note: "LightX2V's two expert files (variant engine.experts) plus fastwan21-1.3b for Wan 2.1's text encoder, tokenizer and VAE" },
+  "wan22-i2v-a14b-4step-taehv": { prequant: [], note: "as wan22-i2v-a14b-4step, decoded by taew2_1 (auxiliary/tae, an aux file)" },
   "longlive-1.3b": { prequant: [], note: "the SF-Wan tree plus the converted LongLive checkpoint longlive-1.3b-safetensors (the variant's longlive.weights)" },
 };
 

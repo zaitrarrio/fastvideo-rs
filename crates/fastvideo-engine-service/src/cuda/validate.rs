@@ -9,6 +9,7 @@
 //! 1080P memory check against free GPU memory) are not here.
 
 use fastvideo_models::h3::config::H3Geometry;
+use fastvideo_models::wan::WanVideoArchConfig;
 use fastvideo_protocol::{ApiError, GapId, MediaKind, ResolvedJob, Task};
 
 use super::caps::{CudaModel, CudaRecipe, H3Recipe, Ltx2Recipe, LtxVersion, WanRecipe};
@@ -296,7 +297,8 @@ pub fn ltx2_reference(
     Ok(Some(path.as_path()))
 }
 
-/// Wan: image-to-video only on an I2V model with a first frame, and the
+/// Wan: image-to-video only on an I2V model with a first frame, a first
+/// frame always on a preset whose DiT is conditioned on one, and the
 /// preset's exact geometry (`fastvideo_models::wan::config::check_geometry`:
 /// the VAE x patch multiple, 4k+1 frames, whole causal blocks).
 pub fn wan(r: &WanRecipe, job: &ResolvedJob) -> Result<(), ApiError> {
@@ -307,6 +309,12 @@ pub fn wan(r: &WanRecipe, job: &ResolvedJob) -> Result<(), ApiError> {
     if job.task == Task::I2V && (!first || !r.i2v) {
         return Err(ApiError::invalid(
             "wan: image-to-video needs a first-frame image on an I2V model",
+        ));
+    }
+    if !first && WanVideoArchConfig::from_preset(&r.preset).is_i2v() {
+        return Err(ApiError::invalid_param(
+            "image",
+            "wan: this model animates a first frame; send one",
         ));
     }
     fastvideo_models::wan::config::check_geometry(

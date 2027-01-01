@@ -2,7 +2,8 @@
 //! end on the GPU: the request is negotiated from the model's caps before
 //! anything loads (`EngineService::start_negotiated`), `CudaBackend` loads it
 //! resident, `EngineService::submit` runs the job, and the job's MP4 and
-//! frames are checked. With `--reference <clip dir>` the job's PNG frames are
+//! frames are checked. With `--image` the job is image-to-video from that
+//! first frame. With `--reference <clip dir>` the job's PNG frames are
 //! compared byte for byte with a CLI run (`h3|ltx2|wan gen`) of the same
 //! recipe and seed. With `--cancel-after-step N` a second job is cancelled
 //! once step N is reported, and must end `Cancelled` within one step.
@@ -15,7 +16,8 @@ use fastvideo_engine_service::cuda::{
 };
 use fastvideo_engine_service::{EngineConfig, EngineEvent, EngineService, Priority, Readiness};
 use fastvideo_protocol::{
-    CanvasSpec, GenerationRequest, JobId, Length, ProtocolId, Snap, StagedInputs, TimingSpec,
+    Anchor, CanvasSpec, GenerationRequest, JobId, Keyframe, Length, MediaRef, ProtocolId, Snap,
+    StagedInputs, StagedMedia, Task, TimingSpec,
 };
 use serde_json::json;
 
@@ -30,6 +32,7 @@ pub struct Args<'a> {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub num_frames: Option<u32>,
+    pub image: Option<&'a Path>,
     pub out: &'a Path,
     pub text_encoder: Option<&'a str>,
     pub adaln_cache: Option<&'a Path>,
@@ -54,6 +57,31 @@ fn frames_in(dir: &Path) -> Vec<PathBuf> {
         .unwrap_or_default();
     v.sort();
     v
+}
+
+/// Makes `req` image-to-video from `image`, and stages the file as the serve
+/// front end stages a client's first frame.
+fn first_frame(req: &mut GenerationRequest, image: &Path) -> anyhow::Result<StagedInputs> {
+    let path = image
+        .canonicalize()
+        .map_err(|e| anyhow::anyhow!("--image {}: {e}", image.display()))?;
+    let probe = fastvideo_media::probe::probe_image(&path)?
+        .ok_or_else(|| anyhow::anyhow!("--image {}: not a PNG or JPEG", image.display()))?;
+    req.task = Task::I2V;
+    req.keyframes = vec![Keyframe {
+        at: Anchor::First,
+        image: MediaRef::ProviderFile(path.display().to_string()),
+    }];
+    let staged = StagedMedia {
+        mime: format!("image/{}", probe.format),
+        bytes: std::fs::metadata(&path)?.len(),
+        probe: (&probe).into(),
+        path,
+    };
+    Ok(StagedInputs {
+        keyframes: vec![(Anchor::First, staged)],
+        ..StagedInputs::default()
+    })
 }
 
 /// Per-frame SHA-256 digests and the digest of their concatenation (the
@@ -137,6 +165,10 @@ pub fn run(report: &mut Report, a: &Args<'_>) -> StageResult<()> {
         },
         fps: None,
     };
+    let staged = match a.image {
+        Some(image) => first_frame(&mut req, image)?,
+        None => StagedInputs::default(),
+    };
     let t0 = Instant::now();
     let (engine, caps, job) = EngineService::start_negotiated(
         EngineConfig {
@@ -146,7 +178,7 @@ pub fn run(report: &mut Report, a: &Args<'_>) -> StageResult<()> {
         vec![Box::new(backend)],
         &model.id,
         &req,
-        &StagedInputs::default(),
+        &staged,
     )
     .map_err(|e| anyhow::anyhow!("{e}"))?;
     report.set("caps", &caps);

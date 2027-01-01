@@ -315,12 +315,49 @@ them (`runpod-matrix.sh wan` with `FV_PROMPTS=5`) went in S8 (ADR-0019
 §22.20): a 5-prompt cell is the way to rerun them. The upstream bench cells `fv-wan22-5b,fv-wan22-5b-i2v` are `pod.sh` cells, run
 apart (`scripts/gpu/upstream/`).
 
-Not ported here: the Wan 2.1 encoder (`WanEncoder::load_wan_2_1`) still
-pads its stride-2 downsampler symmetrically, runs the time conv before the
-spatial conv, and encodes the clip in one pass; Diffusers pads right/bottom,
-runs the time conv after, and skips it on the first frame. The 2.2 encoder
-does it the Diffusers way; the 2.1 one (Wan 2.1 I2V, gen3c, Cosmos) is
+Not ported here: the one-pass Wan 2.1 encoder (`WanEncoder::load_wan_2_1`)
+still pads its stride-2 downsampler symmetrically, runs the time conv before
+the spatial conv, and encodes the clip in one pass; Diffusers pads
+right/bottom, runs the time conv after, and skips it on the first frame. The
+2.2 encoder does it the Diffusers way, and so does the chunked Wan 2.1 encoder
+(`wan/vae21_encode.rs`), which the Wan pipeline's I2V conditioning uses since
+2027-01-01 (next section). The one-pass encoder is left to gen3c and Cosmos,
 unchanged and untested against Diffusers.
+
+### Wan 2.2 I2V-A14B (LightX2V 4-step)
+
+Variants `wan22-i2v-a14b-4step` (the Wan 2.1 VAE) and
+`wan22-i2v-a14b-4step-taehv` (`taew2_1`), `families/wan.toml`; served by
+`configs/serve/runpod-wan22-i2v.toml` (pool and preset `wan22-i2v`).
+Image-to-video only: a request without a first frame is refused.
+
+- **Weights.** `wan22-i2v-a14b-lightx2v-4step` holds LightX2V's two step-
+  distilled experts (`lightx2v/Wan2.2-Distill-Models` @ 5269908, Apache-2.0),
+  one safetensors file each, bf16, 1095 tensors under the original Wan names.
+  `wan/experts.rs` maps a file and answers Diffusers names over it, so the
+  loader that reads a Diffusers transformer reads these unchanged
+  (`WanPipeline::load_with_experts`, `[variants.engine.experts]` in the family
+  file). The text encoder, tokenizer and VAE are Wan 2.1's, from
+  `fastwan21-1.3b`.
+- **DiT.** The A14B architecture with 36 input channels: 16 of noise, 4 of
+  mask, 16 of the encoded clip. No CLIP image encoder and no image
+  cross-attention (`image_dim` and `added_kv_proj_dim` are null, unlike Wan
+  2.1 I2V).
+- **Conditioning.** The VAE encodes the image followed by zero frames, for the
+  whole clip, as the release does; the mask is 1 on latent frame 0. The
+  chunked encoder (`encode_opening_frame`) gives the same latents as encoding
+  that clip of zeros (`an_opening_frame_encodes_as_its_clip_of_zeros`).
+- **Sampler.** LightX2V step-distill Euler, `[1000, 750, 500, 250]` at shift 5
+  (1000 / 937.5 / 833.3 / 625), no CFG. The expert boundary is 0.9 (900 on the
+  timestep scale), so the high-noise expert runs steps 1-2 and the low-noise
+  one steps 3-4.
+- **Memory.** An expert is 26.6 GiB. `FASTVIDEO_WAN_MOE=auto` keeps both on
+  the GPU when they fit and otherwise swaps them at the boundary, the idle one
+  in pinned host memory (about 54 GB for the pair).
+- **Limits.** Up to 1280x720 and 81 frames at 16 fps; short edges 720 and 480.
+
+`fv-gpucheck engine --model wan22-i2v-a14b-4step --image <png|jpeg>` runs one
+serve job. Not compared with the release's own pipeline on the same noise.
 
 
 ## DiT kernels (bf16 activations, fusion, FP8, block-causal attention)

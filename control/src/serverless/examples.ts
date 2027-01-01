@@ -88,6 +88,11 @@ function requestsFor(s: Serves, m: ServedModel, task: string): Req[] {
   }
   if (task === "t2v" && on("native")) out.push({ api: "native", apiLabel: "native", method: "POST", path: "/fv/v1/jobs", body: { model: m.id, prompt: PROMPT, seed: 1 }, poll: "/fv/v1/jobs/{id}", detail: "defaults" });
   if (task === "t2v" && on("openai_videos") && m.family !== "h3") out.push({ api: "openai_videos", apiLabel: "OpenAI videos", method: "POST", path: "/v1/videos", body: { model: m.id, prompt: PROMPT, seconds: 5 }, poll: "/v1/videos/{id}", detail: "5 s" });
+  // An image-to-video model no vendor API above reaches (wan22-i2v-a14b-4step).
+  if (task === "i2v" && !out.length) {
+    if (on("native")) out.push({ api: "native", apiLabel: "native", method: "POST", path: "/fv/v1/jobs", body: { model: m.id, prompt: I2V_PROMPT, image_url: IMAGE_PLACEHOLDER, seed: 1 }, poll: "/fv/v1/jobs/{id}", detail: "defaults" });
+    if (on("openai_videos")) out.push({ api: "openai_videos", apiLabel: "OpenAI videos", method: "POST", path: "/v1/videos", body: { model: m.id, prompt: I2V_PROMPT, input_reference: IMAGE_PLACEHOLDER, seconds: 5 }, poll: "/v1/videos/{id}", detail: "5 s" });
+  }
   return out;
 }
 

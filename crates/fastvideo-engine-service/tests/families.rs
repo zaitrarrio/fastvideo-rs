@@ -239,6 +239,18 @@ fn trees_name_what_the_recipes_read() {
             ][..],
         ),
         (
+            "wan22-i2v-a14b-4step",
+            &["fastwan21-1.3b", "wan22-i2v-a14b-lightx2v-4step"][..],
+        ),
+        (
+            "wan22-i2v-a14b-4step-taehv",
+            &[
+                "auxiliary/tae/taew2_1.safetensors",
+                "fastwan21-1.3b",
+                "wan22-i2v-a14b-lightx2v-4step",
+            ][..],
+        ),
+        (
             "fastwan22-ti2v-5b-taehv",
             &["auxiliary/tae/taew2_2.safetensors", "fastwan22-ti2v-5b"][..],
         ),
@@ -334,7 +346,10 @@ fn wan_trees(id: &str, w: &fastvideo_engine_service::cuda::WanRecipe, trees: &[S
         }
     }
     if w.decoder == fastvideo_engine_service::cuda::WanDecoder::Taehv && w.tae_dir.is_some() {
-        let file = if w.preset.contains("2_2") {
+        // By latent space, not by model name: the Wan 2.2 A14B keeps Wan
+        // 2.1's 16 channels, only the 5B has 48.
+        let dit = fastvideo_models::wan::WanVideoArchConfig::from_preset(&w.preset);
+        let file = if dit.out_channels == 48 {
             "taew2_2"
         } else {
             "taew2_1"
@@ -402,7 +417,7 @@ fn variant_counts() {
         .collect();
     eprintln!("variants per family: {counts:?}");
     let total: usize = counts.iter().map(|(_, n)| n).sum();
-    assert_eq!(total, 47);
+    assert_eq!(total, 49);
     assert_eq!(total, catalog(&WeightLayout::default()).unwrap().len());
 }
 

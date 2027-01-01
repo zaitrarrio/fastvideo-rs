@@ -67,7 +67,9 @@
     { "id": "regen-2k", "family": "h3", "serve": true, "detail": "alias: h3-regen-2k" },
     { "id": "wan5b-plug-4step", "family": "wan", "serve": false, "detail": "LongLive-Plug Wan 2.2 5B 4-step (fv-gpucheck / CLI only)" },
     { "id": "wan14b-plug-4step", "family": "wan", "serve": true, "detail": "catalog model, untiered (Wan 2.1 T2V-14B + LongLive-Plug 4-step, 480p, 81 frames)" },
-    { "id": "wan14b-turbo", "family": "wan", "serve": true, "detail": "alias: wan14b-plug-4step" }
+    { "id": "wan14b-turbo", "family": "wan", "serve": true, "detail": "alias: wan14b-plug-4step" },
+    { "id": "wan22-i2v-a14b-4step", "family": "wan", "serve": true, "detail": "catalog model, untiered (Wan 2.2 I2V-A14B, LightX2V 4-step: image-to-video only, up to 720p, 81 frames)" },
+    { "id": "wan22-i2v-a14b-4step-taehv", "family": "wan", "serve": true, "detail": "catalog model, untiered (Wan 2.2 I2V-A14B 4-step, TAEHV decode)" }
   ],
   "models": [
     { "id": "fasth3", "family": "h3", "recipe": "h3-turbo", "detail": "H3 turbo (pool h3-turbo)" },
@@ -100,7 +102,9 @@
     { "id": "fastwan21-1.3b", "family": "wan", "recipe": "fastwan21-1.3b", "detail": "FastWan 1.3B (pool fastwan21)" },
     { "id": "sfwan21-1.3b", "family": "wan", "recipe": "sfwan21-1.3b", "detail": "SF-Wan causal (pool sfwan)" },
     { "id": "longlive-1.3b", "family": "wan", "recipe": "longlive-1.3b", "detail": "LongLive-1.3B causal (pool longlive; NON-COMMERCIAL weights)" },
-    { "id": "wan14b-plug-4step", "family": "wan", "recipe": "wan14b-turbo", "detail": "Wan 2.1 14B Plug 4-step (pool wan14b)" }
+    { "id": "wan14b-plug-4step", "family": "wan", "recipe": "wan14b-turbo", "detail": "Wan 2.1 14B Plug 4-step (pool wan14b)" },
+    { "id": "wan22-i2v-a14b-4step", "family": "wan", "recipe": "wan22-i2v-a14b-4step", "detail": "Wan 2.2 I2V 14B 4-step (pool wan22-i2v)" },
+    { "id": "wan22-i2v-a14b-4step-taehv", "family": "wan", "recipe": "wan22-i2v-a14b-4step-taehv", "detail": "Wan 2.2 I2V 14B 4-step, TAEHV decode (pool wan22-i2v)" }
   ],
   "fal_apps": [
     { "id": "minimax/h3-max", "detail": "H3 max tier (h3-max)" },

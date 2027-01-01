@@ -357,6 +357,20 @@ max_queued = 16
 job_timeout_s = 1800
 stale_after_s = 180
 
+[[presets]]
+id = "wan22-i2v"
+title = "Wan 2.2 I2V 14B 4-step"
+description = "Wan 2.2 I2V-A14B, LightX2V's 4-step distillation (two 14B experts, Apache-2.0): animates a first-frame image, up to 1280x720 and 81 frames at 16 fps, no text-to-video. /fv/v1/jobs and /v1/videos (wan22-i2v-a14b-4step; -taehv decodes with the tiny TAEHV decoder and loads on its first request). On a 96 GB card the experts take turns on the GPU, parked in about 54 GB of pinned host memory. Weights from R2 (about 86 GB)."
+image = "cuda"
+config = "runpod-wan22-i2v.toml"
+models = [
+  { variant = "wan22-i2v-a14b-4step" },
+  { variant = "wan22-i2v-a14b-4step-taehv" },
+]
+max_queued = 16
+job_timeout_s = 1800
+stale_after_s = 180
+
 # ---- family presets (owner decision 2026-10-18: "for the presets means all of the weights for a model family and
 # it's variants are installed onto 1 [pod]"): ONE pool, one GPU, one fv-serve process whose worker config lists
 # every variant of the family (configs/serve/runpod-family-*.toml; the first resident, the rest `resident = false`

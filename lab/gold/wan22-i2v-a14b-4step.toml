@@ -1,0 +1,103 @@
+# Gold standard of `wan22-i2v-a14b-4step` (wan, untiered): docs/adr/0009-gold-standard-files.md.
+# Every number is copied from the [[source]] that cites it; absent numbers are listed under [[gap]].
+# `fv-lab run gold` (plan D1/D3) fills [last_validated] and replaces these with its own run record.
+# Wan 2.2 I2V-A14B, LightX2V's 4-step distillation: two 14B experts, image-to-video only, Wan 2.1's VAE.
+
+schema = 1
+
+[model]
+variant = "wan22-i2v-a14b-4step"
+family = "wan"
+
+[tier]
+gpu = "RTX PRO 6000 Blackwell"
+sm = 120
+vram_gib = 96
+offer = "runpod: NVIDIA RTX PRO 6000 Blackwell Server Edition, EU-RO-1 (plan §1: the gold-standard GPU)"
+
+[workload]
+width = 832
+height = 480
+frames = 81
+fps = 16
+steps = 4
+prompt_set = "one prompt and one first frame (the gold cell's: scripts/gpu/fixtures/ti2v-beach-832x480.jpg)"
+note = "The gold cell animates one fixture image at the 480p canvas; the variant's default canvas is 1280x720."
+
+[latency]
+measures = "serve_job"
+
+[quality]
+note = "No quality measured yet."
+
+[cost]
+
+[last_validated]
+# empty: never validated by fv-lab (plan D1); commit, run and date land here.
+
+[[source]]
+fields = []
+path = "docs/ports/wan.md"
+heading = "Wan 2.2 I2V-A14B (LightX2V 4-step)"
+date = "2027-01-01"
+note = "The recipe and its conditioning; no number of this engine."
+
+[[gap]]
+field = "latency.p50_s"
+why = "not measured yet: no gold run of this variant"
+
+[[gap]]
+field = "latency.min_s"
+why = "not measured yet: no gold run of this variant"
+
+[[gap]]
+field = "latency.max_s"
+why = "not measured yet: no gold run of this variant"
+
+[[gap]]
+field = "latency.denoise_s"
+why = "not measured yet: no gold run of this variant"
+
+[[gap]]
+field = "latency.decode_s"
+why = "not measured yet: no gold run of this variant"
+
+[[gap]]
+field = "latency.load_s"
+why = "not measured yet: no gold run of this variant"
+
+[[gap]]
+field = "latency.peak_gib"
+why = "not measured yet: no gold run of this variant"
+
+[[gap]]
+field = "cost.usd_per_hr"
+why = "not measured yet: no gold run of this variant"
+
+[[gap]]
+field = "cost.usd_per_clip"
+why = "not measured yet: no gold run of this variant"
+
+[[gap]]
+field = "quality.psnr_vs_upstream_min_db"
+why = "no comparison with the release's own pipeline on the same noise"
+
+[[gap]]
+field = "quality.lpips_vs_upstream_max"
+why = "no comparison with the release's own pipeline on the same noise"
+
+[[gap]]
+field = "quality.sharpness_ratio"
+why = "no comparison with the release's own pipeline on the same noise"
+
+[[gap]]
+field = "quality.jitter_ratio"
+why = "no comparison with the release's own pipeline on the same noise"
+
+[[gap]]
+field = "latency.fps"
+why = "a clip, not a stream"
+
+[[gap]]
+field = "latency.ttff_s"
+why = "a clip, not a stream"

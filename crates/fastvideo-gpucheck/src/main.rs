@@ -259,6 +259,10 @@ enum Cmd {
         height: Option<u32>,
         #[arg(long)]
         num_frames: Option<u32>,
+        /// PNG or JPEG first frame: the job is image-to-video (a model such
+        /// as `wan22-i2v-a14b-4step` serves nothing else).
+        #[arg(long)]
+        image: Option<PathBuf>,
         /// Engine output directory (`<out>/<job id>/output.mp4`, `frames/`).
         #[arg(long)]
         clip_out: PathBuf,
@@ -773,6 +777,7 @@ fn run(cli: &Cli, report: &mut Report) -> StageResult<()> {
             width,
             height,
             num_frames,
+            image,
             clip_out,
             text_encoder,
             adaln_cache,
@@ -791,6 +796,7 @@ fn run(cli: &Cli, report: &mut Report) -> StageResult<()> {
                 width: *width,
                 height: *height,
                 num_frames: *num_frames,
+                image: image.as_deref(),
                 out: clip_out,
                 text_encoder: text_encoder.as_deref(),
                 adaln_cache: adaln_cache.as_deref(),

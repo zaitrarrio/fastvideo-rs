@@ -141,6 +141,8 @@ export const RECIPES: Record<string, { tasks: string[]; tier: Tier | null }> = {
   "fastwan21-1.3b": { tasks: ["t2v"], tier: null },
   "fastwan21-1.3b-taehv": { tasks: ["t2v"], tier: null },
   "wan14b-turbo": { tasks: ["t2v"], tier: null },
+  "wan22-i2v-a14b-4step": { tasks: ["i2v"], tier: null },
+  "wan22-i2v-a14b-4step-taehv": { tasks: ["i2v"], tier: null },
   "sfwan21-1.3b": { tasks: ["stream"], tier: null },
   "longlive-1.3b": { tasks: ["stream"], tier: null },
 };

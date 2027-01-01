@@ -1,5 +1,5 @@
 //! Wan 2.1 / FastWan / Wan2.2 TI2V-5B / Wan 2.1 T2V-14B with LongLive-Plug
-//! adapters (and the bounded SF-Wan clip) on
+//! adapters / Wan 2.2 I2V-A14B (and the bounded SF-Wan clip) on
 //! `WanPipeline` (WP-11): text encoder, DiT and decoders resident; a
 //! `ResolvedJob` mapped to a `GenerateConfig`, where per-request `fps`,
 //! steps, guidance and flow shift come for free (design §2.2).
@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
+use fastvideo_cudarc::rt::weights::WeightMap;
 use fastvideo_cudarc::wan::pipeline::StepDistill;
 use fastvideo_cudarc::{GenerateConfig, LoadParts, WanPipeline};
 use fastvideo_models::plug::{PlugFamily, PlugRecipe};
@@ -54,23 +55,41 @@ impl Drop for EnvGuard {
     }
 }
 
-/// Loads a Wan pipeline with the recipe's decoder, its LongLive-Plug
-/// adapters merged into the transformer (`recipe.plug`) and its sampler.
+/// Where a pipeline's transformer weights come from.
+enum Dit {
+    /// `recipe.weights/transformer` (and `transformer_2`).
+    Tree,
+    /// A map in place of `recipe.weights/transformer`.
+    One(WeightMap),
+    /// Both experts of a Wan 2.2 A14B.
+    Experts { high: WeightMap, low: WeightMap },
+}
+
+/// Loads a Wan pipeline with the recipe's decoder, its transformer (the
+/// tree's own, with LongLive-Plug adapters merged, a directory of its own or
+/// two expert files) and its sampler.
 pub fn load_pipeline(
     recipe: &WanRecipe,
     obs: &mut dyn FnMut(&'static str),
 ) -> Result<WanPipeline, ApiError> {
-    let dit = match (recipe.plug.as_deref(), recipe.dit.as_deref()) {
-        (Some(_), Some(_)) => {
+    let dit = match (&recipe.plug, &recipe.dit, &recipe.experts) {
+        (None, None, None) => Dit::Tree,
+        (Some(name), None, None) => Dit::One(load_plug_dit(recipe, name, obs)?),
+        (None, Some(dir), None) => Dit::One(load_own_dit(dir, obs)?),
+        (None, None, Some(e)) => {
+            obs("wan_dit");
+            Dit::Experts {
+                high: open_expert(&e.high)?,
+                low: open_expert(&e.low)?,
+            }
+        }
+        _ => {
             return Err(ApiError::engine_failed(
-                "wan: a recipe names either a LongLive-Plug recipe or its own dit, not both",
+                "wan: a recipe names one of a LongLive-Plug recipe, its own dit or two experts",
             ))
         }
-        (Some(name), None) => Some(load_plug_dit(recipe, name, obs)?),
-        (None, Some(dir)) => Some(load_own_dit(dir, obs)?),
-        (None, None) => None,
     };
-    let mut pipe = load_pipeline_with_dit(recipe, obs, dit)?;
+    let mut pipe = load_pipeline_from(recipe, obs, dit)?;
     pipe.set_step_distill(step_distill(&recipe.sampler));
     Ok(pipe)
 }
@@ -86,14 +105,21 @@ pub fn step_distill(sampler: &WanSampler) -> Option<StepDistill> {
     }
 }
 
+/// One expert file (`recipe.experts`), mapped and read tensor by tensor.
+fn open_expert(file: &Path) -> Result<WeightMap, ApiError> {
+    fastvideo_cudarc::wan::experts::open_original(file).map_err(|e| {
+        api_err(
+            "wan expert",
+            fastvideo_cudarc::wan::pipeline::PipelineError::Tensor(e),
+        )
+    })
+}
+
 /// A recipe's own transformer directory (`recipe.dit`: the FastWan-QAD
 /// checkpoints beside FastWan2.1's text encoder and VAE).
-fn load_own_dit(
-    dir: &Path,
-    obs: &mut dyn FnMut(&'static str),
-) -> Result<fastvideo_cudarc::rt::weights::WeightMap, ApiError> {
+fn load_own_dit(dir: &Path, obs: &mut dyn FnMut(&'static str)) -> Result<WeightMap, ApiError> {
     obs("wan_dit");
-    fastvideo_cudarc::rt::weights::WeightMap::from_dir(dir).map_err(|e| {
+    WeightMap::from_dir(dir).map_err(|e| {
         api_err(
             &format!("wan dit {}", dir.display()),
             fastvideo_cudarc::wan::pipeline::PipelineError::Tensor(e),
@@ -107,7 +133,7 @@ fn load_plug_dit(
     recipe: &WanRecipe,
     name: &str,
     obs: &mut dyn FnMut(&'static str),
-) -> Result<fastvideo_cudarc::rt::weights::WeightMap, ApiError> {
+) -> Result<WeightMap, ApiError> {
     let plug = PlugRecipe::named(name)
         .filter(|r| r.family == PlugFamily::Wan && r.preset == recipe.preset)
         .ok_or_else(|| {
@@ -141,7 +167,15 @@ fn load_plug_dit(
 pub fn load_pipeline_with_dit(
     recipe: &WanRecipe,
     obs: &mut dyn FnMut(&'static str),
-    dit: Option<fastvideo_cudarc::rt::weights::WeightMap>,
+    dit: Option<WeightMap>,
+) -> Result<WanPipeline, ApiError> {
+    load_pipeline_from(recipe, obs, dit.map_or(Dit::Tree, Dit::One))
+}
+
+fn load_pipeline_from(
+    recipe: &WanRecipe,
+    obs: &mut dyn FnMut(&'static str),
+    dit: Dit,
 ) -> Result<WanPipeline, ApiError> {
     let _vae = (recipe.decoder != WanDecoder::Auto)
         .then(|| EnvGuard::set("FASTVIDEO_WAN_VAE", recipe.decoder.env_value()));
@@ -165,12 +199,15 @@ pub fn load_pipeline_with_dit(
     let _fp4 =
         fastvideo_cudarc::rt::attn_fp4::wan_dense_scope(recipe.attention == WanAttention::Fp4);
     obs("wan_pipeline");
-    let pipe = WanPipeline::load_with_dit(
-        &recipe.weights,
-        &recipe.preset,
-        LoadParts { text_encoder: true },
-        dit,
-    )
+    let (root, preset) = (&recipe.weights, recipe.preset.as_str());
+    let parts = LoadParts { text_encoder: true };
+    let pipe = match dit {
+        Dit::Tree => WanPipeline::load_with_dit(root, preset, parts, None),
+        Dit::One(map) => WanPipeline::load_with_dit(root, preset, parts, Some(map)),
+        Dit::Experts { high, low } => {
+            WanPipeline::load_with_experts(root, preset, parts, high, low)
+        }
+    }
     .map_err(|e| api_err(&format!("wan load {}", recipe.weights.display()), e))?;
     if recipe.decoder == WanDecoder::Taehv && pipe.taehv().is_none() {
         return Err(ApiError::engine_failed(format!(

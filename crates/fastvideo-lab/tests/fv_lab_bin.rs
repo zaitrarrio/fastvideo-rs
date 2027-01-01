@@ -86,6 +86,8 @@ fn gold_dry_run_prints_its_r2_plan() {
             "/fvscratch",
             "--tag",
             "1234567-10241200",
+            "--root",
+            ".",
         ]);
         match key {
             Some(k) => c
@@ -97,7 +99,10 @@ fn gold_dry_run_prints_its_r2_plan() {
         };
         let o = c.output().expect("fv-lab runs");
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        let out = String::from_utf8_lossy(&o.stdout);
+        // The golden is an image's: `{root}` (the first frame of the
+        // image-to-video cells) is /opt/fastvideo-rs there, `.` here.
+        let out = String::from_utf8_lossy(&o.stdout)
+            .replace("--image ./scripts/", "--image /opt/fastvideo-rs/scripts/");
         let stripped: Vec<&str> = out.lines().map(|l| l.get(11..).unwrap_or("")).collect();
         assert_eq!(stripped, fixture.lines().collect::<Vec<_>>());
         assert!(!out.contains("dry-run-secret-value"));

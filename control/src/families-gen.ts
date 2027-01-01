@@ -95,6 +95,8 @@ export const MANIFEST_FAMILIES: ManifestFamily[] = [
       "fastwan22-ti2v-5b",
       "fastwan22-ti2v-5b-taehv",
       "wan14b-plug-4step",
+      "wan22-i2v-a14b-4step",
+      "wan22-i2v-a14b-4step-taehv",
       "fastwan21-1.3b",
       "fastwan21-1.3b-taehv",
       "fastwan-qad-1.3b",
@@ -1264,6 +1266,57 @@ export const MANIFEST_VARIANTS: Record<string, ManifestVariant> = {
       "needs": []
     }
   },
+  "wan22-i2v-a14b-4step": {
+    "family": "wan",
+    "tier": null,
+    "served_names": [],
+    "public_names": [],
+    "tasks": [
+      "i2v"
+    ],
+    "resident_default": true,
+    "recipe_name": "wan22-i2v-a14b-lightx2v-4step",
+    "trees": [
+      "fastwan21-1.3b",
+      "wan22-i2v-a14b-lightx2v-4step"
+    ],
+    "weight_trees": [
+      "fastwan21-1.3b",
+      "wan22-i2v-a14b-lightx2v-4step"
+    ],
+    "main_tree": "fastwan21-1.3b",
+    "gpu": {
+      "min_vram_gib": 80,
+      "min_sm": 80,
+      "needs": []
+    }
+  },
+  "wan22-i2v-a14b-4step-taehv": {
+    "family": "wan",
+    "tier": null,
+    "served_names": [],
+    "public_names": [],
+    "tasks": [
+      "i2v"
+    ],
+    "resident_default": true,
+    "recipe_name": "wan22-i2v-a14b-lightx2v-4step-taehv",
+    "trees": [
+      "auxiliary/tae/taew2_1.safetensors",
+      "fastwan21-1.3b",
+      "wan22-i2v-a14b-lightx2v-4step"
+    ],
+    "weight_trees": [
+      "fastwan21-1.3b",
+      "wan22-i2v-a14b-lightx2v-4step"
+    ],
+    "main_tree": "fastwan21-1.3b",
+    "gpu": {
+      "min_vram_gib": 80,
+      "min_sm": 80,
+      "needs": []
+    }
+  },
   "fastwan21-1.3b": {
     "family": "wan",
     "tier": null,
@@ -1805,6 +1858,14 @@ export const MODEL_NAMES: Record<string, { variant: string; kind: "tier" | "id" 
   "wan14b-turbo": {
     "variant": "wan14b-plug-4step",
     "kind": "served"
+  },
+  "wan22-i2v-a14b-4step": {
+    "variant": "wan22-i2v-a14b-4step",
+    "kind": "id"
+  },
+  "wan22-i2v-a14b-4step-taehv": {
+    "variant": "wan22-i2v-a14b-4step-taehv",
+    "kind": "id"
   },
   "wan22-ti2v-5b": {
     "variant": "wan22-ti2v-5b",
