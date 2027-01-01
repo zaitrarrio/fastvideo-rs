@@ -17,8 +17,8 @@ recorded source is marked **UNVERIFIED** or **UNKNOWN**.
 - **Added** (owner request 2027-01-01, "save the I2V weights to the shared runpod volume"): `wan22-i2v-a14b-lightx2v-4step`,
   57 155 841 544 bytes, `lightx2v/Wan2.2-Distill-Models` @ `5269908`, by `fetch-hub-tree.sh` (pod `0x93fbspj78uws`, cpu3c,
   $0.24/h): 39 s to download, 125 s with every file checked against the Hub (LFS SHA-256 / git blob SHA-1) before the
-  rename. It is a Wan tree on a volume kept for H3 + LTX, by that request; not in `FV_EU_VOLUME_TREES`, not on R2, and
-  read by no preset. Its text encoder, tokenizer and VAE are `fastwan21-1.3b`'s, also on the volume.
+  rename. It is a Wan tree on a volume kept for H3 + LTX, by that request; not in `FV_EU_VOLUME_TREES` and read by no
+  preset. On R2 at the same revision since the same day (`r2-weights.md` §16). Its text encoder, tokenizer and VAE are `fastwan21-1.3b`'s, also on the volume.
 - 63.2 GB are free after it (`fetch-hub-tree.py`, `du -sb` against the size): with the 50 GB floor, the next tree over
   about 13 GB needs room first.
 
