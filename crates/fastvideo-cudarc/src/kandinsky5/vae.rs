@@ -1066,6 +1066,10 @@ impl HunyuanVideo16Vae {
 mod tests {
     use super::*;
 
+    /// Appends one generated tensor: key, shape, scale, base.
+    type PushEntry<'a> =
+        dyn FnMut(&mut Vec<(String, Vec<usize>, Vec<f32>)>, String, Vec<usize>, f32, f32) + 'a;
+
     #[test]
     fn defaults() {
         let c = HunyuanVideo16VaeConfig::default_hunyuan();
@@ -1363,13 +1367,7 @@ mod tests {
             entries.push((key, shape, vals));
         };
         let conv = |entries: &mut Vec<(String, Vec<usize>, Vec<f32>)>,
-                    push: &mut dyn FnMut(
-            &mut Vec<(String, Vec<usize>, Vec<f32>)>,
-            String,
-            Vec<usize>,
-            f32,
-            f32,
-        ),
+                    push: &mut PushEntry,
                     prefix: &str,
                     in_c: usize,
                     out_c: usize,
@@ -1390,26 +1388,14 @@ mod tests {
             );
         };
         let norm = |entries: &mut Vec<(String, Vec<usize>, Vec<f32>)>,
-                    push: &mut dyn FnMut(
-            &mut Vec<(String, Vec<usize>, Vec<f32>)>,
-            String,
-            Vec<usize>,
-            f32,
-            f32,
-        ),
+                    push: &mut PushEntry,
                     prefix: &str,
                     c: usize| {
             push(entries, format!("{prefix}.weight"), vec![c], 0.1, 1.0);
             push(entries, format!("{prefix}.bias"), vec![c], 0.05, 0.0);
         };
         let resnet = |entries: &mut Vec<(String, Vec<usize>, Vec<f32>)>,
-                      push: &mut dyn FnMut(
-            &mut Vec<(String, Vec<usize>, Vec<f32>)>,
-            String,
-            Vec<usize>,
-            f32,
-            f32,
-        ),
+                      push: &mut PushEntry,
                       prefix: &str| {
             norm(entries, push, &format!("{prefix}.norm1"), 8);
             conv(entries, push, &format!("{prefix}.conv1"), 8, 8, 3);

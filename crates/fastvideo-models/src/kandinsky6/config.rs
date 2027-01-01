@@ -194,8 +194,8 @@ impl Kandinsky6TransformerConfig {
         let a = self.out_audio_dim / self.in_audio_dim;
         if v > 1
             && v == a
-            && self.out_visual_dim % self.in_visual_dim == 0
-            && self.out_audio_dim % self.in_audio_dim == 0
+            && self.out_visual_dim.is_multiple_of(self.in_visual_dim)
+            && self.out_audio_dim.is_multiple_of(self.in_audio_dim)
         {
             Some(v)
         } else {
@@ -206,14 +206,14 @@ impl Kandinsky6TransformerConfig {
     /// Structural invariants the CUDA port may assume. Returns the first
     /// violation as a message.
     pub fn validate(&self) -> Result<(), String> {
-        if self.model_dim % self.head_dim() != 0 {
+        if !self.model_dim.is_multiple_of(self.head_dim()) {
             return Err(format!(
                 "model_dim {} not divisible by head_dim {}",
                 self.model_dim,
                 self.head_dim()
             ));
         }
-        if self.model_dim_a % self.head_dim_a() != 0 {
+        if !self.model_dim_a.is_multiple_of(self.head_dim_a()) {
             return Err(format!(
                 "model_dim_a {} not divisible by head_dim_a {}",
                 self.model_dim_a,

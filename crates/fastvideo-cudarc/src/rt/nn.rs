@@ -22,6 +22,7 @@ pub fn k6_q4_sim_enabled() -> bool {
 }
 
 /// Quantize-dequantize one `[out, in]` row-major weight in place.
+#[allow(clippy::neg_cmp_op_on_partial_ord)] // a NaN must take these branches too
 pub fn q4_hqq_group64_sim(w: &mut [f32], out_dim: usize, in_dim: usize) {
     const GROUP: usize = 64;
     const QMAX: f32 = 15.0;
