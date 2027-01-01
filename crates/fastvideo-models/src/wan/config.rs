@@ -119,13 +119,15 @@ impl WanVideoArchConfig {
         }
     }
 
-    /// Wan 2.2 I2V A14B.
+    /// Wan 2.2 I2V A14B (`Wan-AI/Wan2.2-I2V-A14B-Diffusers`): the T2V A14B's
+    /// experts on the 36-channel concat of Wan 2.1 I2V, but with no image
+    /// encoder (`image_dim` and `added_kv_proj_dim` are null in both
+    /// `config.json`s, the cross-attention reads text alone), split at 0.900
+    /// (`model_index.json` `boundary_ratio`), not the T2V's 0.875.
     pub fn wan_2_2_i2v_a14b() -> Self {
         Self {
             in_channels: 36,
-            image_dim: Some(1280),
-            added_kv_proj_dim: Some(5120),
-            boundary_ratio: Some(0.875),
+            boundary_ratio: Some(0.9),
             ..Self::base()
         }
     }
@@ -198,13 +200,12 @@ impl WanVideoArchConfig {
             "wan_i2v_14b_480p" | "wan_i2v_14b_720p" => Self::wan_i2v_14b(),
             "wan_2_2_ti2v_5b" | "fast_wan_2_2_ti2v_5b" | "lucy_edit_dev" => Self::wan_2_2_ti2v_5b(),
             "wan_2_2_t2v_a14b" | "sf_wan_2_2_t2v_a14b" => Self::wan_2_2_t2v_a14b(),
-            "wan_2_2_i2v_a14b" | "sf_wan_2_2_i2v_a14b" | "turbo_i2v_a14b" => {
-                let mut cfg = Self::wan_2_2_i2v_a14b();
-                if preset == "turbo_i2v_a14b" {
-                    cfg.boundary_ratio = Some(0.9);
-                }
-                cfg
-            }
+            "wan_2_2_i2v_a14b" | "turbo_i2v_a14b" => Self::wan_2_2_i2v_a14b(),
+            // Its own `model_index.json` keeps the T2V boundary.
+            "sf_wan_2_2_i2v_a14b" => Self {
+                boundary_ratio: Some(0.875),
+                ..Self::wan_2_2_i2v_a14b()
+            },
             "sf_wan_t2v_1_3b" => Self::sf_wan_t2v_1_3b(),
             _ => Self::wan_t2v_1_3b(),
         }
@@ -280,6 +281,17 @@ mod tests {
         let moe = WanVideoArchConfig::wan_2_2_t2v_a14b();
         assert_eq!(moe.boundary_ratio, Some(0.875));
         assert!(moe.is_moe());
+        // Wan 2.2 I2V dropped Wan 2.1 I2V's CLIP branch and moved the boundary.
+        let moe_i2v = WanVideoArchConfig::from_preset("wan_2_2_i2v_a14b");
+        assert!(moe_i2v.is_i2v() && moe_i2v.is_moe());
+        assert_eq!((moe_i2v.in_channels, moe_i2v.out_channels), (36, 16));
+        assert_eq!((moe_i2v.image_dim, moe_i2v.added_kv_proj_dim), (None, None));
+        assert_eq!(moe_i2v.boundary_ratio, Some(0.9));
+        assert_eq!(WanVideoArchConfig::from_preset("turbo_i2v_a14b"), moe_i2v);
+        assert_eq!(
+            WanVideoArchConfig::from_preset("sf_wan_2_2_i2v_a14b").boundary_ratio,
+            Some(0.875)
+        );
         let causal = WanVideoArchConfig::sf_wan_t2v_1_3b();
         assert!(causal.causal);
         assert_eq!(causal.local_attn_size, -1);

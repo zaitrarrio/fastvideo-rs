@@ -22,6 +22,7 @@ use super::tensor::{CudaTensor, Result as TensorResult, TensorError};
 use super::transformer::{WanBlockResidency, WanTransformer3D};
 use super::umt5::{pad_prompt_embeds, Umt5Encoder};
 use super::vae::AutoencoderKlWan;
+use super::vae21_encode::Wan21ChunkedEncoder;
 use super::weights::WeightMap;
 use crate::hooks::{Hooks, Stage};
 use crate::rt::prompt_cache;
@@ -254,6 +255,15 @@ impl Default for GenerateConfig {
     }
 }
 
+/// Transformer weights that stand in for the root's own: `high` for
+/// `transformer/` (the only DiT, or the A14B's high-noise expert), `low` for
+/// `transformer_2/`. A `low` makes the load a two-expert one.
+#[derive(Default)]
+struct DitMaps {
+    high: Option<WeightMap>,
+    low: Option<WeightMap>,
+}
+
 /// Which heavy components [`WanPipeline::load_with`] materializes.
 #[derive(Debug, Clone, Copy)]
 pub struct LoadParts {
@@ -356,6 +366,9 @@ pub struct WanPipeline {
     text_dir: Option<std::path::PathBuf>,
     text_identity: std::sync::OnceLock<[u8; 32]>,
     clip: Option<ClipVision>,
+    /// The 36-channel I2V models' conditioning encoder, which runs Diffusers'
+    /// chunked encode over the whole clip ([`Self::encode_i2v_condition`]).
+    i2v_encoder: Option<Wan21ChunkedEncoder>,
     tiny: bool,
     boundary_ratio: Option<f32>,
     /// Wan 2.2 A14B: both experts resident, or swapped at the boundary
@@ -393,6 +406,7 @@ impl WanPipeline {
             text_dir: None,
             text_identity: Default::default(),
             clip: None,
+            i2v_encoder: None,
             tiny: true,
             boundary_ratio: None,
             moe: None,
@@ -420,6 +434,7 @@ impl WanPipeline {
             text_dir: None,
             text_identity: Default::default(),
             clip: None,
+            i2v_encoder: None,
             tiny: false,
             boundary_ratio,
             moe: None,
@@ -454,6 +469,30 @@ impl WanPipeline {
         Self::load_with_settings(root, preset, parts, dit, &Snapshot::capture())
     }
 
+    /// [`Self::load_with`] with both experts of a Wan 2.2 A14B from `high`
+    /// and `low` (Diffusers-named maps, e.g. [`super::experts::open_original`]
+    /// of LightX2V's two files) instead of `<root>/transformer` and
+    /// `<root>/transformer_2`. `root` gives the rest: a Wan 2.1 tree's text
+    /// encoder, tokenizer and VAE, which the A14B shares.
+    pub fn load_with_experts(
+        root: &Path,
+        preset: &str,
+        parts: LoadParts,
+        high: WeightMap,
+        low: WeightMap,
+    ) -> Result<Self> {
+        if !WanVideoArchConfig::from_preset(preset).is_moe() {
+            return Err(PipelineError::Message(format!(
+                "preset {preset} has one transformer, not a high- and a low-noise expert"
+            )));
+        }
+        let dits = DitMaps {
+            high: Some(high),
+            low: Some(low),
+        };
+        Self::load_maps(root, preset, parts, dits, &Snapshot::capture())
+    }
+
     /// [`Self::load_with_dit`] with its `FASTVIDEO_*` settings from
     /// `settings`, a snapshot of the readers taken when the load starts
     /// (`docs/adr/0010-settings-layer.md`): the reads below take it as a
@@ -466,6 +505,20 @@ impl WanPipeline {
         preset: &str,
         parts: LoadParts,
         dit: Option<WeightMap>,
+        settings: &Snapshot,
+    ) -> Result<Self> {
+        let dits = DitMaps {
+            high: dit,
+            low: None,
+        };
+        Self::load_maps(root, preset, parts, dits, settings)
+    }
+
+    fn load_maps(
+        root: &Path,
+        preset: &str,
+        parts: LoadParts,
+        dits: DitMaps,
         settings: &Snapshot,
     ) -> Result<Self> {
         let _load_scope = settings.scope();
@@ -496,7 +549,7 @@ impl WanPipeline {
         // (ready 3.8 s after the last byte vs ~82 s eager, the same output bytes:
         // docs/ops/r2-bench-2026-10-13-wan-lazy.md). `FASTVIDEO_WAN_DIT_LAZY=1`
         // opens it lazily in any case, `=0` keeps any checkpoint on the eager path.
-        let two_experts = root.join("transformer_2").is_dir();
+        let two_experts = dits.low.is_some() || root.join("transformer_2").is_dir();
         let streaming = fastvideo_loader::stream::streaming_fetch_from(settings);
         let lazy_dit = settings.bool_flag("FASTVIDEO_WAN_DIT_LAZY", two_experts || streaming);
         let open_dit = |dir: &Path| -> Result<WeightMap> {
@@ -506,7 +559,7 @@ impl WanPipeline {
                 WeightMap::from_dir(dir)?
             })
         };
-        let dit = match dit {
+        let dit = match dits.high {
             Some(map) => map,
             None => open_dit(&root.join("transformer"))?,
         };
@@ -581,7 +634,10 @@ impl WanPipeline {
             (WanBlockResidency::Resident, None)
         };
         let dit_2 = if two_experts {
-            let map = open_dit(&root.join("transformer_2"))?;
+            let map = match dits.low {
+                Some(map) => map,
+                None => open_dit(&root.join("transformer_2"))?,
+            };
             Some(WanTransformer3D::load_with_residency(
                 cfg.clone(),
                 &map,
@@ -594,6 +650,12 @@ impl WanPipeline {
         let clip = if root.join("image_encoder").is_dir() && cfg.is_i2v() {
             let map = WeightMap::from_dir(&root.join("image_encoder"))?;
             Some(ClipVision::load(ClipVisionConfig::vit_h_14(), &map)?)
+        } else {
+            None
+        };
+
+        let i2v_encoder = if cfg.is_i2v() {
+            Some(Wan21ChunkedEncoder::load(&vae)?)
         } else {
             None
         };
@@ -650,6 +712,7 @@ impl WanPipeline {
             text_dir,
             text_identity: Default::default(),
             clip,
+            i2v_encoder,
             tiny: false,
             boundary_ratio,
             moe,
@@ -829,6 +892,14 @@ impl WanPipeline {
         ))
     }
 
+    /// The 20 conditioning channels of a 36-channel I2V DiT, `(mask, latent)`:
+    /// the clip `[image, 0, 0, …]` through the VAE encoder, normalized, and a
+    /// mask that is 1 on latent frame 0 (Diffusers
+    /// `WanImageToVideoPipeline.prepare_latents`).
+    ///
+    /// Latent frames 1.. are the encoding of mid-grey frames that follow the
+    /// image, not zeros: the causal encoder carries the image into them, and
+    /// the DiT was trained on that.
     fn encode_i2v_condition(
         &self,
         image_path: &str,
@@ -838,34 +909,23 @@ impl WanPipeline {
         z_h: usize,
         z_w: usize,
     ) -> Result<(CudaTensor, CudaTensor)> {
-        let video = load_rgb_frame(image_path, height, width)?;
-        let encoded = self.vae.encode_video(&video)?;
-        let encoded = self.vae.normalize_latents(&encoded)?;
-        let first = encoded.narrow(2, 0, 1)?;
-        let (_b, c, _, eh, ew) = (
-            first.shape[0],
-            first.shape[1],
-            first.shape[2],
-            first.shape[3],
-            first.shape[4],
-        );
-        if eh != z_h || ew != z_w {
+        let encoder = self.i2v_encoder.as_ref().ok_or_else(|| {
+            PipelineError::Message(format!("preset {}: no I2V encoder loaded", self.preset))
+        })?;
+        let image = load_rgb_frame(image_path, height, width)?.to_device()?;
+        let encoded = encoder.encode_opening_frame(&image, z_t)?;
+        let latent = self.vae.normalize_latents(&encoded)?;
+        if latent.shape[2..] != [z_t, z_h, z_w] {
             return Err(PipelineError::Message(format!(
-                "I2V VAE latent spatial {eh}x{ew} does not match expected {z_h}x{z_w}"
+                "I2V condition latent {:?} does not match the {z_t}x{z_h}x{z_w} latent grid",
+                latent.shape
             )));
         }
-        let rest_t = z_t.saturating_sub(1);
-        let cond = if rest_t == 0 {
-            first
-        } else {
-            let rest = CudaTensor::zeros(&[1, c, rest_t, z_h, z_w]);
-            CudaTensor::cat(&[&first, &rest], 2)?
-        };
         let mask = CudaTensor::from_vec(
             i2v_first_frame_mask(z_t, z_h, z_w),
             vec![1, 4, z_t, z_h, z_w],
         )?;
-        Ok((mask, cond))
+        Ok((mask.to_device()?, latent.to_device()?))
     }
 
     /// Wan 2.2 TI2V first-frame condition: the image (resized to the
@@ -1016,11 +1076,9 @@ impl WanPipeline {
             let path = control_src.ok_or_else(|| {
                 PipelineError::Message("control/lucy needs --control or --image".into())
             })?;
-            let (_mask, cond) =
-                self.encode_i2v_condition(path, cfg.height, cfg.width, z_t, z_h, z_w)?;
-            // cond is [1,C,T,H,W] with C==z_c typically after VAE; blend frame 0.
-            if cond.shape.get(1).copied() == Some(z_c) {
-                let first = cond.narrow(2, 0, 1)?;
+            let first = self.encode_first_frame(path, cfg.height, cfg.width, z_h, z_w)?;
+            // first is [1,C,1,H,W] with C==z_c typically after VAE; blend frame 0.
+            if first.shape.get(1).copied() == Some(z_c) {
                 let rest = if z_t > 1 {
                     latents.narrow(2, 1, z_t - 1)?
                 } else {
