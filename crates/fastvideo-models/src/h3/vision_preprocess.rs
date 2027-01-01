@@ -1,12 +1,14 @@
-//! Qwen2/3-VL image preprocessing for MiniMax-H3: smart-resize, CLIP normalize,
+//! Qwen2/3-VL image preprocessing for MiniMax-H3: smart-resize, normalize,
 //! and temporal-patch flatten matching HF `Qwen2VLImageProcessor` (patch 16 /
 //! merge 2 for H3).
 
 use super::config::H3VisionConfig;
 
-/// OpenAI CLIP mean / std (HF `OPENAI_CLIP_*`).
-pub const CLIP_MEAN: [f64; 3] = [0.481_454_66, 0.457_827_5, 0.408_210_73];
-pub const CLIP_STD: [f64; 3] = [0.268_629_54, 0.261_302_58, 0.275_777_11];
+/// `image_mean` and `image_std` of the checkpoint's
+/// `processor/preprocessor_config.json` and `video_preprocessor_config.json`,
+/// every channel: Qwen3-VL's 0.5, not Qwen2-VL's OpenAI CLIP values.
+pub const IMAGE_MEAN: f32 = 0.5;
+pub const IMAGE_STD: f32 = 0.5;
 
 /// Smart-resize so H/W are divisible by `factor` and area ∈ `[min, max]` pixels.
 pub fn smart_resize(
@@ -67,8 +69,9 @@ impl VisionGrid {
 /// Processed pixels ready for the vision Conv3d patch embed.
 ///
 /// Layout matches HF: `[num_patches, C * temporal_patch * patch * patch]` with
-/// patches ordered in merge-block major order, and each spatial patch duplicated
-/// across `temporal_patch_size` (images use T=1 then expand).
+/// patches ordered in merge-block major order, each patch `[C, T, P, P]` (the
+/// patch embed's channels first), and an image repeated across
+/// `temporal_patch_size` (images use T=1 then expand).
 #[derive(Debug, Clone)]
 pub struct PreparedVisionImage {
     pub pixels: Vec<f32>,
@@ -76,7 +79,7 @@ pub struct PreparedVisionImage {
     pub patch_dim: usize,
 }
 
-/// Resize RGB u8 HWC → CLIP-normalized patch tokens for one image.
+/// Resize RGB u8 HWC → normalized patch tokens for one image.
 pub fn prepare_vision_image(
     rgb: &[u8],
     height: usize,
@@ -104,8 +107,7 @@ pub fn prepare_vision_image(
         for x in 0..out_w {
             for c in 0..3 {
                 let v01 = resized[(y * out_w + x) * 3 + c] as f32 / 255.0;
-                chw[c * out_h * out_w + y * out_w + x] =
-                    (v01 - CLIP_MEAN[c] as f32) / CLIP_STD[c] as f32;
+                chw[c * out_h * out_w + y * out_w + x] = (v01 - IMAGE_MEAN) / IMAGE_STD;
             }
         }
     }
@@ -120,8 +122,8 @@ pub fn prepare_vision_image(
                     let gh = bh * merge + mh;
                     let gw = bw * merge + mw;
                     // temporal_patch copies of the same spatial patch (image T=1).
-                    for _t in 0..cfg.temporal_patch_size {
-                        for c in 0..3 {
+                    for c in 0..3 {
+                        for _t in 0..cfg.temporal_patch_size {
                             for py in 0..ps {
                                 for px in 0..ps {
                                     let y = gh * ps + py;
@@ -200,8 +202,7 @@ pub fn prepare_vision_video(
             for x in 0..out_w {
                 for c in 0..3 {
                     let v01 = u8s[(y * out_w + x) * 3 + c] as f32 / 255.0;
-                    chw[c * out_h * out_w + y * out_w + x] =
-                        (v01 - CLIP_MEAN[c] as f32) / CLIP_STD[c] as f32;
+                    chw[c * out_h * out_w + y * out_w + x] = (v01 - IMAGE_MEAN) / IMAGE_STD;
                 }
             }
         }
@@ -215,9 +216,9 @@ pub fn prepare_vision_video(
                     for mw in 0..merge {
                         let gh = bh * merge + mh;
                         let gw = bw * merge + mw;
-                        for t in 0..tt {
-                            let chw = &resized[tg * tt + t];
-                            for c in 0..3 {
+                        for c in 0..3 {
+                            for t in 0..tt {
+                                let chw = &resized[tg * tt + t];
                                 for py in 0..ps {
                                     for px in 0..ps {
                                         let y = gh * ps + py;

@@ -87,13 +87,13 @@ fn hex(s: &str) -> String {
 }
 
 fn unhex(s: &str) -> Option<String> {
-    if s.is_empty() || s.len() > MAX_COMPONENT * 2 || s.len() % 2 != 0 {
+    if s.is_empty() || s.len() > MAX_COMPONENT * 2 || !s.len().is_multiple_of(2) {
         return None;
     }
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len() / 2);
     let nibble = |v: u8| (v as char).to_digit(16).map(|n| n as u8);
-    for p in b.chunks_exact(2) {
+    for p in b.as_chunks::<2>().0 {
         out.push((nibble(p[0])? << 4) | nibble(p[1])?);
     }
     let s = String::from_utf8(out).ok()?;

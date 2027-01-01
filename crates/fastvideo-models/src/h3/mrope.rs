@@ -7,8 +7,10 @@ pub type MropePos = [f64; 3];
 
 /// Build interleaved mRoPE positions for a presentation that may contain
 /// image/video pad spans. Grids are in **patch** cells `(t, h, w)` before the
-/// spatial merge (same as vision processor `grid_thw`). Each vision_start in
-/// `input_ids` consumes one grid; pad count must equal `t*(h/merge)*(w/merge)`.
+/// spatial merge (same as vision processor `grid_thw`). An image's pad span
+/// takes one grid, `t*(h/merge)*(w/merge)` pads. A video's presentation puts a
+/// timestamp before every temporal block, so its grid is `t` spans of
+/// `(1, h, w)`; time is in the text between them.
 pub fn build_mrope_positions(
     input_ids: &[u32],
     cfg: &H3TextEncoderConfig,
@@ -17,6 +19,10 @@ pub fn build_mrope_positions(
     video_grids: &[[usize; 3]],
 ) -> Result<Vec<MropePos>, String> {
     let spatial_merge = spatial_merge.max(1);
+    let video_blocks: Vec<[usize; 3]> = video_grids
+        .iter()
+        .flat_map(|&[t, h, w]| std::iter::repeat_n([1, h, w], t))
+        .collect();
     let mut image_index = 0usize;
     let mut video_index = 0usize;
     let mut positions: Vec<MropePos> = Vec::with_capacity(input_ids.len());
@@ -72,10 +78,10 @@ pub fn build_mrope_positions(
             image_index += 1;
             g
         } else {
-            let g = video_grids
+            let g = video_blocks
                 .get(video_index)
                 .copied()
-                .ok_or_else(|| format!("missing video grid at index {video_index}"))?;
+                .ok_or_else(|| format!("missing video block at index {video_index}"))?;
             video_index += 1;
             g
         };
@@ -115,6 +121,13 @@ pub fn build_mrope_positions(
         start = pad_end;
     }
 
+    if image_index != image_grids.len() || video_index != video_blocks.len() {
+        return Err(format!(
+            "vision pad spans: {image_index} images and {video_index} video blocks for {} and {}",
+            image_grids.len(),
+            video_blocks.len()
+        ));
+    }
     if positions.len() != input_ids.len() {
         return Err(format!(
             "mRoPE length {} != sequence {}",
