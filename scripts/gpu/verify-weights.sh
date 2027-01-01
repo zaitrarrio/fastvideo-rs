@@ -25,6 +25,7 @@
 #                                      longlive-1.3b longlive2-5b longlive2-5b-nvfp4
 #                                      longlive-plug longlive-rs history-forcing-1.3b
 #                                      wan21-t2v-1.3b wan22-t2v-a14b ltx23-hq
+#                                      wan22-i2v-a14b-lightx2v-4step
 #                                      lingbot-moe cosmos3-super upsampler-local
 #                                      sha:<dest> (dest in weights-sha256.tsv)
 #                                      variant:<id> (a family manifest variant, families/*.toml)
@@ -240,6 +241,10 @@ needs() {
     # (transformer_2) experts (docs/ports/wan.md "Wan 2.2 T2V-A14B").
     wan22-t2v-a14b)
       echo "$1:transformer $1:transformer_2 $1:vae $1:text_encoder $1:tokenizer $1:scheduler" ;;
+    # Wan2.2 I2V-A14B, the two 4-step distilled experts as single files (weights-manifest.tsv); the text encoder,
+    # tokenizer and VAE are FastWan2.1's.
+    wan22-i2v-a14b-lightx2v-4step)
+      echo ":$1/wan2.2_i2v_A14b_high_noise_lightx2v_4step_1030.safetensors :$1/wan2.2_i2v_A14b_low_noise_lightx2v_4step.safetensors fastwan21-1.3b:vae fastwan21-1.3b:text_encoder fastwan21-1.3b:tokenizer" ;;
     # LTX-2.3 official HQ (sol-engine models/ltx23.toml): the ltx23 tree for
     # Gemma, the VAEs and the vocoder, plus Lightricks/LTX-2.3's dev DiT, the
     # distilled LoRA 384 v1.1 and the x2 v1.1 upscaler in ltx23-dev/.
@@ -268,7 +273,7 @@ CELLS=(fasth3-8step fasth3-trim-8step fasth3-trim-8step-nvfp4 fasth3-v2-nvfp4 fa
   fastwan-qad-1.3b fastwan-qad-1.3b-sa2 fastwan-qad-fp8-1.3b
   wan22-ti2v-5b fastwan22-ti2v-5b wan21-t2v-14b sfwan21-1.3b mmaudio-44k-v2 fastwan21-1.3b-mmaudio sfwan21-1.3b-mmaudio musetalk-v15 fastwan21-1.3b-musetalk hy15-480-t2v hy15-480-i2v hy15-720-t2v hy15-720-i2v aux text-fp8 dit-prequant upscalers
   ltx25-ic-lora-ingredients ltx25-ref2v ltx25-dev ltx25-extras ltx25-ic-lora-upscaler ltx25-ic-lora-hdr ltx25-lora-slowmo ltx25-int8 ltx25-int4 ltx25-a2v-guided ltx2 longlive-1.3b longlive2-5b longlive2-5b-nvfp4 longlive-plug longlive-rs
-  history-forcing-1.3b sana-video-2b-480p wan21-t2v-1.3b wan22-t2v-a14b ltx23-hq lingbot-moe cosmos3-super upsampler-local
+  history-forcing-1.3b sana-video-2b-480p wan21-t2v-1.3b wan22-t2v-a14b wan22-i2v-a14b-lightx2v-4step ltx23-hq lingbot-moe cosmos3-super upsampler-local
   h3-turbo-loras ncii-guard avatar-rs)
 
 # BEGIN GENERATED from families/*.toml by control/gen-configs.mjs; do not edit

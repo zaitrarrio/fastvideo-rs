@@ -85,7 +85,11 @@ export const HUB_TREES: Record<string, HubTree> = {
   "avatar-rs/ditto-talkinghead": { repo: "digital-avatar/ditto-talkinghead", revision: "e4a2f60328ee7c32af585ac4b3cce299e4c8e254", globs: ["README.md","LICENSE","ditto_cfg/*","ditto_pytorch/models/*","ditto_pytorch/aux_models/hubert_streaming_fix_kv.onnx","ditto_pytorch/aux_models/landmark203.onnx","ditto_pytorch/aux_models/face_landmarker.task","ditto_onnx/appearance_extractor.onnx","ditto_onnx/blaze_face.onnx","ditto_onnx/decoder.onnx","ditto_onnx/face_mesh.onnx","ditto_onnx/hubert.onnx","ditto_onnx/landmark106.onnx","ditto_onnx/landmark203.onnx","ditto_onnx/lmdm_v0.4_hubert.onnx","ditto_onnx/motion_extractor.onnx","ditto_onnx/stitch_network.onnx","ditto_onnx/warp_network.onnx","ditto_onnx/warp_network_ori.onnx","ditto_onnx/libgrid_sample_3d_plugin.so"] },
   "avatar-rs/ampixa-talkinghead": { repo: "ampixa/talkinghead", revision: "4b65dd2b5df7c69264302a086d09dd999f26a185", globs: ["README.md","LICENSE","NOTICE","MANIFEST.json","common/*","full/*","realtime/*","onnx/*","web/*","coreml/*"] },
   "avatar-rs/avtr-1": { repo: "avaturn-live/avtr-1", revision: "4c9bd5550f2617d0409ac602f75378502f675731", globs: ["README.md","LICENSE","THIRD-PARTY-NOTICES.md","build_artifacts/*","avatars_artifacts/*"] },
+<<<<<<< Updated upstream
   "ltx25-nvfp4": { repo: "comfyicu/LTX-2.5", revision: "1026e00f808dbd9601911479b22d65b760737dc8", globs: ["diffusion_models/ltx-2.5-22b-distilled-transformer-nvfp4.safetensors"] },
+=======
+  "wan22-i2v-a14b-lightx2v-4step": { repo: "lightx2v/Wan2.2-Distill-Models", revision: "52699089e1dac804cbedd2400d0d2aea969577de", globs: ["README.md","wan2.2_i2v_A14b_low_noise_lightx2v_4step.safetensors","wan2.2_i2v_A14b_high_noise_lightx2v_4step_1030.safetensors"] },
+>>>>>>> Stashed changes
 };
 /** auxiliary/ files: a pinned URL, its SHA-256 and size (verify-weights.sh aux). */
 export const AUX_FILES: { path: string; url: string; sha256: string; size: number }[] = [
@@ -611,5 +615,10 @@ export const HUB_SHA256: Record<string, [string, number | null, string[]][]> = {
   ],
   "minimax-h3-comfy": [
     ["diffusion_models/minimax_h3_ref2va_pruned_bf16.safetensors", 40225724176, ["37c0da793e20ca735272ec2be655f08a2e10f97a3ec8fdfb40f5b39a736ed6fe"]],
+  ],
+  "wan22-i2v-a14b-lightx2v-4step": [
+    ["README.md", 9784, ["57c20c79f28b75a40110982dc2cd1f2da25acea34d2552ed840f1ecdf89cd088"]],
+    ["wan2.2_i2v_A14b_high_noise_lightx2v_4step_1030.safetensors", 28577915880, ["e2daa4d4b069d9b3b091e5e2d5a96631d4676305a690a653e2c756a12c861d6f"]],
+    ["wan2.2_i2v_A14b_low_noise_lightx2v_4step.safetensors", 28577915880, ["a3b8680affe2ab2e2121210a83ffa7d351f77da18191e57bb359d7839beba8a2"]],
   ],
 };

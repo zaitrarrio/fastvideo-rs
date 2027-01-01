@@ -5,7 +5,8 @@
 - The weights live in the R2 weights store (bucket `fv-weights`,
   `docs/ops/r2-weights.md`); new trees are published there, never only on a
   pod's container disk. **EU volume: H3 + LTX only (owner decision,
-  2026-10-13, "eu volume - reduce to 500 gb plan"; 1800 GB by 2026-12-14):**
+  2026-10-13, "eu volume - reduce to 500 gb plan"; 1800 GB by 2026-12-14,
+  1910 GB since 2027-01-01):**
   `bz0ofkfx45` (`fv-weights-h3-ltx-500`, EU-RO-1) holds the trees of
   `scripts/gpu/volumes.sh` `FV_EU_VOLUME_TREES` (filled from R2 with
   `scripts/gpu/r2-fill-volume.sh`; the h3-family trees added 2026-11-24 on

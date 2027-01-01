@@ -26,6 +26,8 @@
 #                      Hub LFS SHA-256 the pod checked every LFS file against, plus the SHA-256 of the small files downloaded at the
 #                      pinned revision (git blob SHA-1 = Hub), each equal to the 16-hex prefix the pod logged for that file.
 #                      Only glob files are listed (the EU sana and ltx23-dev copies also hold LICENSE, outside the globs).
+#   wan22-i2v-a14b-lightx2v-4step  artifacts/runpod/fetch-wan22-i2v-a14b-lightx2v-4step-fv-weights-h3-ltx-500/sha256.txt
+#                      (fetch-hub-tree.py, 2027-01-01: every file = Hub LFS SHA-256 / git blob at the pinned revision)
 #   longlive-1.3b-safetensors  artifacts/runpod/convert-longlive-1.3b-fv-weights-*/sha256.txt (convert-longlive.py).
 #                      longlive_base.safetensors is listed as US|EU: the two files differ only in the order of the
 #                      two __metadata__ entries in the header; tensor table and data are identical (2026-10-02).
@@ -542,3 +544,6 @@ open-h3-regenerate-2k	adaln_t_table.bin	32840	sha256:c02a6c11888297688c1e6278185
 dwd-ultraframe	DWD_Ultraframe.safetensors	2736748824	sha256:037677e5c852617980ff188f781745bac0bd95de836ab8dd8884032451167bda
 h3-latent-upscaler	latent_upscaler/h3_upscaler_lms_v0.1.safetensors	690593048	sha256:40d4228227146245ef2b65480b647c50222465ca125de5880f192e3259e40d59
 minimax-h3-comfy	diffusion_models/minimax_h3_ref2va_pruned_bf16.safetensors	40225724176	sha256:37c0da793e20ca735272ec2be655f08a2e10f97a3ec8fdfb40f5b39a736ed6fe
+wan22-i2v-a14b-lightx2v-4step	README.md	9784	sha256:57c20c79f28b75a40110982dc2cd1f2da25acea34d2552ed840f1ecdf89cd088
+wan22-i2v-a14b-lightx2v-4step	wan2.2_i2v_A14b_high_noise_lightx2v_4step_1030.safetensors	28577915880	sha256:e2daa4d4b069d9b3b091e5e2d5a96631d4676305a690a653e2c756a12c861d6f
+wan22-i2v-a14b-lightx2v-4step	wan2.2_i2v_A14b_low_noise_lightx2v_4step.safetensors	28577915880	sha256:a3b8680affe2ab2e2121210a83ffa7d351f77da18191e57bb359d7839beba8a2
