@@ -62,7 +62,10 @@ enum Dit {
     /// A map in place of `recipe.weights/transformer`.
     One(WeightMap),
     /// Both experts of a Wan 2.2 A14B.
-    Experts { high: WeightMap, low: WeightMap },
+    Experts {
+        high: Box<WeightMap>,
+        low: Box<WeightMap>,
+    },
 }
 
 /// Loads a Wan pipeline with the recipe's decoder, its transformer (the
@@ -79,8 +82,8 @@ pub fn load_pipeline(
         (None, None, Some(e)) => {
             obs("wan_dit");
             Dit::Experts {
-                high: open_expert(&e.high)?,
-                low: open_expert(&e.low)?,
+                high: Box::new(open_expert(&e.high)?),
+                low: Box::new(open_expert(&e.low)?),
             }
         }
         _ => {
@@ -205,7 +208,7 @@ fn load_pipeline_from(
         Dit::Tree => WanPipeline::load_with_dit(root, preset, parts, None),
         Dit::One(map) => WanPipeline::load_with_dit(root, preset, parts, Some(map)),
         Dit::Experts { high, low } => {
-            WanPipeline::load_with_experts(root, preset, parts, high, low)
+            WanPipeline::load_with_experts(root, preset, parts, *high, *low)
         }
     }
     .map_err(|e| api_err(&format!("wan load {}", recipe.weights.display()), e))?;
