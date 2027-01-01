@@ -330,10 +330,12 @@ tiny random weights); `h3::vision::tests` hold the patches to 1e-5, the tower
 and its DeepStack features to 1e-4 and the M-RoPE positions exactly. 
 
 On an RTX PRO 6000 Server Edition (`runpod-h3-ref2v.toml`, turbo, 480P, 5 s,
-one portrait and one motion clip, seed 7), the image before the fix
-(`6807ea5`) gave a different person in both prompts tried; the same requests
-after it (`57859dc`) gave the person in the portrait in both, still following
-the clip (head yaw correlation 0.997).
+one portrait and one motion clip, seed 7), a server without the fix gave a
+different person in both prompts tried; the same requests with it (`57859dc`)
+gave the person in the portrait in both, still following the clip (head yaw
+correlation 0.997). Not a clean A/B: main's `6807ea5` image shipped the
+binaries of `tools-v0.1.111` (`af01917`, 2026-12-17), so the two also differ by
+what main gained in between.
 
 Still open: the resize (bilinear, not the processor's antialiased bicubic; no effect
 on an input already on the 32-pixel grid) and the clip-wide pixel bound of

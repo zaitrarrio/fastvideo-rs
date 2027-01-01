@@ -186,11 +186,9 @@ impl PiflowScheduler {
             return Err(format!(
                 "Piflow model output channels do not match the sample: expected {}, got {}",
                 channels * n_grid,
-                if channels == 0 {
-                    0
-                } else {
-                    model_output.len() / (count / channels)
-                }
+                count
+                    .checked_div(channels)
+                    .map_or(0, |rows| model_output.len() / rows)
             ));
         }
 
@@ -292,7 +290,7 @@ mod tests {
         // the start and the sample never moves.
         let mut s = lite(10);
         let sample = vec![0.5f32, -1.25, 3.0, 0.0];
-        let out = s.step(&vec![0.0; 4 * 10], &sample, &[2, 2]).unwrap();
+        let out = s.step(&[0.0; 4 * 10], &sample, &[2, 2]).unwrap();
         assert_eq!(out, sample);
     }
 
@@ -324,10 +322,10 @@ mod tests {
     #[test]
     fn shape_and_exhaustion_errors() {
         let mut s = lite(2);
-        assert!(s.step(&vec![0.0; 3], &[0.0, 0.0], &[1, 2]).is_err());
-        s.step(&vec![0.0; 20], &[0.0, 0.0], &[1, 2]).unwrap();
-        s.step(&vec![0.0; 20], &[0.0, 0.0], &[1, 2]).unwrap();
-        assert!(s.step(&vec![0.0; 20], &[0.0, 0.0], &[1, 2]).is_err());
+        assert!(s.step(&[0.0; 3], &[0.0, 0.0], &[1, 2]).is_err());
+        s.step(&[0.0; 20], &[0.0, 0.0], &[1, 2]).unwrap();
+        s.step(&[0.0; 20], &[0.0, 0.0], &[1, 2]).unwrap();
+        assert!(s.step(&[0.0; 20], &[0.0, 0.0], &[1, 2]).is_err());
     }
 
     #[test]
