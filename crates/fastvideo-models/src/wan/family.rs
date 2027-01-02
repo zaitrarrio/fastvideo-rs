@@ -121,6 +121,21 @@ mod tests {
         assert_eq!(moe_expert(12.0, 0.875, 1000), MoeExpert::LowNoise);
     }
 
+    /// LightX2V's 4-step schedule (shift 5) on Wan 2.2 I2V: two steps on the
+    /// high-noise expert, two on the low-noise one, as the release runs it.
+    #[test]
+    fn the_four_step_i2v_schedule_switches_experts_after_step_two() {
+        let ratio = WanVideoArchConfig::wan_2_2_i2v_a14b()
+            .boundary_ratio
+            .expect("two experts");
+        let experts: Vec<MoeExpert> = [1000.0, 937.5, 833.333, 625.0]
+            .into_iter()
+            .map(|t| moe_expert(t, ratio, 1000))
+            .collect();
+        use MoeExpert::{HighNoise, LowNoise};
+        assert_eq!(experts, [HighNoise, HighNoise, LowNoise, LowNoise]);
+    }
+
     #[test]
     fn i2v_pack_is_36_channels() {
         let frames = 2;

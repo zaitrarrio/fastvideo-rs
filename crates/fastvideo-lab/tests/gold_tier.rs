@@ -299,7 +299,7 @@ fn every_gold_arm_reads_trees_on_the_volume_or_in_r2() {
         PENDING_R2.iter().map(|(_, n, _)| n).sum::<usize>(),
         "{pending:?}"
     );
-    assert_eq!(plan.arms.len(), 47, "every gold variant runs");
+    assert_eq!(plan.arms.len(), 49, "every gold variant runs");
     // The R2-only arms the volume tier skipped now fetch (ADR-0023 §3). Since
     // the 2026-11-24 fill (docs/ops/runpod-volumes.md §0b) the H3 arms
     // (fasth3-8step-dense, vdn-h3, h3-larry-turbo, fasth3-trim-nvfp4) read
@@ -334,17 +334,21 @@ fn the_gold_container_disk_holds_its_largest_arm() {
     let lab = Lab::load(&repo_root()).expect("lab/ parses");
     let tier = lab.tier(GOLD_TIER).expect("gold tier");
     let (_, plan) = gold_plan(&lab);
-    // wan21-t2v-14b with its LongLive-Plug adapters (wan14b-plug-4step),
-    // 84.09 GB, the largest arm since the 2026-11-24 fill put the H3 trees
-    // on the volume (before: h3-8step, 147.86 GB); 283.60 GB
-    // fetched since ltx25-nvfp4 was published: its 18.72 GB, and sfwan21-1.3b
+    // The two Wan 2.2 I2V experts with fastwan21-1.3b
+    // (wan22-i2v-a14b-4step and its TAEHV twin), 86.37 GB, the largest arm
+    // since 2027-01-01; before it wan21-t2v-14b with its LongLive-Plug
+    // adapters (wan14b-plug-4step), 84.09 GB, since the 2026-11-24 fill put
+    // the H3 trees on the volume (before: h3-8step, 147.86 GB). 369.97 GB
+    // fetched: the experts' 57.16 GB and fastwan21-1.3b (29.21 GB) a second
+    // time; 283.60 GB before them, since ltx25-nvfp4 was published: its
+    // 18.72 GB, and sfwan21-1.3b
     // (28.93 GB) a second time after making room for it. Before that every
     // distinct tree once (235.95 GB since history-forcing-1.3b-safetensors was
     // published, 5.68 GB; 230.27 GB since the three FastWan-QAD transformer
     // trees, 3 x 5.68 GB; 213.24 GB before them, 536.27 GB before the fill)
     // in the tier's order.
-    assert_eq!(plan.peak_bytes, 84_087_639_322);
-    assert_eq!(plan.fetch_bytes, 283_598_442_258);
+    assert_eq!(plan.peak_bytes, 86_367_961_773);
+    assert_eq!(plan.fetch_bytes, 369_966_404_031);
     let peak_gb = plan.peak_bytes.div_ceil(1_000_000_000);
     assert!(
         u64::from(tier.container_disk_gb) >= peak_gb + DISK_RESERVE_GB,

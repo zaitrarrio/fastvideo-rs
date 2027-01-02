@@ -430,12 +430,29 @@ pub struct WanRecipe {
     /// tokenizer and VAE, which are byte-identical upstream).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dit: Option<PathBuf>,
+    /// A Wan 2.2 A14B's two transformers read from single files instead of
+    /// `weights/transformer` and `weights/transformer_2` ([`WanExperts`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experts: Option<WanExperts>,
     /// Low-bit block linears ([`WanLinears`]).
     #[serde(default, skip_serializing_if = "WanLinears::is_default")]
     pub linears: WanLinears,
     /// Self-attention kernel ([`WanAttention`]).
     #[serde(default, skip_serializing_if = "WanAttention::is_default")]
     pub attention: WanAttention,
+}
+
+/// The two transformers of a Wan 2.2 A14B, one safetensors file each under
+/// original Wan names (LightX2V's 4-step release, `wan::experts` in the
+/// engine). The recipe's `weights` tree gives the text encoder, tokenizer and
+/// VAE, which the A14B shares with Wan 2.1.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WanExperts {
+    /// Denoises from pure noise down to the preset's boundary.
+    pub high: PathBuf,
+    /// Denoises below it.
+    pub low: PathBuf,
 }
 
 /// The summary's words for a Wan recipe's low-bit linears and attention
@@ -697,13 +714,20 @@ impl CudaModel {
 
     /// On-disk bytes of the DiT, the dominant resident weights: the
     /// `*.safetensors` under `<weights>/transformer` (LTX: the `dit` file
-    /// when it is one). `None` when there is nothing to measure. A bf16
+    /// when it is one; a Wan 2.2 A14B: its larger expert, since the other may
+    /// wait in host memory). `None` when there is nothing to measure. A bf16
     /// checkpoint over-estimates an MXFP8/FP8 residency, which is the safe
     /// side for the co-residency check.
     pub fn dit_bytes(&self) -> Option<u64> {
         let dir = match &self.recipe {
             CudaRecipe::Ltx2(r) if r.dit.is_file() => {
                 return r.dit.metadata().ok().map(|m| m.len())
+            }
+            CudaRecipe::Wan(WanRecipe {
+                experts: Some(e), ..
+            }) => {
+                let bytes = |p: &Path| p.metadata().ok().map(|m| m.len());
+                return Some(bytes(&e.high)?.max(bytes(&e.low)?));
             }
             CudaRecipe::Ltx2(r) if r.a2v == LtxA2v::Guided => r.dit.clone(),
             CudaRecipe::Ltx2(r) => r.dit.join("transformer"),
@@ -948,9 +972,10 @@ impl CudaModel {
                         r.decoder.env_value()
                     ),
                     WanSampler::StepDistill { timesteps, shift } => format!(
-                        "{}{} step-distill Euler {}-step ({}), shift {shift}, no CFG, {} decode",
+                        "{}{}{} step-distill Euler {}-step ({}), shift {shift}, no CFG, {} decode",
                         r.preset,
                         r.plug.as_deref().map(|p| format!(" + LongLive-Plug {p}")).unwrap_or_default(),
+                        if r.experts.is_some() { " high- and low-noise experts," } else { "" },
                         timesteps.len(),
                         timesteps.iter().map(i32::to_string).collect::<Vec<_>>().join("/"),
                         r.decoder.env_value()
@@ -2071,6 +2096,120 @@ mod tests {
     }
 
     #[test]
+    fn wan22_i2v_a14b_runs_lightx2vs_two_experts() {
+        use fastvideo_protocol::*;
+        let layout = WeightLayout::new("/w");
+        let cat = catalog(&layout).unwrap();
+        let full = find(&cat, "wan22-i2v-a14b-4step").unwrap();
+        let fast = find(&cat, "wan22-i2v-a14b-4step-taehv").unwrap();
+        for (m, decoder, tae) in [
+            (&full, WanDecoder::Full, None),
+            (&fast, WanDecoder::Taehv, Some(layout.tae_dir.clone())),
+        ] {
+            let CudaRecipe::Wan(r) = &m.recipe else {
+                panic!("{:?}", m.recipe)
+            };
+            assert_eq!((r.decoder, &r.tae_dir), (decoder, &tae), "{}", m.id);
+            // The text encoder, tokenizer and VAE are Wan 2.1's.
+            assert_eq!(r.weights, Path::new("/w/fastwan21-1.3b"));
+            let e = r.experts.as_ref().expect("two expert files");
+            for (file, noise) in [(&e.high, "high"), (&e.low, "low")] {
+                assert!(file.starts_with("/w/wan22-i2v-a14b-lightx2v-4step"));
+                let name = file.file_name().unwrap().to_str().unwrap();
+                assert!(name.contains(&format!("_{noise}_noise_")), "{name}");
+            }
+            assert_eq!(
+                r.sampler,
+                WanSampler::StepDistill {
+                    timesteps: vec![1000, 750, 500, 250],
+                    shift: 5.0
+                }
+            );
+            // Two steps on each expert, as LightX2V runs it.
+            let dit = fastvideo_models::wan::WanVideoArchConfig::from_preset(&r.preset);
+            assert!(dit.is_moe() && dit.is_i2v());
+            assert_eq!(m.tier, None);
+            let d = m.describe();
+            assert_eq!(d.steps, Some(4));
+            assert!(
+                d.summary.contains("high- and low-noise experts"),
+                "{}",
+                d.summary
+            );
+
+            // An image is required: the DiT is conditioned on a first frame.
+            let c = m.caps();
+            assert_eq!(c.tasks, [Task::I2V].into_iter().collect());
+            let mut req = GenerationRequest::text(ProtocolId::Native, m.id.as_str(), "a cat");
+            assert!(negotiate(&req, &c, &Default::default()).is_err());
+            let staged = first_frame(&mut req, 1280, 720);
+            let j = negotiate(&req, &c, &staged).unwrap();
+            assert_eq!(
+                (j.width, j.height, j.num_frames, j.fps),
+                (1280, 720, 81, 16)
+            );
+            m.check_job(&j).unwrap();
+            let text = ResolvedJob {
+                task: Task::T2V,
+                keyframes: vec![],
+                ..j
+            };
+            let e = m.check_job(&text).unwrap_err();
+            assert!(e.to_string().contains("first frame"), "{e}");
+        }
+    }
+
+    /// The larger expert is what must fit the device: with too little room
+    /// for both, the other waits in host memory (`FASTVIDEO_WAN_MOE`).
+    #[test]
+    fn two_experts_need_room_for_one() {
+        let dir = std::env::temp_dir().join(format!("fv-wan-experts-caps-{}", std::process::id()));
+        let tree = dir.join("wan22-i2v-a14b-lightx2v-4step");
+        std::fs::create_dir_all(&tree).unwrap();
+        let cat = catalog(&WeightLayout::new(&dir)).unwrap();
+        let m = find(&cat, "wan22-i2v-a14b-4step").unwrap();
+        let CudaRecipe::Wan(r) = &m.recipe else {
+            panic!("{:?}", m.recipe)
+        };
+        let e = r.experts.clone().unwrap();
+        assert_eq!(m.dit_bytes(), None);
+        std::fs::write(&e.high, [0u8; 30]).unwrap();
+        std::fs::write(&e.low, [0u8; 20]).unwrap();
+        assert_eq!(m.dit_bytes(), Some(30));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Gives `req` a first frame, staged at `width` x `height`.
+    fn first_frame(
+        req: &mut fastvideo_protocol::GenerationRequest,
+        width: u32,
+        height: u32,
+    ) -> fastvideo_protocol::StagedInputs {
+        use fastvideo_protocol::*;
+        req.task = Task::I2V;
+        req.keyframes = vec![Keyframe {
+            at: Anchor::First,
+            image: MediaRef::parse("https://e.x/first.png", "image_url").unwrap(),
+        }];
+        StagedInputs {
+            keyframes: vec![(
+                Anchor::First,
+                StagedMedia {
+                    path: "/stage/first.png".into(),
+                    mime: "image/png".into(),
+                    bytes: 1,
+                    probe: MediaProbe {
+                        width: Some(width),
+                        height: Some(height),
+                        ..Default::default()
+                    },
+                },
+            )],
+            ..Default::default()
+        }
+    }
+
+    #[test]
     fn negotiate_accepts_the_defaults() {
         use fastvideo_protocol::*;
         let cat = catalog(&WeightLayout::default()).unwrap();
@@ -2109,7 +2248,10 @@ mod tests {
                 assert_eq!(r.recipe.as_deref(), Some(m.recipe_name.as_str()));
                 continue;
             }
-            if caps.tasks.iter().copied().collect::<Vec<_>>() == vec![Task::Regen] {
+            if caps.tasks.iter().copied().collect::<Vec<_>>() == vec![Task::I2V] {
+                // Wan 2.2 I2V animates a first frame only.
+                staged = first_frame(&mut req, 1280, 720);
+            } else if caps.tasks.iter().copied().collect::<Vec<_>>() == vec![Task::Regen] {
                 // Open-H3-Regenerate-2K regenerates one draft video.
                 req.task = Task::Regen;
                 req.references = vec![Reference {

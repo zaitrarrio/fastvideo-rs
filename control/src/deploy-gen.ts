@@ -609,6 +609,31 @@ export const DEPLOY_PRESETS: DeployPreset[] = [
     "max_queued": 16,
     "job_timeout_s": 1800,
     "stale_after_s": 180
+  },
+  {
+    "id": "wan22-i2v",
+    "title": "Wan 2.2 I2V 14B 4-step",
+    "description": "Wan 2.2 I2V-A14B, LightX2V's 4-step distillation (two 14B experts, Apache-2.0): animates a first-frame image, up to 1280x720 and 81 frames at 16 fps, no text-to-video. /fv/v1/jobs and /v1/videos (wan22-i2v-a14b-4step; -taehv decodes with the tiny TAEHV decoder and loads on its first request). On a 96 GB card the experts take turns on the GPU, parked in about 54 GB of pinned host memory. Weights from R2 (about 86 GB).",
+    "standard": false,
+    "image": "cuda",
+    "config": "runpod-wan22-i2v.toml",
+    "models": [
+      {
+        "id": "wan22-i2v-a14b-4step",
+        "variant": "wan22-i2v-a14b-4step",
+        "family": "wan",
+        "recipe": "wan22-i2v-a14b-4step"
+      },
+      {
+        "id": "wan22-i2v-a14b-4step-taehv",
+        "variant": "wan22-i2v-a14b-4step-taehv",
+        "family": "wan",
+        "recipe": "wan22-i2v-a14b-4step-taehv"
+      }
+    ],
+    "max_queued": 16,
+    "job_timeout_s": 1800,
+    "stale_after_s": 180
   }
 ];
 export const DEPLOY_FAMILY_PRESETS: DeployFamilyPreset[] = [

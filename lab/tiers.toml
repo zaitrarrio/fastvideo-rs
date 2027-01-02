@@ -312,6 +312,8 @@ cells = ["b4a-h3-fullopt-env", "b4a-h3-fullopt-prof", "b4a-h3-4step-tea"]
 # place is fv-deploy's "no capacity" (nothing created, nothing billed). The
 # runner records the pod's RAM limit in box.txt and each arm's peak and OOM
 # kills in its summary.json: the evidence to change it from.
+# max_usd_per_hr: 3.0 since 2027-01-02 (owner), 2.5 before: the PRO 6000 was
+# quoted at $2.69/hr, which the old cap refused.
 [[tier]]
 name = "gold"
 description = "The gold runs (fv-lab run gold --all): every gold variant's canonical cell, the served variant through the serve engine at its gold canvas"
@@ -321,7 +323,7 @@ gpu_count = 1
 cloud = "SECURE"
 region = "eu"
 image = "runtime"
-max_usd_per_hr = 2.5
+max_usd_per_hr = 3.0
 wall_cap_s = 14400
 cell_timeout_s = 3600
 container_disk_gb = 300
@@ -376,6 +378,8 @@ cells = [
   "gold-vdn-h3-8step",
   "gold-vdn-h3",
   "gold-wan14b-plug-4step",
+  "gold-wan22-i2v-a14b-4step-taehv",
+  "gold-wan22-i2v-a14b-4step",
   "gold-wan22-ti2v-5b",
 ]
 

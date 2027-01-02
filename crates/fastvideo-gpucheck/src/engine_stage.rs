@@ -2,7 +2,8 @@
 //! end on the GPU: the request is negotiated from the model's caps before
 //! anything loads (`EngineService::start_negotiated`), `CudaBackend` loads it
 //! resident, `EngineService::submit` runs the job, and the job's MP4 and
-//! frames are checked. With `--reference <clip dir>` the job's PNG frames are
+//! frames are checked. With `--image` the job is image-to-video from that
+//! first frame. With `--reference <clip dir>` the job's PNG frames are
 //! compared byte for byte with a CLI run (`h3|ltx2|wan gen`) of the same
 //! recipe and seed. With `--cancel-after-step N` a second job is cancelled
 //! once step N is reported, and must end `Cancelled` within one step.
@@ -14,11 +15,10 @@ use fastvideo_engine_service::cuda::{
     self, CudaBackend, CudaBackendConfig, CudaRecipe, Mp4Encoder, WeightLayout,
 };
 use fastvideo_engine_service::{EngineConfig, EngineEvent, EngineService, Priority, Readiness};
-use fastvideo_protocol::{
-    CanvasSpec, GenerationRequest, JobId, Length, ProtocolId, Snap, StagedInputs, TimingSpec,
-};
+use fastvideo_protocol::JobId;
 use serde_json::json;
 
+use crate::engine_request;
 use crate::report::{Report, StageResult};
 
 pub struct Args<'a> {
@@ -30,6 +30,7 @@ pub struct Args<'a> {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub num_frames: Option<u32>,
+    pub image: Option<&'a Path>,
     pub out: &'a Path,
     pub text_encoder: Option<&'a str>,
     pub adaln_cache: Option<&'a Path>,
@@ -119,24 +120,15 @@ pub fn run(report: &mut Report, a: &Args<'_>) -> StageResult<()> {
     // before the model loads (`EngineService::start_negotiated`): a task the
     // model does not serve (t2v on a reference- or audio-to-video variant)
     // is refused without the load (5-199 s in the gold run at 7e580e5).
-    let mut req = GenerationRequest::text(ProtocolId::Native, model.id.as_str(), a.prompt);
-    req.seed = Some(a.seed);
-    if let (Some(w), Some(h)) = (a.width, a.height) {
-        req.canvas = CanvasSpec::Exact {
-            width: w,
-            height: h,
-        };
-    }
-    req.timing = TimingSpec {
-        length: match a.num_frames {
-            Some(n) => Length::Frames {
-                value: n,
-                snap: Snap::Exact,
-            },
-            None => Length::ModelDefault,
-        },
-        fps: None,
-    };
+    let (req, staged) = engine_request::build(&engine_request::Clip {
+        model: model.id.as_str(),
+        prompt: a.prompt,
+        seed: a.seed,
+        width: a.width,
+        height: a.height,
+        num_frames: a.num_frames,
+        image: a.image,
+    })?;
     let t0 = Instant::now();
     let (engine, caps, job) = EngineService::start_negotiated(
         EngineConfig {
@@ -146,7 +138,7 @@ pub fn run(report: &mut Report, a: &Args<'_>) -> StageResult<()> {
         vec![Box::new(backend)],
         &model.id,
         &req,
-        &StagedInputs::default(),
+        &staged,
     )
     .map_err(|e| anyhow::anyhow!("{e}"))?;
     report.set("caps", &caps);

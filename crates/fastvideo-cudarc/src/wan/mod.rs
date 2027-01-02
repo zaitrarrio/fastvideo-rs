@@ -4,6 +4,7 @@
 pub mod ar_cache;
 pub mod causal;
 pub mod clip;
+pub mod experts;
 pub mod fuse;
 pub mod longlive;
 #[cfg(test)]

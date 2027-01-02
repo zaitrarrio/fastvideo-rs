@@ -5,7 +5,9 @@
 //! `Wan-AI/Wan2.1-T2V-1.3B-Diffusers` and `Wan-AI/Wan2.2-T2V-A14B-Diffusers`
 //! (`transformer/`; the A14B's `transformer_2/` is the same set), fetched
 //! with HTTP range requests and stripped to `key → [dtype, shape]`, plus each
-//! repo's `transformer/config.json`. The loader runs at the production
+//! repo's `transformer/config.json`. LightX2V's Wan 2.2 I2V-A14B files
+//! (`wan22_i2v_a14b_lightx2v.json`) keep original Wan names and go through
+//! `wan::experts`' alias table first. The loader runs at the production
 //! config with one block (a recording generator answers every key with
 //! zeros); the other blocks are block 0 with the index substituted, which is
 //! sound because the per-block loader does not look at the index.
@@ -178,4 +180,24 @@ fn wan22_a14b_experts_load_from_the_published_transformers() {
         fastvideo_models::wan::moe::expert_bf16_bytes(&cfg),
         2 * params
     );
+}
+
+/// LightX2V's two I2V expert files, through the alias table
+/// `wan::experts::open_original` reads them with.
+#[test]
+fn wan22_i2v_a14b_experts_load_from_lightx2vs_files() {
+    let _guard = heavy();
+    let m = manifest(include_str!("manifests/wan22_i2v_a14b_lightx2v.json"));
+    assert_eq!(m.tensors.len(), 1095);
+    let cfg = WanVideoArchConfig::from_preset("wan_2_2_i2v_a14b");
+    config_matches(&cfg, &m.config);
+    assert_eq!(cfg.boundary_ratio, Some(0.9));
+
+    let names = super::experts::diffusers_aliases(m.tensors.keys().map(String::as_str)).unwrap();
+    assert_eq!(names.len(), m.tensors.len(), "every tensor has a name");
+    let renamed: Requests = names
+        .iter()
+        .map(|(diffusers, original)| (diffusers.clone(), m.tensors[original].clone()))
+        .collect();
+    assert_clean("wan 2.2 I2V A14B", problems("wan_2_2_i2v_a14b", &renamed));
 }

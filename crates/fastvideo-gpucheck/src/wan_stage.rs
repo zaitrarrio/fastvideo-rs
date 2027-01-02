@@ -444,6 +444,7 @@ fn model_name(preset: &str) -> &'static str {
         "fast_wan_2_2_ti2v_5b" => "FastWan2.2-TI2V-5B",
         "wan_t2v_14b" => "Wan2.1-T2V-14B",
         "wan_2_2_t2v_a14b" => "Wan2.2-T2V-A14B",
+        "wan_2_2_i2v_a14b" => "Wan2.2-I2V-A14B",
         "sf_wan_t2v_1_3b" => "SFWan2.1-T2V-1.3B",
         "wan_t2v_1_3b" => "Wan2.1-T2V-1.3B",
         _ => "FastWan2.1-T2V-1.3B",

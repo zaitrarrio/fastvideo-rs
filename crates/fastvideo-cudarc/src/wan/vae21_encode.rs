@@ -148,23 +148,60 @@ impl Wan21ChunkedEncoder {
             if t == 0 {
                 return Err(msg("wan21 encode: no frames"));
             }
-            let iters = 1 + (t - 1) / 4;
-            let mut cache = FeatCache::new();
-            let mut outs = Vec::with_capacity(iters);
-            for i in 0..iters {
-                cache.begin_pass();
-                let chunk = if i == 0 {
-                    x.narrow(2, 0, 1)?
+            self.encode_chunks(1 + (t - 1) / 4, |i| {
+                if i == 0 {
+                    x.narrow(2, 0, 1)
                 } else {
                     let start = 1 + 4 * (i - 1);
-                    x.narrow(2, start, 4.min(t - start))?
-                };
-                outs.push(self.forward_chunk(&chunk, &mut cache)?);
-            }
-            let refs: Vec<&CudaTensor> = outs.iter().collect();
-            let enc = self.quant.forward(&CudaTensor::cat(&refs, 2)?)?;
-            enc.narrow(1, 0, self.z_dim)
+                    x.narrow(2, start, 4.min(t - start))
+                }
+            })
         })
+    }
+
+    /// [`Self::encode_mean`] of the clip an I2V model is conditioned on:
+    /// `image` (`[1, 3, 1, H, W]`), then `4 (latent_frames - 1)` frames of
+    /// zeros. The zeros are one four-frame chunk fed again, so the clip is
+    /// never materialized (720p, 81 frames: 0.9 GB of f32).
+    pub fn encode_opening_frame(
+        &self,
+        image: &CudaTensor,
+        latent_frames: usize,
+    ) -> Result<CudaTensor> {
+        let (h, w) = match image.shape[..] {
+            [1, 3, 1, h, w] if latent_frames > 0 => (h, w),
+            _ => {
+                return Err(msg(format!(
+                    "wan21 encode: {latent_frames} latent frames from an image of shape {:?}, want [1, 3, 1, H, W]",
+                    image.shape
+                )))
+            }
+        };
+        super::tensor::with_bf16_act(false, || {
+            let image = image.to_f32_act()?;
+            let zeros = CudaTensor::zeros(&[1, 3, 4, h, w]).to_device()?;
+            self.encode_chunks(latent_frames, |i| {
+                Ok(if i == 0 { image.clone() } else { zeros.clone() })
+            })
+        })
+    }
+
+    /// The passes of one encode: `chunk(0)` holds frame 0, `chunk(i)` the
+    /// next (up to) four frames; each pass gives one latent frame.
+    fn encode_chunks(
+        &self,
+        passes: usize,
+        chunk: impl Fn(usize) -> Result<CudaTensor>,
+    ) -> Result<CudaTensor> {
+        let mut cache = FeatCache::new();
+        let mut outs = Vec::with_capacity(passes);
+        for i in 0..passes {
+            cache.begin_pass();
+            outs.push(self.forward_chunk(&chunk(i)?, &mut cache)?);
+        }
+        let refs: Vec<&CudaTensor> = outs.iter().collect();
+        let enc = self.quant.forward(&CudaTensor::cat(&refs, 2)?)?;
+        enc.narrow(1, 0, self.z_dim)
     }
 }
 
@@ -189,5 +226,56 @@ mod tests {
         let v = CudaTensor::zeros(&[1, 3, 9, 16, 24]);
         let z = enc.encode_mean(&v).unwrap();
         assert_eq!(z.shape, vec![1, 3, 3, 2, 3]);
+    }
+    /// The opening-frame encode is the whole clip's, and its later latent
+    /// frames are not zeros: the image reaches them through the causal convs.
+    #[test]
+    fn an_opening_frame_encodes_as_its_clip_of_zeros() {
+        let map = WeightMap::generated(|key, shape| {
+            let mut x = key
+                .bytes()
+                .fold(17u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+            (0..shape.iter().product::<usize>())
+                .map(|_| {
+                    x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (x >> 16) as f32 / 65_536.0 * 0.4 - 0.2
+                })
+                .collect()
+        });
+        let enc = Wan21ChunkedEncoder::build(Some(&map), 4, 3).unwrap();
+        let (h, w) = (16, 24);
+        let pixels: Vec<f32> = (0..3 * h * w)
+            .map(|i| (i % 29) as f32 / 14.5 - 1.0)
+            .collect();
+        let image = CudaTensor::from_vec(pixels, vec![1, 3, 1, h, w]).unwrap();
+        let clip = CudaTensor::cat(&[&image, &CudaTensor::zeros(&[1, 3, 8, h, w])], 2).unwrap();
+        let want = enc.encode_mean(&clip).unwrap();
+        let got = enc.encode_opening_frame(&image, 3).unwrap();
+        assert_eq!(got.shape, vec![1, 3, 3, 2, 3]);
+        assert_eq!(got.host_cow().unwrap(), want.host_cow().unwrap());
+        // Frame 0 is the image alone.
+        let alone = enc.encode_opening_frame(&image, 1).unwrap();
+        let first = got.narrow(2, 0, 1).unwrap();
+        for (a, b) in alone
+            .host_cow()
+            .unwrap()
+            .iter()
+            .zip(first.host_cow().unwrap().iter())
+        {
+            assert!((a - b).abs() < 1e-5, "{a} {b}");
+        }
+        let gray = enc
+            .encode_opening_frame(&CudaTensor::zeros(&[1, 3, 1, h, w]), 3)
+            .unwrap();
+        let moved = |t: usize| {
+            let (a, b) = (got.narrow(2, t, 1).unwrap(), gray.narrow(2, t, 1).unwrap());
+            let (a, b) = (a.host_cow().unwrap(), b.host_cow().unwrap());
+            a.iter()
+                .zip(b.iter())
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max)
+        };
+        assert!(moved(1) > 1e-4, "the image does not reach latent frame 1");
+        assert!(enc.encode_opening_frame(&clip, 3).is_err());
     }
 }

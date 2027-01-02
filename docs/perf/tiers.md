@@ -70,5 +70,7 @@ Tier `gold`, commit `7e580e5`, ended 2026-10-26: 2 runs rendered as one run set 
 | `longlive-1.3b` | - | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 832x480x81, 4 steps | same | 5.18 job | 0.34 | 4.04 | 0.70 | 35.9 | - | 0.00358 | 2026-10-26 `7e580e5`, 0 d before the run set |
 | `sfwan21-1.3b` | - | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 832x480x81, 4 steps | same | 5.29 job | 0.45 | 4.06 | 0.69 | 28.9 | - | 0.00366 | 2026-10-26 `7e580e5`, 0 d before the run set |
 | `wan14b-plug-4step` | - | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 832x480x81, 4 steps | same | 22.27 job | 0.40 | 18.64 | 3.13 | 155.5 | - | 0.01540 | 2026-10-26 `7e580e5`, 0 d before the run set |
+| `wan22-i2v-a14b-4step-taehv` | - | not measured (no arm in the run set) | - | - | - | - | - | - | - | - | - | - | never |
+| `wan22-i2v-a14b-4step` | - | not measured (no arm in the run set) | - | - | - | - | - | - | - | - | - | - | never |
 | `wan22-ti2v-5b` | max | measured | NVIDIA RTX PRO 6000 Blackwell Server Edition | 1280x704x121, 50 steps | same | 164.35 job | 0.45 | 149.85 | 13.85 | 35.3 | - | 0.11367 | 2026-10-26 `7e580e5`, 0 d before the run set |
 

@@ -1547,6 +1547,81 @@ body_max_mb = 64
 pool = "wan14b"
 watch_poll_ms = 1000
 `,
+  "runpod-wan22-i2v.toml": `# fv-serve on Runpod: Wan 2.2 I2V-A14B, LightX2V's 4-step distillation
+# (variants \`wan22-i2v-a14b-4step\` and its TAEHV twin; docs/ports/wan.md).
+# Secrets as in runpod.toml.
+#
+# Image-to-video only: every request carries a first frame. Two 14B experts
+# (high noise, low noise) under the LightX2V step-distill Euler sampler: 4
+# forwards (timesteps 1000 / 750 / 500 / 250 at shift 5), two on each expert,
+# no CFG. Up to 1280x720 and 81 frames at 16 fps.
+#
+# Memory: each expert is 26.6 GiB in bf16. A 96 GB card keeps one on the GPU
+# and the other in pinned host memory, and swaps them at the boundary
+# (FASTVIDEO_WAN_MOE=auto; \`both\` keeps both resident on a larger card).
+#
+# Weights from R2, about 86 GB (scripts/gpu/weights-manifest.tsv; the EU volume
+# also holds the experts, not fastwan21-1.3b):
+#   \${FV_WEIGHTS}/wan22-i2v-a14b-lightx2v-4step   the two experts, lightx2v/Wan2.2-Distill-Models
+#   \${FV_WEIGHTS}/fastwan21-1.3b                  Wan 2.1's text encoder, tokenizer and VAE
+#   \${FV_WEIGHTS}/auxiliary/tae                   taew2_1.safetensors, the TAEHV twin's decoder
+#
+# Public names: the variant ids on /fv/v1/jobs (\`image_url\`) and /v1/videos
+# (\`input_reference\`). No fal app: fal's Wan 2.2 A14B schema is not served.
+
+[server]
+bind = "0.0.0.0:8000"
+state_dir = "/workspace/fv-state"
+shutdown_grace_s = 25
+
+[auth]
+mode = "keys"
+
+[artifacts]
+backend = "auto"
+url_ttl_s = 86400
+
+[jobs]
+backend = "auto"
+progress_interval_ms = 1000
+stale_after_s = 900
+
+[engine]
+backend = "cuda"
+post_encoder = "auto"
+# The twins share every weight but the decoder, yet each is a pipeline of its
+# own: one at a time on the GPU.
+swap = true
+
+[[models]]
+variant = "wan22-i2v-a14b-4step"
+resident = true
+
+[[models]]
+variant = "wan22-i2v-a14b-4step-taehv"
+resident = false
+
+[protocols]
+fal_apps = []
+openai_videos = true
+fastwan = false
+minimax = false
+fal = false
+fal_director = false
+ltx = false
+reactor = false
+native = true
+
+[limits]
+queue_max = 32
+body_max_mb = 64
+
+# As a cluster worker (FV_SERVE_ROLE=worker, FV_INTERNAL_TOKEN): its pool.
+# Standalone deployments ignore this.
+[gateway]
+pool = "wan22-i2v"
+watch_poll_ms = 1000
+`,
   "runpod-family-h3.toml": `# fv-serve on Runpod: the H3 family on ONE GPU, one process (owner decision
 # 2026-10-18: "for the presets means all of the weights for a model family
 # and it's variants are installed onto 1 [pod]"; docs/control/README.md §4).

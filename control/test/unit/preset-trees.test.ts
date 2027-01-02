@@ -166,6 +166,7 @@ describe("the trees a config without a preset loads (plan A3: [[models]] name va
       "longlive-plug/wan21-t2v-14b-few-step",
       "wan21-t2v-14b",
     ]);
+    expect(poolTrees({ id: "c", count: 1, compute: "GPU", config: "/etc/fv/runpod-wan22-i2v.toml" } as any)).toEqual(["fastwan21-1.3b", "wan22-i2v-a14b-lightx2v-4step"]);
     // A `weights` path replaces the variant's own tree.
     const moved = `[[models]]\nvariant = "wan-max"\nweights = "\${FV_WEIGHTS}/my-wan"\nresident = true\n`;
     expect(poolTrees({ id: "c", count: 1, compute: "GPU", config_toml: moved } as any)).toEqual(["my-wan"]);

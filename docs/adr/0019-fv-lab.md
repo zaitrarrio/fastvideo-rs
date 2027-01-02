@@ -1121,7 +1121,7 @@ Byte identity held, so the generation source between `5987e6a4` and `8b18d89` (t
 ## Open decisions
 
 1. **The tier price cap**: $2.50/hr (fv-deploy's guard) instead of the script's $5. A PRO 6000 quote above $2.50 refuses
-   the run; raising `max_usd_per_hr` is one line.
+   the run; raising `max_usd_per_hr` is one line. The `gold` tier's is $3.00 since 2027-01-02 (owner; quote $2.69).
 2. **Until the next tools release**: `fv-lab` rides in the tools release's `gpucheck` set (`out/fv-lab`; built by
    `release-artifacts-pod.sh build_gpucheck`, cooked by `tools-deps.sh gpucheck`, its `-V` checked by
    `tools-release.sh`'s gate, handed to the image as `lab-build=<set>` by `prebuilt.sh`), as fv-boot rides in the
