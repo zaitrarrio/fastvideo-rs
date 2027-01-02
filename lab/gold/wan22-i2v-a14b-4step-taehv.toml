@@ -22,7 +22,7 @@ frames = 81
 fps = 16
 steps = 4
 prompt_set = "one prompt and one first frame (the gold cell's: scripts/gpu/fixtures/ti2v-beach-832x480.jpg)"
-note = "The gold cell animates one fixture image (832x480, scaled to cover) at the variant's default canvas."
+note = "The gold cell animates one fixture image (832x480, resized to the canvas) at the variant's default canvas."
 
 [latency]
 measures = "serve_job"

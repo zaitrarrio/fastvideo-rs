@@ -20,6 +20,8 @@ mod benchmark;
 mod clipcmp;
 mod coldstart;
 mod embed;
+#[cfg(any(feature = "cuda", test))]
+mod engine_request;
 #[cfg(feature = "cuda")]
 mod engine_stage;
 mod fetch;

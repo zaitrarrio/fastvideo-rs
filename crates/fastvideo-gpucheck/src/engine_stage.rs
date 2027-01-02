@@ -15,12 +15,10 @@ use fastvideo_engine_service::cuda::{
     self, CudaBackend, CudaBackendConfig, CudaRecipe, Mp4Encoder, WeightLayout,
 };
 use fastvideo_engine_service::{EngineConfig, EngineEvent, EngineService, Priority, Readiness};
-use fastvideo_protocol::{
-    Anchor, CanvasSpec, GenerationRequest, JobId, Keyframe, Length, MediaRef, ProtocolId, Snap,
-    StagedInputs, StagedMedia, Task, TimingSpec,
-};
+use fastvideo_protocol::JobId;
 use serde_json::json;
 
+use crate::engine_request;
 use crate::report::{Report, StageResult};
 
 pub struct Args<'a> {
@@ -57,31 +55,6 @@ fn frames_in(dir: &Path) -> Vec<PathBuf> {
         .unwrap_or_default();
     v.sort();
     v
-}
-
-/// Makes `req` image-to-video from `image`, and stages the file as the serve
-/// front end stages a client's first frame.
-fn first_frame(req: &mut GenerationRequest, image: &Path) -> anyhow::Result<StagedInputs> {
-    let path = image
-        .canonicalize()
-        .map_err(|e| anyhow::anyhow!("--image {}: {e}", image.display()))?;
-    let probe = fastvideo_media::probe::probe_image(&path)?
-        .ok_or_else(|| anyhow::anyhow!("--image {}: not a PNG or JPEG", image.display()))?;
-    req.task = Task::I2V;
-    req.keyframes = vec![Keyframe {
-        at: Anchor::First,
-        image: MediaRef::ProviderFile(path.display().to_string()),
-    }];
-    let staged = StagedMedia {
-        mime: format!("image/{}", probe.format),
-        bytes: std::fs::metadata(&path)?.len(),
-        probe: (&probe).into(),
-        path,
-    };
-    Ok(StagedInputs {
-        keyframes: vec![(Anchor::First, staged)],
-        ..StagedInputs::default()
-    })
 }
 
 /// Per-frame SHA-256 digests and the digest of their concatenation (the
@@ -147,28 +120,15 @@ pub fn run(report: &mut Report, a: &Args<'_>) -> StageResult<()> {
     // before the model loads (`EngineService::start_negotiated`): a task the
     // model does not serve (t2v on a reference- or audio-to-video variant)
     // is refused without the load (5-199 s in the gold run at 7e580e5).
-    let mut req = GenerationRequest::text(ProtocolId::Native, model.id.as_str(), a.prompt);
-    req.seed = Some(a.seed);
-    if let (Some(w), Some(h)) = (a.width, a.height) {
-        req.canvas = CanvasSpec::Exact {
-            width: w,
-            height: h,
-        };
-    }
-    req.timing = TimingSpec {
-        length: match a.num_frames {
-            Some(n) => Length::Frames {
-                value: n,
-                snap: Snap::Exact,
-            },
-            None => Length::ModelDefault,
-        },
-        fps: None,
-    };
-    let staged = match a.image {
-        Some(image) => first_frame(&mut req, image)?,
-        None => StagedInputs::default(),
-    };
+    let (req, staged) = engine_request::build(&engine_request::Clip {
+        model: model.id.as_str(),
+        prompt: a.prompt,
+        seed: a.seed,
+        width: a.width,
+        height: a.height,
+        num_frames: a.num_frames,
+        image: a.image,
+    })?;
     let t0 = Instant::now();
     let (engine, caps, job) = EngineService::start_negotiated(
         EngineConfig {
